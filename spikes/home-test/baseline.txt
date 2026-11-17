@@ -1,0 +1,20 @@
+79.59 502.93
+2.74 0.93 0.33 4/2165 3590
+MemAvailable:    3926592 kB
+meta_procs: 27
+Total PSS by process:
+    198,152K: system (pid 1520) 
+    186,375K: com.oculus.vrshell (pid 2279 / activities) 
+    131,361K: com.oculus.vrruntimeservice (pid 2469) 
+    120,823K: trackingservice (pid 969) 
+     70,587K: com.oculus.os.vrlockscreen (pid 2093) 
+     67,901K: surfaceflinger (pid 989) 
+     59,103K: vendor.oculus.hardware.composer-service (pid 949) 
+     42,439K: telemetry (pid 1168) 
+     38,636K: mrsystemservice (pid 1184) 
+     32,553K: zygote64 (pid 939) 
+     30,502K: vendor.oculus.hardware.sensors@1.0-service (pid 974) 
+     28,186K: com.android.bluetooth (pid 2021) 
+     25,644K: audioserver (pid 1001) 
+     22,715K: com.android.settings (pid 3486) 
+     21,552K: mediaserver (pid 1146) 

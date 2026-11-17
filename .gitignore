@@ -1,0 +1,23 @@
+# Build outputs
+out/
+build/
+*.apk
+*.aab
+*.dex
+
+# Android / Gradle
+.gradle/
+local.properties
+*.keystore
+*.jks
+
+# Godot
+.godot/
+.import/
+export_presets.cfg
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
