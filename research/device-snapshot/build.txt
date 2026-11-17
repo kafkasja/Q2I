@@ -1,0 +1,7 @@
+ro.product.model=Quest 2
+ro.build.version.release=14
+ro.build.version.sdk=34
+ro.build.display.id=UP1A.231005.007.A1
+ro.build.version.incremental=52322490022300150
+ro.vros.build.version=209
+ro.build.fingerprint=oculus/hollywood/hollywood:14/UP1A.231005.007.A1/52322490022300150:user/abl_signing_keys:release,amss_signing_keys:release,release-keys
