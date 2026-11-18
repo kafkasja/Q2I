@@ -38,7 +38,17 @@ object PlaytimeData {
     private val DAILY = Duration.ofHours(20)
     /** Never read further back than this; Android rarely keeps more. */
     private const val MAX_BACK_DAYS = 35L
-    private val NOT_PLAY = setOf("com.oculus.vrshell", "com.oculus.systemux", "com.android.systemui")
+    /**
+     * System UI and Meta's utility apps (store, avatar editor, gallery, camera, tips, calendar, files): time spent there
+     * is not play. Browser and TV stay counted, since watching is what people use them for.
+     */
+    private val NOT_PLAY = setOf(
+        "com.oculus.vrshell", "com.oculus.systemux", "com.android.systemui",
+        "com.oculus.store", "com.oculus.avatareditor", "com.oculus.guidebook", "com.oculus.hzosgallery",
+        "com.oculus.metacam", "com.oculus.systemutilities", "com.oculus.explore",
+    )
+
+    private fun countsAsPlay(pkg: String): Boolean = pkg !in NOT_PLAY && !pkg.startsWith("com.oculus.panelapp.")
 
     @Volatile private var store: PlaytimeStore? = null
 
@@ -70,7 +80,7 @@ object PlaytimeData {
         markSynced: Boolean = true,
     ): PlaytimeFile {
         val own = context.packageName
-        val counted = labels.keys - NOT_PLAY - own
+        val counted = labels.keys.filter { countsAsPlay(it) }.toSet() - own
         val events = events(context, fromDay.atStartOfDay(zone).toInstant().toEpochMilli(), now.toEpochMilli())
         val days = PlaytimeCalc.byDay(PlaytimeCalc.intervals(events, now.toEpochMilli()) { it in counted }, zone)
         // A goal check reads only today: it must not count as the daily save.
