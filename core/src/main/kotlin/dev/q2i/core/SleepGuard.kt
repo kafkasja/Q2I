@@ -129,7 +129,7 @@ class SleepGuard(
         val btNow = radios.bluetoothOn()
         val plan = SleepGuardPolicy.plan(s.config, wifiNow, btNow, ctx)
         if (!plan.wifiOff && !plan.bluetoothOff) {
-            plan.wifiSkipped?.let { logInfo(log, now(), "Sleep guard kept Wi-Fi on: $it", true) }
+            plan.wifiSkipped?.let { logInfo(log, now(), "Sleep guard kept Wi-Fi on: $it", true, by = LogBy.auto) }
             return SleepResult(false, false, plan.wifiSkipped)
         }
         if (!stillAsleep()) return SleepResult(false, false, "the headset woke up")
@@ -171,10 +171,10 @@ class SleepGuard(
         // Nothing was sent and nothing older waits: no journal is left behind.
         store.update { st -> if (st.sleep?.pending == false) st.copy(sleep = null) else st }
         val parts = listOfNotNull("Wi-Fi".takeIf { wifiOff }, "Bluetooth".takeIf { btOff })
-        if (parts.isNotEmpty()) logInfo(log, now(), "Sleep guard: turned ${parts.joinToString(" and ")} off while the headset sleeps", true)
-        if (wifiSent && !wifiOff) logInfo(log, now(), "Sleep guard: Wi-Fi didn't read as off yet", false)
-        if (btSent && !btOff) logInfo(log, now(), "Sleep guard: Bluetooth didn't read as off yet", false)
-        plan.wifiSkipped?.let { logInfo(log, now(), "Sleep guard kept Wi-Fi on: $it", true) }
+        if (parts.isNotEmpty()) logInfo(log, now(), "Sleep guard: turned ${parts.joinToString(" and ")} off while the headset sleeps", true, by = LogBy.auto)
+        if (wifiSent && !wifiOff) logInfo(log, now(), "Sleep guard: Wi-Fi didn't read as off yet", false, by = LogBy.auto)
+        if (btSent && !btOff) logInfo(log, now(), "Sleep guard: Bluetooth didn't read as off yet", false, by = LogBy.auto)
+        plan.wifiSkipped?.let { logInfo(log, now(), "Sleep guard kept Wi-Fi on: $it", true, by = LogBy.auto) }
         return SleepResult(wifiOff, btOff, plan.wifiSkipped)
     }
 
@@ -202,8 +202,8 @@ class SleepGuard(
         }
         val back = listOfNotNull("Wi-Fi".takeIf { plan.wifiOn && wifiBack }, "Bluetooth".takeIf { plan.bluetoothOn && btBack })
         val left = listOfNotNull("Wi-Fi".takeIf { !wifiBack }, "Bluetooth".takeIf { !btBack })
-        if (back.isNotEmpty()) logInfo(log, now(), "Sleep guard: turned ${back.joinToString(" and ")} back on ($why)", true)
-        if (left.isNotEmpty()) logInfo(log, now(), "Sleep guard: couldn't turn ${left.joinToString(" and ")} back on yet", false)
+        if (back.isNotEmpty()) logInfo(log, now(), "Sleep guard: turned ${back.joinToString(" and ")} back on ($why)", true, by = LogBy.auto)
+        if (left.isNotEmpty()) logInfo(log, now(), "Sleep guard: couldn't turn ${left.joinToString(" and ")} back on yet", false, by = LogBy.auto)
         val ok = left.isEmpty()
         return WakeResult(
             ok, plan.wifiOn && wifiBack, plan.bluetoothOn && btBack, j.adbWifiWasOn && j.wifiOffByQ2i,

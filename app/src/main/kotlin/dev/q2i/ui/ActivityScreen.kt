@@ -116,4 +116,5 @@ private fun byText(by: LogBy) = when (by) {
     LogBy.boot -> "After restart"
     LogBy.drift -> "Checked after update"
     LogBy.restore -> "Restore"
+    LogBy.auto -> "Automatic"
 }

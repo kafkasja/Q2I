@@ -95,6 +95,6 @@ class PowerGuardStore(val dir: File, private val mirrorDir: File? = null) {
     }
 }
 
-internal fun logInfo(log: ActionLog?, clockIso: String, detail: String, ok: Boolean, pkg: String? = null) {
-    runCatching { log?.append(LogEntry(clockIso, LogKind.info, pkg, detail, LogBy.user, ok)) }
+internal fun logInfo(log: ActionLog?, clockIso: String, detail: String, ok: Boolean, pkg: String? = null, by: LogBy = LogBy.user) {
+    runCatching { log?.append(LogEntry(clockIso, LogKind.info, pkg, detail, by, ok)) }
 }

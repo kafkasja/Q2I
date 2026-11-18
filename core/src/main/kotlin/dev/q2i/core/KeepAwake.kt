@@ -175,7 +175,10 @@ class KeepAwake(
             if (run(KeepAwakeCommands.OFF)?.ok == true) store.update { it.copy(keepAwake = null) }
         }
         val who = if (by == KeepAwakeBy.AUTO) "automatically, a download was running" else "until downloads finish"
-        logInfo(log, clock.instant().toString(), if (ok) "Keeping the headset awake ($who)" else "Couldn't keep the headset awake", ok)
+        logInfo(
+            log, clock.instant().toString(), if (ok) "Keeping the headset awake ($who)" else "Couldn't keep the headset awake", ok,
+            by = if (by == KeepAwakeBy.AUTO) LogBy.auto else LogBy.user,
+        )
         return ok
     }
 

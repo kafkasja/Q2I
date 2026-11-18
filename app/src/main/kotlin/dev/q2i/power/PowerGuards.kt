@@ -508,7 +508,7 @@ object PowerGuards {
     }
 
     fun log(ctx: Context, detail: String, ok: Boolean) {
-        runCatching { ctx.container.store.log.append(LogEntry(Instant.now().toString(), LogKind.info, null, detail, LogBy.user, ok)) }
+        runCatching { ctx.container.store.log.append(LogEntry(Instant.now().toString(), LogKind.info, null, detail, LogBy.auto, ok)) }
     }
 
     private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)

@@ -32,7 +32,8 @@ data class Applied(
 enum class LogKind { disable, enable, sleep, wake, prop, restore, drift, info, error }
 
 @Serializable
-enum class LogBy { user, profile, boot, drift, restore }
+/** Who made a change. `auto`: Q2I on its own (sleep guard, keep-awake for a download it found). */
+enum class LogBy { user, profile, boot, drift, restore, auto }
 
 @Serializable
 data class LogEntry(
