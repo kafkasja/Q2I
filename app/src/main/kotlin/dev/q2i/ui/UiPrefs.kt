@@ -50,6 +50,22 @@ class UiPrefs(private val context: Context) {
     }
 
     companion object {
+        /** Folders pinned to the Files places (newline-joined canonical paths, at most [MAX_PINNED]). */
+        const val KEY_PINNED = "files.pinned"
+        const val MAX_PINNED = 8
+        /** Newline: never part of a valid path (FilePaths.isValidName). */
+        private const val PIN_SEPARATOR = "\n"
+
+        /** Pinned Files folders; invalid paths are dropped. Call off the main thread. */
+        fun readPinned(context: Context): List<String> =
+            context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_PINNED, null).orEmpty()
+                .split(PIN_SEPARATOR).mapNotNull { dev.q2i.core.FilePaths.checked(it) }.distinct().take(MAX_PINNED)
+
+        fun writePinned(context: Context, paths: List<String>) {
+            context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+                .putString(KEY_PINNED, paths.take(MAX_PINNED).joinToString(PIN_SEPARATOR)).apply()
+        }
+
         const val FILE = "q2i_ui"
         const val KEY_ONBOARDED = "onboarded"
         private const val DISMISS = "dismiss."

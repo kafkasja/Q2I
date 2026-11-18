@@ -378,6 +378,6 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
         private const val RECONNECT_TIMEOUT_MS = 20_000L
         private const val RECONNECT_INTERVAL_MS = 10_000L
         private const val MAX_OUTPUT_BYTES = 32_000_000
-        const val NOT_CONNECTED = "Q2I's system connection isn't available"
+        const val NOT_CONNECTED = dev.q2i.core.BRIDGE_NOT_CONNECTED
     }
 }

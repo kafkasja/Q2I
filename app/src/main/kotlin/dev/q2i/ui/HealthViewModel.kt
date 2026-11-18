@@ -51,14 +51,6 @@ import kotlinx.coroutines.withContext
 import java.time.Duration
 import kotlin.math.abs
 
-sealed interface Section<out T> {
-    data object Loading : Section<Nothing>
-    data class Ready<T>(val value: T, val source: SourceKind) : Section<T>
-    /** Shown with a Reconnect button: "Needs the system connection". */
-    data class Unavailable(val reason: String) : Section<Nothing>
-    data class Failed(val message: String) : Section<Nothing>
-}
-
 enum class HistoryRange(val days: Long, val title: String) { DAY(1, "24 hours"), WEEK(7, "7 days") }
 
 data class BatteryView(
@@ -444,7 +436,7 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
         message(if (found.isEmpty()) "No duplicate APK files in Download." else "Found ${found.size} duplicate APK files.")
     }
 
-    fun scanLeftovers() = run("Measuring folders… this can take up to 2 minutes") {
+    fun scanLeftovers() = run("Measuring folders…") {
         val found = c.healthRepo.scanLeftovers()
         message(
             when {

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="exports" path="exports/" />
+    <!-- Files: opening a shared file in another app (per-URI grants only; the provider is not exported) -->
+    <external-path name="shared" path="." />
 </paths>

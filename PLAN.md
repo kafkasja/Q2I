@@ -112,7 +112,7 @@ Q2I does not need to stay open. Once a change is applied it stays in effect:
 - A background "drift check" runs after boot and after OS updates. If Meta re-enabled anything Q2I had disabled (for example after an OTA), Q2I disables it again and tells the user.
 
 ### 3.8 File manager (based on KFM)
-A built-in file manager modelled on KFM, the user's existing file manager for mobile and PC. The feature set and UI will be ported from KFM; details come from the KFM source and design.
+A built-in file manager modelled on KFM, the user's existing file manager for mobile and PC. Built (essentials): a Files tab (also its own launcher entry, "Q2I Files") with places, breadcrumb, list/grid, type filter, sort, name search, KFM's selection rules (Select only adds, Edit selection removes), copy/move/rename/new folder/duplicate that never overwrite (` (1)` names), a 7-day trash in `/sdcard/Q2I/.Trash` with last-operation Undo, picture/video/text viewers, Details with a Quest-specific "what is this", APK install with OBB copy, captures by month and app, and storage per app. Shared storage is read with java.io; `Android/data` and `Android/obb` only through the bridge, as text commands (`FilePaths` holds the rules). Health's cleanup stays the only permanent delete outside Trash. Not built yet: game save backup/restore, mod folders, Wi-Fi transfer.
 - Storage access:
   - Shared storage through `MANAGE_EXTERNAL_STORAGE`, granted at setup.
   - `Android/data` and `Android/obb` (needed for mods, saves and OBB files) through the shell bridge, since Android 14 blocks direct app access to them.

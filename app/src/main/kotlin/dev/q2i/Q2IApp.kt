@@ -39,6 +39,11 @@ import dev.q2i.data.LibraryRepository
 import dev.q2i.launch.GameLauncher
 import dev.q2i.launch.GameSessions
 import java.io.File
+import dev.q2i.core.FilePaths
+import dev.q2i.core.TrashStore
+import dev.q2i.files.ApkReader
+import dev.q2i.files.FileRepository
+import dev.q2i.files.Thumbnails
 import java.time.Clock
 
 class Q2IApp : Application() {
@@ -114,6 +119,12 @@ class AppContainer(context: Context) {
         context.applicationContext, bridge, perf, cleanLaunch, diagnostics, library, libraryRepo, sessions, health, store, catalog,
         { isUserApp(context, it) }, clock,
     )
+
+    // Files: shared storage directly, Android/data|obb through the bridge.
+    val trash = TrashStore(File(FilePaths.TRASH_DIR))
+    val files = FileRepository(context.applicationContext, bridge, store, trash, clock)
+    val apks = ApkReader(context.applicationContext)
+    val thumbnails = Thumbnails(context.applicationContext, apks)
 
     // Update control: updates.json lives in device-protected storage (read before unlock), mirrored like the other state files.
     val updateStore = UpdateStore(UpdatePause.dir(context), context.getExternalFilesDir(null)?.let { File(it, "state") })

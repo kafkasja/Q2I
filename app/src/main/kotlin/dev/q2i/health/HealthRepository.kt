@@ -26,6 +26,7 @@ import dev.q2i.core.DiagParsers
 import dev.q2i.core.DiagnosticsReader
 import dev.q2i.core.DiagnosticsSnapshot
 import dev.q2i.core.DrainAnalyzer
+import dev.q2i.core.FolderSize
 import dev.q2i.core.HealthStore
 import dev.q2i.core.MemoryNow
 import dev.q2i.core.QUEST2_DESIGN_MAH
@@ -258,10 +259,23 @@ class HealthRepository(
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Lists Android/data|obb folder sizes over the system connection (up to 2 minutes). */
-    suspend fun scanLeftovers(): List<CleanupItem>? = withContext(Dispatchers.IO) {
+    private data class FolderScan(val atMs: Long, val folders: List<FolderSize>)
+    @Volatile private var folderScan: FolderScan? = null
+
+    /**
+     * Android/data|obb folder sizes over the system connection (one `du`, 0.2 s on the headset); reuses a scan
+     * younger than [maxAgeMs]. Null without a source. Health's leftover scan and Files' Storage share it.
+     */
+    suspend fun androidFolderSizes(maxAgeMs: Long = 60_000): List<FolderSize>? = withContext(Dispatchers.IO) {
+        folderScan?.takeIf { clock.millis() - it.atMs < maxAgeMs }?.let { return@withContext it.folders }
         val out = reader.read(DiagCommand.ANDROID_FOLDERS) ?: return@withContext null
-        StorageScan.leftovers(DiagParsers.androidFolders(out.stdout), installedPackages()).also { leftovers = it }
+        DiagParsers.androidFolders(out.stdout).also { folderScan = FolderScan(clock.millis(), it) }
+    }
+
+    /** Lists Android/data|obb folders of apps that are no longer installed (always a fresh scan). */
+    suspend fun scanLeftovers(): List<CleanupItem>? = withContext(Dispatchers.IO) {
+        val folders = androidFolderSizes(maxAgeMs = 0) ?: return@withContext null
+        StorageScan.leftovers(folders, installedPackages()).also { leftovers = it }
     }
 
     /** Forgets leftovers that were deleted. */

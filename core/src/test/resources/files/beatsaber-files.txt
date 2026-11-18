@@ -1,0 +1,10 @@
+regular file|368|1762287747|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/LocalDailyLeaderboards.dat
+directory|3488|1762287747|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/Unity
+regular file|59199|1794075722|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/PlayerData.dat
+regular file|59239|1794075720|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/PlayerData.dat.bak
+regular file|368|1762287747|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/LocalLeaderboards.dat
+regular file|873|1762287747|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/AvatarData.dat
+regular file|910|1762287747|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/AvatarData.dat.bak
+directory|3488|1794075232|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/il2cpp
+directory|3488|1794075239|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/com.unity.addressables
+directory|3488|1766953713|/storage/emulated/0/Android/data/com.beatgames.beatsaber/files/UnityCache

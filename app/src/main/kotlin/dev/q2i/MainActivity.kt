@@ -51,6 +51,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import dev.q2i.core.ChangeKind
 import dev.q2i.core.LogEntry
 import dev.q2i.ui.LibraryEvent
+import dev.q2i.ui.files.FilesEvent
+import dev.q2i.ui.files.FilesScreen
+import dev.q2i.ui.files.FilesViewModel
 import dev.q2i.ui.LibraryScreen
 import dev.q2i.ui.LibraryViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -89,6 +92,7 @@ import androidx.compose.runtime.getValue
 
 enum class Tab(val title: String, val icon: ImageVector) {
     LIBRARY("Library", Q2IIcons.Grid),
+    FILES("Files", Q2IIcons.Folder),
     OVERVIEW("Overview", Icons.Filled.Home),
     HEALTH("Health", Icons.Filled.Favorite),
     APPS("Apps", Icons.Filled.List),
@@ -102,6 +106,9 @@ class MainActivity : ComponentActivity() {
     private val healthVm: HealthViewModel by viewModels()
     private val libraryVm: LibraryViewModel by viewModels()
     private val updatesVm: UpdatesViewModel by viewModels()
+    private val filesVm: FilesViewModel by viewModels()
+    /** The Files tab is showing (re-checked in onResume: file access may have changed in Settings). */
+    @Volatile private var filesVisible = false
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         updatesVm.vpnConsentResult(it.resultCode == RESULT_OK)
     }
@@ -120,7 +127,9 @@ class MainActivity : ComponentActivity() {
                     val updates by updatesVm.state.collectAsStateWithLifecycle()
                     var pauseUpdates by rememberSaveable { mutableStateOf(true) }
                     val libraryMsg by remember { libraryVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
-                    var tab by rememberSaveable { mutableStateOf(Tab.LIBRARY) }
+                    val filesMsg by remember { filesVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
+                    var tab by rememberSaveable { mutableStateOf(if (openedAsFiles(intent)) Tab.FILES else Tab.LIBRARY) }
+                    LaunchedEffect(Unit) { openFilesRequests.collect { tab = Tab.FILES } }
                     var appsFilter by rememberSaveable { mutableStateOf(AppFilter.CAN_CHANGE) }
                     var appsSort by rememberSaveable { mutableStateOf(AppSort.NAME) }
                     val snackbar = remember { SnackbarHostState() }
@@ -137,6 +146,20 @@ class MainActivity : ComponentActivity() {
                         libraryVm.clearMessage(m.id)
                     }
                     LaunchedEffect(Unit) { updatesVm.events.collect(::onUpdatesEvent) }
+                    LaunchedEffect(Unit) { filesVm.events.collect(::onFilesEvent) }
+                    LaunchedEffect(tab) {
+                        filesVisible = tab == Tab.FILES
+                        if (tab == Tab.FILES) filesVm.onEnter()
+                    }
+                    LaunchedEffect(filesMsg?.id) {
+                        val m = filesMsg ?: return@LaunchedEffect
+                        val r = snackbar.showSnackbar(
+                            m.text, actionLabel = m.actionLabel,
+                            duration = if (m.action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                        )
+                        if (r == SnackbarResult.ActionPerformed) m.action?.invoke()
+                        filesVm.clearMessage(m.id)
+                    }
                     LaunchedEffect(updates.message) {
                         updates.message?.let { snackbar.showSnackbar(it); updatesVm.clearMessage() }
                     }
@@ -192,6 +215,10 @@ class MainActivity : ComponentActivity() {
                                         onTurnOn = { vm.toggle(it, ChangeKind.ENABLE) },
                                         onReconnect = { vm.reconnect(enableWireless = it) },
                                     )
+                                    Tab.FILES -> FilesScreen(
+                                        filesVm, health, healthVm, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),
+                                        onReconnect = { vm.reconnect(enableWireless = it) },
+                                    )
                                     Tab.OVERVIEW -> OverviewScreen(
                                         state, vm, ::uninstall,
                                         openProfiles = { tab = Tab.PROFILES },
@@ -219,6 +246,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Started from the "Q2I Files" launcher entry. */
+    private fun openedAsFiles(i: Intent?) = i?.component?.className == "dev.q2i.FilesLauncher"
+
+    private val openFilesRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (openedAsFiles(intent)) openFilesRequests.tryEmit(Unit)
+    }
+
     override fun onResume() {
         super.onResume()
         vm.refresh()
@@ -226,6 +264,7 @@ class MainActivity : ComponentActivity() {
         libraryVm.restoreIfNoSession()
         libraryVm.refresh()
         updatesVm.refresh()
+        if (filesVisible) filesVm.onEnter()
     }
 
     private fun uninstall(pkg: String) {
@@ -278,6 +317,37 @@ class MainActivity : ComponentActivity() {
                     runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
                     updatesVm.message("Open Settings > System > Software update")
                 }
+        }
+    }
+
+    private fun onFilesEvent(e: FilesEvent) {
+        when (e) {
+            FilesEvent.OpenAllFilesAccess -> {
+                val opened = listOf(
+                    Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
+                    Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                ).any { runCatching { startActivity(it) }.isSuccess }
+                if (!opened) filesVm.message("Run the Q2I setup on your computer again to allow access to files.")
+            }
+            is FilesEvent.View -> runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(e.uri, e.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }.onFailure { filesVm.message("No app on the headset can open ${if (e.ext.isEmpty()) "this file" else ".${e.ext} files"}.") }
+            is FilesEvent.InstallWithSystem -> {
+                if (!packageManager.canRequestPackageInstalls()) {
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+                    filesVm.message("Allow Q2I to install apps, then come back and tap Install again. Game files (OBB) need the system connection.")
+                } else {
+                    runCatching {
+                        startActivity(
+                            Intent(Intent.ACTION_VIEW).setDataAndType(e.uri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                        )
+                    }.onFailure { filesVm.message("Android's installer isn't available on this headset.") }
+                }
+            }
+            FilesEvent.StorageChanged -> healthVm.refresh(force = true)
+            FilesEvent.PackagesChanged -> { vm.refresh(); libraryVm.refresh() }
+            is FilesEvent.Uninstall -> uninstall(e.pkg)
         }
     }
 
