@@ -6,7 +6,7 @@ import dev.q2i.core.SourceKind
 sealed interface Section<out T> {
     data object Loading : Section<Nothing>
     data class Ready<T>(val value: T, val source: SourceKind) : Section<T>
-    /** Shown with a Reconnect button: "Needs the system connection". */
+    /** Shown with a Reconnect button: "Needs Q2I's connection". */
     data class Unavailable(val reason: String) : Section<Nothing>
     data class Failed(val message: String) : Section<Nothing>
 }

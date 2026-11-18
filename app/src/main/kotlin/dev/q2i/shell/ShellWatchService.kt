@@ -28,6 +28,8 @@ import dev.q2i.core.ShellGuard
 import dev.q2i.core.ShellPace
 import dev.q2i.core.ShellStartReason
 import dev.q2i.core.ShellWatch
+import dev.q2i.footprint.FootprintPrefs
+
 import dev.q2i.launch.EventWindow
 import dev.q2i.launch.sessionEvents
 import kotlinx.coroutines.CancellationException
@@ -47,9 +49,10 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Shell mode's watcher: reads app-switch events (UsageStats) and opens Q2I when Horizon Home comes back after a game.
  *
- * Battery: no wake lock and no alarm. Events are read every 0.5 s only while a game is in front, every 2 s otherwise
- * while the screen is on, and not at all while it is off: the loop then sleeps until the screen-on broadcast (or a
- * 15-minute safety check). Each read is one binder call that returns the few events since the last read.
+ * Battery: no wake lock and no alarm. Events are read at the user's return speed ([dev.q2i.core.ShellSpeed], by
+ * default every 1 s while a game is in front and every 3 s otherwise) while the screen is on, and not at all while it
+ * is off: the loop then sleeps until the screen-on broadcast (or a 15-minute safety check). Each read is one binder
+ * call that returns the few events since the last read.
  *
  * Sticky: if Android ends the process, the restarted watcher only resumes watching; it never opens Q2I by itself.
  */
@@ -140,7 +143,8 @@ class ShellWatchService : Service() {
         Log.i(TAG, "Shell mode watcher running; in front: ${watch.lastFront}")
 
         while (currentCoroutineContext().isActive) {
-            val wait = ShellPace.delayMs(power.isInteractive, watch.gameInFront)
+            // Read every time, so a change in Settings applies from the next wait (a cached in-memory lookup).
+            val wait = ShellPace.delayMs(power.isInteractive, watch.gameInFront, FootprintPrefs.shellSpeed(this))
             if (wait == null) {
                 // Screen off: nothing can switch apps. Sleep until it comes on; no wake-ups meanwhile.
                 withTimeoutOrNull(SCREEN_OFF_RECHECK_MS) { screenOn.receive() }

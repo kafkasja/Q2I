@@ -110,7 +110,7 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
     private var refreshJob: Job? = null
 
     init {
-        // The bridge parts (installer state, download counter) appear as soon as the system connection is up.
+        // The bridge parts (installer state, download counter) appear as soon as Q2I's connection is up.
         viewModelScope.launch {
             c.bridge.state.map { it is BridgeState.Connected }.distinctUntilChanged().drop(1).collect { refresh(force = true) }
         }
@@ -247,13 +247,13 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
         val app = getApplication<Application>()
         var consent = VpnService.prepare(app)
         if (consent != null && c.bridge.isConnected) {
-            // The system connection can give Q2I the VPN permission, so no dialog appears.
+            // Q2I's connection can give Q2I the VPN permission, so no dialog appears.
             val r = runCatching { c.bridge.run(UpdateCommands.ALLOW_VPN, 10_000) }
                 .onFailure { if (it is CancellationException) throw it }
             if (r.getOrNull()?.ok != true) {
                 c.engine.log(
                     LogKind.error, null,
-                    "Could not allow the update pause through the system connection: ${r.getOrNull()?.message ?: r.exceptionOrNull()?.message}",
+                    "Could not allow the update pause through Q2I's connection: ${r.getOrNull()?.message ?: r.exceptionOrNull()?.message}",
                     LogBy.user, false,
                 )
             }
@@ -314,7 +314,7 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
 
     override fun snoozeReminder() = run("Saving…") { report(c.updates.snoozeReminder()) }
 
-    /** Meta's automatic app updates on ([automatic]) or paused. Needs the system connection. */
+    /** Meta's automatic app updates on ([automatic]) or paused. Needs Q2I's connection. */
     override fun setAppAutoUpdates(automatic: Boolean) {
         if (automatic) run("Turning app updates back on…") { report(c.updates.resumeAppUpdates()) }
         else run("Pausing app updates…") { report(c.updates.pauseAppUpdates(baseline())) }

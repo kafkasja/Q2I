@@ -175,7 +175,7 @@ class BootCheckJobService : JobService() {
     }
 
     companion object {
-        private const val JOB_ID = 4203
+        const val JOB_ID = 4203
         private const val EXTRA_REAPPLIED = "reapplied"
         private const val BUDGET_MS = 5 * 60_000L
 

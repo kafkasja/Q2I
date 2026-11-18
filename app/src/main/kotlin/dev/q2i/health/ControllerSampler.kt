@@ -8,6 +8,8 @@ import dev.q2i.core.ControllerAnalyzer
 import dev.q2i.core.ControllerBattery
 import dev.q2i.core.DiagCommand
 import dev.q2i.core.DiagParsers
+import dev.q2i.footprint.FootprintPrefs
+
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -21,6 +23,7 @@ object ControllerSampler {
 
     suspend fun maybeSample(context: Context) {
         try {
+            if (!FootprintPrefs.controllerCheck(context)) return
             val power = context.getSystemService(PowerManager::class.java)
             if (power?.isInteractive != true) return
             val prefs = context.getSharedPreferences("q2i", Context.MODE_PRIVATE)

@@ -57,7 +57,7 @@ fun StorageView(u: StorageUi, s: FilesUiState, vm: FilesViewModel, list: LazyLis
             SectionHeader(
                 "Apps",
                 if (u.folderSizes) "Largest first. Data holds settings and saves; game files are the large downloads."
-                else "Largest first. With the system connection, Q2I also shows each app's data and game files.",
+                else "Largest first. With Q2I's connection, Q2I also shows each app's data and game files.",
                 Modifier.padding(top = Space.l),
             )
         }

@@ -24,7 +24,7 @@ import dev.q2i.ui.charts.BeforeAfterBars
 @Composable
 fun OptimizeSection(vm: HealthViewModel, state: HealthUiState, reconnect: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.l)) {
-        SectionHeader("Optimize", "Each change shows its measured effect. Nothing changes without your OK.")
+        SectionHeader("Speed, battery and space", "Each change shows its measured effect. Nothing changes without your OK.")
         if (state.cardsLoading) LoadingState("Checking what can be improved…")
         state.cards.forEach { card -> OptimizationCardRow(card, vm, state, reconnect) }
         ExperimentalSwitch(state.showExperimental) { vm.setShowExperimental(it) }
@@ -36,12 +36,12 @@ private fun statusBadge(s: OptStatus): Triple<String, Color, androidx.compose.ui
     OptStatus.APPLIED -> Triple("Done", Q2IColors.stateOn, Icons.Filled.CheckCircle)
     OptStatus.MEASURING -> Triple("Measuring", Q2IColors.textDim, Icons.Filled.Info)
     OptStatus.NOT_NEEDED -> Triple("Nothing to do", Q2IColors.textDim, Icons.Filled.CheckCircle)
-    OptStatus.NEEDS_BRIDGE -> Triple("Needs the system connection", Q2IColors.caution, Icons.Filled.Info)
+    OptStatus.NEEDS_BRIDGE -> Triple("Needs Q2I's connection", Q2IColors.caution, Icons.Filled.Info)
     OptStatus.NEEDS_PERMISSION -> Triple("Needs file access", Q2IColors.caution, Icons.Filled.Info)
     OptStatus.UNKNOWN -> Triple("Not checked", Q2IColors.textDim, Icons.Filled.Info)
 }
 
-/** One optimization. [compact] = the Overview variant: headline, one-line body, primary button, link to Health. */
+/** One optimization. [compact] = the Home variant: headline, one-line body, primary button, link to Optimize. */
 @Composable
 fun OptimizationCardRow(
     card: OptimizationCard,
@@ -100,7 +100,7 @@ fun OptimizationCardRow(
                     }
                     if (needsBridge) SecondaryButton("Reconnect", onClick = reconnect)
                 }
-                if (compact && openHealth != null) SecondaryButton("More in Health", onClick = openHealth)
+                if (compact && openHealth != null) QuietButton("Details", onClick = openHealth)
             }
         }
     }

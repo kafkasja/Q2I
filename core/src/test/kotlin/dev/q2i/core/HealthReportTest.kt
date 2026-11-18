@@ -35,7 +35,7 @@ class HealthReportTest {
         assertTrue("Thermal status: normal" in text)
         assertTrue("Right controller: 60 %" in text)
         assertTrue("Auto sleep: recommended" in text)
-        assertTrue("Battery history and background use: read through the system connection" in text)
+        assertTrue("Battery history and background use: read through Q2I's connection" in text)
         assertTrue("Temperatures: read directly by Q2I" in text)
         for (section in listOf("Battery", "Thermals", "Memory", "Background", "Storage", "Optimizations", "Sources")) {
             assertTrue("\n$section\n" in text, section)

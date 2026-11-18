@@ -140,3 +140,65 @@ class SampleLogTest {
         assertTrue(all.size > 50)
     }
 }
+
+class BatteryEstimateTest {
+    @Test fun quickTimeLeftFromChargeCounter() {
+        // 1500 mAh left at 500 mA = 3 h.
+        assertEquals(Duration.ofHours(3), DrainAnalyzer.quickTimeLeft(50, 1_500_000, 3000.0, 500.0))
+    }
+
+    @Test fun quickTimeLeftFallsBackToCapacityTimesLevel() {
+        // No counter: 3000 mAh × 40 % = 1200 mAh at 600 mA = 2 h.
+        assertEquals(Duration.ofHours(2), DrainAnalyzer.quickTimeLeft(40, null, 3000.0, 600.0))
+    }
+
+    @Test fun quickTimeLeftNeedsADraw() {
+        assertNull(DrainAnalyzer.quickTimeLeft(50, 1_500_000, 3000.0, 0.0))
+        assertNull(DrainAnalyzer.quickTimeLeft(50, 1_500_000, 3000.0, null))
+        assertNull(DrainAnalyzer.quickTimeLeft(0, null, 3000.0, 500.0))
+    }
+
+    @Test fun quickTimeLeftIsCapped() {
+        assertEquals(Duration.ofDays(14), DrainAnalyzer.quickTimeLeft(100, null, 3000.0, 1.0))
+    }
+
+    @Test fun fullAtHundred() {
+        assertEquals(Duration.ZERO, DrainAnalyzer.chargeTimeLeft(100, 3000.0, 0.0))
+        assertEquals(Duration.ZERO, DrainAnalyzer.chargeTimeLeft(100, 3000.0, null))
+    }
+
+    @Test fun chargeTimeFromCurrent() {
+        // 3000 mAh × 50 % = 1500 mAh at 1500 mA = 1 h.
+        assertEquals(Duration.ofHours(1), DrainAnalyzer.chargeTimeLeft(50, 3000.0, 1500.0))
+    }
+
+    @Test fun chargeTimeFromRateWhenCurrentIsUnknownOrZero() {
+        assertEquals(Duration.ofHours(2), DrainAnalyzer.chargeTimeLeft(60, 3000.0, null, 20.0))
+        assertEquals(Duration.ofHours(2), DrainAnalyzer.chargeTimeLeft(60, 3000.0, 0.0, 20.0))
+    }
+
+    @Test fun chargeTimeUnknown() {
+        assertNull(DrainAnalyzer.chargeTimeLeft(60, 3000.0, 0.0, null))
+        assertNull(DrainAnalyzer.chargeTimeLeft(60, 0.0, 800.0, null))
+    }
+
+    @Test fun chargeTimeIsCapped() {
+        assertEquals(Duration.ofDays(2), DrainAnalyzer.chargeTimeLeft(1, 3000.0, 10.0))
+    }
+
+    @Test fun chargeRateFromThePlugInGoingOn() {
+        val t = T0
+        val samples = listOf(
+            sample(t, level = 70, plugged = false),
+            sample(t + 600, level = 40, plugged = true),
+            sample(t + 600 + 3600, level = 60, plugged = true),
+        )
+        assertEquals(20.0, DrainAnalyzer.chargeRate(samples))
+    }
+
+    @Test fun chargeRateNeedsAPlugInOfTwentyMinutes() {
+        assertNull(DrainAnalyzer.chargeRate(listOf(sample(T0, level = 40, plugged = true), sample(T0 + 600, level = 42, plugged = true))))
+        assertNull(DrainAnalyzer.chargeRate(listOf(sample(T0, level = 40, plugged = true), sample(T0 + 3600, level = 60, plugged = false))))
+        assertNull(DrainAnalyzer.chargeRate(emptyList()))
+    }
+}

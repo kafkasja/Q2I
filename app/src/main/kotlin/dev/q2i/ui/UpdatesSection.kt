@@ -101,7 +101,7 @@ fun UpdatesPanel(s: UpdatesUiState, vm: UpdatesActions) {
         SwitchRow(
             "Automatic app updates",
             when {
-                !s.bridgeConnected || s.appUpdates == null -> "Connect the system connection to change this."
+                !s.bridgeConnected || s.appUpdates == null -> "Connect Q2I's connection to change this."
                 s.appUpdates.paused -> "Off. Apps only update when you press Update in the Store or your Library."
                 else -> "On, Meta's default. When off, apps only update when you press Update in the Store or your Library."
             },

@@ -4,7 +4,7 @@ enum class InstallFailure { DOWNGRADE, SIGNATURE, NO_SPACE, INVALID, NEEDS_NEWER
 
 data class InstallOutcome(val ok: Boolean, val failure: InstallFailure? = null, val code: String? = null)
 
-/** Installing an APK from shared storage through the system connection, and copying its OBB game files. */
+/** Installing an APK from shared storage through Q2I's connection, and copying its OBB game files. */
 object ApkInstall {
     private val obbName = Regex("""^(main|patch)\.\d+\.(.+)\.obb$""", RegexOption.IGNORE_CASE)
     private val installCode = Regex("""(INSTALL_[A-Z_]+)""")

@@ -175,8 +175,11 @@ class ShellModeTest {
     @Test
     fun paceIsFastOnlyDuringAGame() {
         assertNull(ShellPace.delayMs(interactive = false, gameInFront = true))
-        assertEquals(ShellPace.GAME_MS, ShellPace.delayMs(interactive = true, gameInFront = true))
-        assertEquals(ShellPace.IDLE_MS, ShellPace.delayMs(interactive = true, gameInFront = false))
+        assertEquals(1_000L, ShellPace.delayMs(interactive = true, gameInFront = true))
+        assertEquals(3_000L, ShellPace.delayMs(interactive = true, gameInFront = false))
+        assertEquals(500L, ShellPace.delayMs(interactive = true, gameInFront = true, speed = ShellSpeed.FAST))
+        assertEquals(3_000L, ShellPace.delayMs(interactive = true, gameInFront = true, speed = ShellSpeed.SAVER))
+        assertNull(ShellPace.delayMs(interactive = false, gameInFront = false, speed = ShellSpeed.FAST))
     }
 
     @Test

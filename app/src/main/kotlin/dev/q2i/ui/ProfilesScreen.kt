@@ -247,7 +247,7 @@ private fun Preview(
                 }
                 Box(Modifier.weight(1f))
                 if (!state.canWrite && !plan.isEmpty) {
-                    Text("Preview only: applying needs the system connection", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution)
+                    Text("Preview only: applying needs Q2I's connection", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution)
                 }
             }
         }
@@ -338,7 +338,7 @@ fun ApplyConfirm(plan: Plan, state: UiState, onDismiss: () -> Unit, onConfirm: (
     } else included.map { "${it.label}: ${it.kind.verb().first.lowercase()}" }
     ConfirmDialog(
         title = "Apply ${plan.profile?.title ?: "these changes"}?",
-        summary = planSentence(included) + ". Undo any time in Activity, or all at once in Settings." +
+        summary = planSentence(included) + ". Undo any time in Settings > Activity, or all at once in Settings." +
             if (risky.isNotEmpty()) "\n\nCheck these first. Some people rely on them:" else "",
         lines = lines,
         confirmLabel = applyLabel(included.size),

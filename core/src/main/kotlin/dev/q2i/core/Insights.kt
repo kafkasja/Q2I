@@ -155,22 +155,22 @@ class InsightsEngine(private val clock: Clock) {
         }
 
         if (!input.bridgeConnected && input.wirelessDebuggingOff) {
-            val why = if (input.wirelessTurnedOffSinceQ2i) "Wireless debugging was switched off since Q2I turned it on. " else ""
+            val why = if (input.wirelessTurnedOffSinceQ2i) "Q2I's connection was switched off since Q2I turned it on. " else ""
             out += Insight(
                 id = "bridge",
                 severity = Severity.INFO,
-                title = "Wireless debugging is off",
-                body = "${why}Q2I uses it to change system apps, so for now it only shows information. Turn it on to let " +
-                    "Q2I make changes. Q2I doesn't switch it on by itself while you use the headset. Everything you already changed stays in place.",
-                action = SuggestedAction(ActionKind.RECONNECT_BRIDGE, null, "Turn on"),
+                title = "Q2I can only look right now",
+                body = "${why}Q2I needs its connection to turn apps off or put them to sleep. It doesn't switch it on by itself " +
+                    "while you use the headset. Everything you already changed stays in place.",
+                action = SuggestedAction(ActionKind.RECONNECT_BRIDGE, null, "Let Q2I make changes"),
             )
         } else if (!input.bridgeConnected) {
             out += Insight(
                 id = "bridge",
                 severity = Severity.INFO,
                 title = "Q2I can't make changes right now",
-                body = "The connection Q2I uses to change system apps isn't available. After a restart Q2I " +
-                    "reconnects by itself; if it doesn't, open Settings for help. Everything you already changed stays in place.",
+                body = "Q2I lost the connection it uses to change apps. After a restart Q2I " +
+                    "connects again by itself; if it doesn't, open Settings for help. Everything you already changed stays in place.",
                 action = SuggestedAction(ActionKind.RECONNECT_BRIDGE, null, "Reconnect"),
             )
         }
@@ -182,7 +182,7 @@ class InsightsEngine(private val clock: Clock) {
                 id = "catalog-version",
                 severity = Severity.INFO,
                 title = "Catalog verified on Horizon OS v$cv, you're on v$dv",
-                body = "Q2I's package list was checked on v$cv. Apps it doesn't know stay protected, so nothing unexpected is changed.",
+                body = "Q2I's list of Meta apps was checked on version $cv. Apps it doesn't know stay protected, so nothing unexpected is changed.",
             )
         }
 

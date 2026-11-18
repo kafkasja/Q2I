@@ -29,7 +29,7 @@ class AppDumpReader : DiagnosticsReader {
             val why = run.exceptionOrNull()?.message
                 ?: r?.let { "exit ${it.exitCode}: ${it.output?.lineSequence()?.firstOrNull { l -> l.isNotBlank() }.orEmpty().take(160)}" }
                 ?: "timed out"
-            Log.i("Q2I", "In-app ${cmd.name} unavailable ($why); using the system connection")
+            Log.i("Q2I", "In-app ${cmd.name} unavailable ($why); using Q2I's connection")
             return null
         }
         return DiagOutput(out, SourceKind.APP_DUMP)
@@ -61,7 +61,7 @@ class AppDumpReader : DiagnosticsReader {
     }
 }
 
-/** Runs the command over the system connection, when it is up. */
+/** Runs the command over Q2I's connection, when it is up. */
 class BridgeReader(private val bridge: Bridge) : DiagnosticsReader {
     override suspend fun read(cmd: DiagCommand): DiagOutput? {
         if (!bridge.isConnected) return null

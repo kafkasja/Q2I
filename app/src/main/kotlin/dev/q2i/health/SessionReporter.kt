@@ -18,6 +18,8 @@ import dev.q2i.core.LogEntry
 import dev.q2i.core.LogKind
 import dev.q2i.core.SessionReport
 import dev.q2i.core.VrApiLog
+import dev.q2i.footprint.FootprintPrefs
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,10 +70,13 @@ object SessionReporter {
         s.maxThermal = power.currentThermalStatus
         if (live.putIfAbsent(id, s) != null) return
         runCatching { power.addThermalStatusListener(app.mainExecutor, listener) }.onFailure { Log.w(TAG, "No thermal listener", it) }
-        s.poller = scope.launch {
-            while (isActive) {
-                delay(POLL_MS)
-                readFrames(app, s)
+        // Frame-rate report (Settings): reading the log every few minutes is the only regular work during a game.
+        if (FootprintPrefs.frameReport(app)) {
+            s.poller = scope.launch {
+                while (isActive) {
+                    delay(POLL_MS)
+                    readFrames(app, s)
+                }
             }
         }
     }
@@ -86,7 +91,7 @@ object SessionReporter {
         scope.launch {
             try {
                 delay(EXIT_SETTLE_MS)
-                readFrames(app, s)
+                if (s.poller != null) readFrames(app, s)
                 val report = build(app, s, pkg, endedAt)
                 HealthFiles.sessions(app).append(report)
                 app.container.store.log.append(
@@ -143,11 +148,11 @@ object SessionReporter {
         )
     }
 
-    /** ApplicationExitInfo needs DUMP for another app's records; without it, the dump through the system connection. */
+    /** ApplicationExitInfo needs DUMP for another app's records; without it, the dump through Q2I's connection. */
     private suspend fun exitFor(context: Context, pkg: String, fromMs: Long, toMs: Long): ExitRecord? {
         val am = context.getSystemService(ActivityManager::class.java)
         val viaApi = runCatching { am.getHistoricalProcessExitReasons(pkg, 0, 10).map(::record) }
-            .onFailure { Log.i(TAG, "Exit reasons not readable in-app (${it.message}); trying the system connection") }
+            .onFailure { Log.i(TAG, "Exit reasons not readable in-app (${it.message}); trying Q2I's connection") }
             .getOrNull()
         val records = viaApi ?: run {
             val bridge = context.container.bridge

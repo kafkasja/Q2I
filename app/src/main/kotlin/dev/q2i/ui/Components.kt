@@ -78,7 +78,7 @@ val SmallTarget = 48.dp
 
 // ---- State helpers (UI-side; read-only and busy are separate things) ----
 
-/** Q2I can change the headset: the system connection is up and the catalog knows this OS build. */
+/** Q2I can change the headset: Q2I's connection is up and the catalog knows this OS build. */
 val UiState.canWrite: Boolean get() = bridge is BridgeState.Connected && catalogFound
 
 /** No action is running. */
@@ -89,20 +89,20 @@ data class ReadOnly(val text: String, val actionLabel: String?, val enablesWirel
 
 fun readOnlyReason(bridge: BridgeState, catalogFound: Boolean, osBuild: String): ReadOnly? = when {
     !catalogFound -> ReadOnly(
-        "Read-only: this OS build ($osBuild) isn't in Q2I's catalog yet, so Q2I shows information and changes nothing.",
+        "Look only: Q2I doesn't know this headset version yet ($osBuild), so it shows information and changes nothing.",
         null, false,
     )
     bridge is BridgeState.Connected -> null
-    bridge is BridgeState.Connecting -> ReadOnly("Connecting to the headset's system service…", null, false)
+    bridge is BridgeState.Connecting -> ReadOnly("Q2I is connecting so it can make changes…", null, false)
     bridge is BridgeState.WaitingForAllow -> ReadOnly(
-        "Read-only until you tap Allow on the \"Allow debugging?\" prompt in the headset.", null, false,
+        "Look for a message in the headset that asks to allow access, and choose Allow. Until then Q2I can only look.", null, false,
     )
     bridge is BridgeState.WirelessDebuggingOff -> ReadOnly(
-        "Read-only: wireless debugging is off. Turn it on to let Q2I make changes. Everything you changed stays in place.",
-        "Turn on", true,
+        "Q2I can only look right now: its connection is switched off. Press Let Q2I make changes. Everything you changed stays in place.",
+        "Let Q2I make changes", true,
     )
     bridge is BridgeState.Unavailable -> ReadOnly(
-        "Read-only: Q2I's system connection isn't available. Everything you changed stays in place.",
+        "Q2I can only look right now: it lost its connection. Everything you changed stays in place.",
         "Reconnect", true,
     )
     else -> null
@@ -606,7 +606,7 @@ fun bridgeText(b: BridgeState): Pair<String, Color> = when (b) {
     BridgeState.Connecting -> "Connecting…" to Q2IColors.textDim
     BridgeState.WaitingForAllow -> "Waiting for you to tap \"Allow\"" to Q2IColors.caution
     is BridgeState.Unavailable -> "Not connected" to Q2IColors.caution
-    is BridgeState.WirelessDebuggingOff -> "Wireless debugging is off" to Q2IColors.caution
+    is BridgeState.WirelessDebuggingOff -> "Connection off" to Q2IColors.caution
 }
 
 /** A small connection chip for screen title rows. */

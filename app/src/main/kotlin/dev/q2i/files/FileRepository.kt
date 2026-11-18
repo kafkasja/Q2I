@@ -52,7 +52,7 @@ data class BatchResult(
 data class StorageSpace(val freeBytes: Long, val totalBytes: Long)
 
 /**
- * Files: shared storage directly (java.io), Android/data and Android/obb through the system connection. Picks the
+ * Files: shared storage directly (java.io), Android/data and Android/obb through Q2I's connection. Picks the
  * operations by zone; anything that touches APP_DATA (also across zones) runs as one shell command.
  */
 class FileRepository(

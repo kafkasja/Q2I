@@ -26,9 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +72,17 @@ import dev.q2i.ui.LocalUiPrefs
 import dev.q2i.ui.MainViewModel
 import dev.q2i.ui.OnboardingScreen
 import dev.q2i.ui.OverviewScreen
+import dev.q2i.ui.BackRow
+import dev.q2i.ui.HomeNav
+import dev.q2i.ui.ImproveScreen
+import dev.q2i.ui.LibraryPage
+import dev.q2i.ui.MainEvent
+import dev.q2i.ui.OptimizePage
+import dev.q2i.ui.OptimizeTab
+import dev.q2i.ui.SettingsPage
+import dev.q2i.ui.SubTabs
+import dev.q2i.ui.UninstallHost
+import androidx.activity.compose.BackHandler
 import dev.q2i.ui.ProfilesScreen
 import dev.q2i.ui.Q2IColors
 import dev.q2i.ui.Q2IIcons
@@ -96,18 +105,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
 /**
- * Rail tabs in three groups, separated by a rule: what you use the headset for (Library, Files), what Q2I tunes
- * (Overview, Health, Apps, Profiles), and Q2I itself (Activity, Settings). [group] decides where the rules go.
+ * Four rail tabs. Pages inside a tab: Library (Games & apps, Files), Optimize (Clean up & speed up, Profiles,
+ * Each app) and Settings (Health details, Activity as sub-pages).
  */
-enum class Tab(val title: String, val icon: ImageVector, val group: Int) {
-    LIBRARY("Library", Q2IIcons.Grid, 0),
-    FILES("Files", Q2IIcons.Folder, 0),
-    OVERVIEW("Overview", Icons.Filled.Home, 1),
-    HEALTH("Health", Icons.Filled.Favorite, 1),
-    APPS("Apps", Icons.Filled.List, 1),
-    PROFILES("Profiles", Q2IIcons.Tune, 1),
-    ACTIVITY("Activity", Q2IIcons.History, 2),
-    SETTINGS("Settings", Icons.Filled.Settings, 2),
+enum class Tab(val title: String, val icon: ImageVector) {
+    HOME("Home", Icons.Filled.Home),
+    LIBRARY("Library", Q2IIcons.Grid),
+    OPTIMIZE("Optimize", Q2IIcons.Tune),
+    SETTINGS("Settings", Icons.Filled.Settings),
 }
 
 class MainActivity : ComponentActivity() {
@@ -116,13 +121,18 @@ class MainActivity : ComponentActivity() {
     private val libraryVm: LibraryViewModel by viewModels()
     private val updatesVm: UpdatesViewModel by viewModels()
     private val filesVm: FilesViewModel by viewModels()
-    /** The Files tab is showing (re-checked in onResume: file access may have changed in Settings). */
+    /** Library > Files is showing (re-checked in onResume: file access may have changed in Settings). */
     @Volatile private var filesVisible = false
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         updatesVm.vpnConsentResult(it.resultCode == RESULT_OK)
     }
     private val pickCover = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> libraryVm.coverPicked(uri) }
     private val prefs by lazy { UiPrefs(applicationContext) }
+
+    /** No system connection: Android's uninstall dialog, one app after the other. */
+    private val systemQueue = ArrayDeque<String>()
+    private val systemBatch = mutableListOf<String>()
+    private val systemUninstall = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { nextSystemUninstall() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -137,8 +147,12 @@ class MainActivity : ComponentActivity() {
                     var pauseUpdates by rememberSaveable { mutableStateOf(true) }
                     val libraryMsg by remember { libraryVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
                     val filesMsg by remember { filesVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
-                    var tab by rememberSaveable { mutableStateOf(if (openedAsFiles(intent)) Tab.FILES else Tab.LIBRARY) }
-                    LaunchedEffect(Unit) { openFilesRequests.collect { tab = Tab.FILES } }
+                    var tab by rememberSaveable { mutableStateOf(Tab.LIBRARY) }
+                    var libraryPage by rememberSaveable { mutableStateOf(if (openedAsFiles(intent)) LibraryPage.FILES else LibraryPage.GAMES) }
+                    var optimizePage by rememberSaveable { mutableStateOf(OptimizePage.IMPROVE) }
+                    var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+                    LaunchedEffect(Unit) { openFilesRequests.collect { tab = Tab.LIBRARY; libraryPage = LibraryPage.FILES } }
+                    LaunchedEffect(Unit) { vm.events.collect(::onMainEvent) }
                     var appsFilter by rememberSaveable { mutableStateOf(AppFilter.CAN_CHANGE) }
                     var appsSort by rememberSaveable { mutableStateOf(AppSort.NAME) }
                     val snackbar = remember { SnackbarHostState() }
@@ -156,9 +170,10 @@ class MainActivity : ComponentActivity() {
                     }
                     LaunchedEffect(Unit) { updatesVm.events.collect(::onUpdatesEvent) }
                     LaunchedEffect(Unit) { filesVm.events.collect(::onFilesEvent) }
-                    LaunchedEffect(tab) {
-                        filesVisible = tab == Tab.FILES
-                        if (tab == Tab.FILES) filesVm.onEnter()
+                    val filesShown = tab == Tab.LIBRARY && libraryPage == LibraryPage.FILES
+                    LaunchedEffect(filesShown) {
+                        filesVisible = filesShown
+                        if (filesShown) filesVm.onEnter()
                     }
                     LaunchedEffect(filesMsg?.id) {
                         val m = filesMsg ?: return@LaunchedEffect
@@ -210,42 +225,71 @@ class MainActivity : ComponentActivity() {
                                         if (pauseUpdates) updatesVm.setOsPaused(true) else updatesVm.dismissAsk()
                                     }
                                     prefs.markOnboarded(true)
-                                    tab = Tab.OVERVIEW
+                                    tab = Tab.HOME
                                 }
                             }
                             return@Scaffold
                         }
+                        UninstallHost(state, vm)
                         Row(Modifier.fillMaxSize().padding(pad)) {
-                            Rail(tab) { tab = it }
+                            // Choosing a tab again goes back to its first page (Settings sub-pages close).
+                            Rail(tab) { t -> if (t == tab && t == Tab.SETTINGS) settingsPage = SettingsPage.MAIN; tab = t }
                             Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = Space.xxl, vertical = Space.xl)) {
+                                val openHealth = { tab = Tab.SETTINGS; settingsPage = SettingsPage.HEALTH }
+                                val openActivity = { tab = Tab.SETTINGS; settingsPage = SettingsPage.ACTIVITY }
+                                val readOnly = readOnlyReason(state.bridge, catalogFound = true, state.osBuild)
                                 when (tab) {
-                                    Tab.LIBRARY -> LibraryScreen(
-                                        libraryVm, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),
-                                        onTurnOn = { vm.toggle(it, ChangeKind.ENABLE) },
-                                        onReconnect = { vm.reconnect(enableWireless = it) },
+                                    Tab.HOME -> OverviewScreen(
+                                        state, vm, health, healthVm, updates, updatesVm,
+                                        HomeNav(
+                                            openProfiles = { tab = Tab.OPTIMIZE; optimizePage = OptimizePage.PROFILES },
+                                            openOptimize = { tab = Tab.OPTIMIZE; optimizePage = OptimizePage.IMPROVE },
+                                            openHealth = openHealth,
+                                            openActivity = openActivity,
+                                        ),
                                     )
-                                    Tab.FILES -> FilesScreen(
-                                        filesVm, health, healthVm, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),
-                                        onReconnect = { vm.reconnect(enableWireless = it) },
-                                    )
-                                    Tab.OVERVIEW -> OverviewScreen(
-                                        state, vm, ::uninstall,
-                                        openProfiles = { tab = Tab.PROFILES },
-                                        openUnusedApps = { appsFilter = AppFilter.UNUSED; appsSort = AppSort.SIZE; tab = Tab.APPS },
-                                        openActivity = { tab = Tab.ACTIVITY },
-                                        health = health,
-                                        healthVm = healthVm,
-                                        openHealth = { tab = Tab.HEALTH },
-                                        updates = updates,
-                                        updatesVm = updatesVm,
-                                    )
-                                    Tab.HEALTH -> HealthScreen(
-                                        healthVm, health, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),
-                                    ) { vm.reconnect(enableWireless = it) }
-                                    Tab.APPS -> AppsScreen(state, vm, ::uninstall, appsFilter, { appsFilter = it }, appsSort, { appsSort = it })
-                                    Tab.PROFILES -> ProfilesScreen(state, vm)
-                                    Tab.ACTIVITY -> ActivityScreen(state, vm, ::share)
-                                    Tab.SETTINGS -> SettingsScreen(state, vm, updates, updatesVm, ::openSettings) { prefs.markOnboarded(false) }
+                                    Tab.LIBRARY -> Column(Modifier.fillMaxSize()) {
+                                        SubTabs(LibraryPage.entries.map { it.title }, libraryPage.ordinal) { libraryPage = LibraryPage.entries[it] }
+                                        Box(Modifier.weight(1f)) {
+                                            when (libraryPage) {
+                                                LibraryPage.GAMES -> LibraryScreen(
+                                                    libraryVm, readOnly,
+                                                    onTurnOn = { vm.toggle(it, ChangeKind.ENABLE) },
+                                                    onReconnect = { vm.reconnect(enableWireless = it) },
+                                                    canUninstall = vm::mayUninstall,
+                                                    onUninstall = ::uninstall,
+                                                )
+                                                LibraryPage.FILES -> FilesScreen(filesVm, health, healthVm, readOnly, onReconnect = { vm.reconnect(enableWireless = it) })
+                                            }
+                                        }
+                                    }
+                                    Tab.OPTIMIZE -> OptimizeTab(optimizePage, { optimizePage = it }) { page ->
+                                        when (page) {
+                                            OptimizePage.IMPROVE -> ImproveScreen(state, vm, health, healthVm)
+                                            OptimizePage.PROFILES -> ProfilesScreen(state, vm)
+                                            OptimizePage.APPS -> AppsScreen(state, vm, ::uninstall, appsFilter, { appsFilter = it }, appsSort, { appsSort = it })
+                                        }
+                                    }
+                                    Tab.SETTINGS -> {
+                                        BackHandler(enabled = settingsPage != SettingsPage.MAIN) { settingsPage = SettingsPage.MAIN }
+                                        when (settingsPage) {
+                                            SettingsPage.MAIN -> SettingsScreen(
+                                                state, vm, updates, updatesVm, ::openSettings,
+                                                openHealth = { settingsPage = SettingsPage.HEALTH },
+                                                openActivity = { settingsPage = SettingsPage.ACTIVITY },
+                                            ) { prefs.markOnboarded(false) }
+                                            SettingsPage.HEALTH -> Column(Modifier.fillMaxSize()) {
+                                                BackRow("Settings") { settingsPage = SettingsPage.MAIN }
+                                                Box(Modifier.weight(1f)) {
+                                                    HealthScreen(healthVm, health, readOnly) { vm.reconnect(enableWireless = it) }
+                                                }
+                                            }
+                                            SettingsPage.ACTIVITY -> Column(Modifier.fillMaxSize()) {
+                                                BackRow("Settings") { settingsPage = SettingsPage.MAIN }
+                                                Box(Modifier.weight(1f)) { ActivityScreen(state, vm, ::share) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -286,9 +330,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun uninstall(pkg: String) {
-        runCatching { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))) }
-            .onFailure { vm.message("The headset can't uninstall this app from here. Uninstall it from your library.") }
+    /** Every single-app Uninstall button: the same confirm, progress and leftover review as the unused-app list. */
+    private fun uninstall(pkg: String) = vm.askUninstall(listOf(pkg))
+
+    private fun onMainEvent(e: MainEvent) {
+        when (e) {
+            is MainEvent.SystemUninstall -> {
+                if (systemQueue.isNotEmpty() || systemBatch.isNotEmpty()) return
+                systemBatch += e.pkgs
+                systemQueue.addAll(e.pkgs)
+                nextSystemUninstall()
+            }
+            MainEvent.PackagesRemoved -> {
+                libraryVm.refresh()
+                healthVm.refresh(force = true)
+                if (filesVisible) filesVm.refresh()
+            }
+        }
+    }
+
+    /** Opens Android's uninstall dialog for the next app; when none is left, Q2I checks what is gone. */
+    private fun nextSystemUninstall() {
+        val pkg = systemQueue.removeFirstOrNull()
+        if (pkg == null) {
+            val done = systemBatch.toList()
+            systemBatch.clear()
+            if (done.isNotEmpty()) vm.systemUninstallFinished(done)
+            return
+        }
+        vm.systemUninstallProgress(systemBatch.size - systemQueue.size, systemBatch.size, pkg)
+        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        runCatching { systemUninstall.launch(intent) }.onFailure {
+            vm.message("The headset can't uninstall ${vm.state.value.data.label(pkg)} from here. Uninstall it from Meta's library.")
+            nextSystemUninstall()
+        }
     }
 
     /** Writes [text] to an export file on IO, then opens the share sheet. */
@@ -354,7 +429,7 @@ class MainActivity : ComponentActivity() {
             is FilesEvent.InstallWithSystem -> {
                 if (!packageManager.canRequestPackageInstalls()) {
                     runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
-                    filesVm.message("Allow Q2I to install apps, then come back and tap Install again. Game files (OBB) need the system connection.")
+                    filesVm.message("Allow Q2I to install apps, then come back and tap Install again. Game files (.obb) need Q2I's connection.")
                 } else {
                     runCatching {
                         startActivity(
@@ -386,7 +461,7 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Navigation rail: wide enough for 16 sp labels, one focus stop per tab, same focus ring as everything else.
- * Groups are split by a thin rule; the rail scrolls if the panel is resized shorter than the eight tabs.
+ * Scrolls if the panel is resized very short.
  */
 @Composable
 private fun Rail(current: Tab, select: (Tab) -> Unit) {
@@ -395,10 +470,7 @@ private fun Rail(current: Tab, select: (Tab) -> Unit) {
             .padding(vertical = Space.l, horizontal = Space.s).selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
-        Tab.entries.forEachIndexed { i, t ->
-            if (i > 0 && Tab.entries[i - 1].group != t.group) {
-                Box(Modifier.padding(horizontal = Space.l, vertical = Space.s).fillMaxWidth().height(1.dp).background(Q2IColors.outline))
-            }
+        Tab.entries.forEach { t ->
             val on = t == current
             Column(
                 Modifier.fillMaxWidth().heightIn(min = 72.dp)

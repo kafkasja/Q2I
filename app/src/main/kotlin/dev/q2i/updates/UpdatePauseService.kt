@@ -48,6 +48,11 @@ class UpdatePauseService : VpnService() {
 
     private class Tunnel(val pfd: ParcelFileDescriptor, val wakeRead: FileDescriptor, val wakeWrite: FileDescriptor, val thread: Thread)
 
+    override fun onCreate() {
+        super.onCreate()
+        alive = true
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         post { sync(startId) }
@@ -66,7 +71,10 @@ class UpdatePauseService : VpnService() {
     override fun onDestroy() {
         control.execute { if (tunnel != null) stopTunnel(status(PauseServiceState.STOPPED)) }
         control.shutdown()
+        alive = false
         super.onDestroy()
+        // Nothing runs in this process any more: end it instead of leaving it cached (about 40 MB).
+        UpdatePause.exitWhenIdle { control.isTerminated }
     }
 
     /**
@@ -260,10 +268,16 @@ class UpdatePauseService : VpnService() {
 
     private fun now(): String = Instant.now().toString()
 
-    private companion object {
-        const val TAG = "Q2I"
-        const val MTU = 1500
+    companion object {
+        /** True between onCreate and onDestroy (this process only). */
+        @Volatile
+        var alive = false
+            private set
+
+        private const val TAG = "Q2I"
+
+        private const val MTU = 1500
         /** How often the counters reach the status file while packets arrive. */
-        const val FLUSH_MS = 10_000L
+        private const val FLUSH_MS = 10_000L
     }
 }

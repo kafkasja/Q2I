@@ -98,7 +98,7 @@ private fun PlaceRow(title: String, icon: ImageVector, selected: Boolean, locked
             title, style = MaterialTheme.typography.bodyLarge, color = if (selected) Q2IColors.text else Q2IColors.text.copy(alpha = 0.9f),
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
-        if (locked) Icon(Icons.Filled.Lock, "Needs the system connection", tint = Q2IColors.textDim, modifier = Modifier.size(18.dp))
+        if (locked) Icon(Icons.Filled.Lock, "Needs Q2I's connection", tint = Q2IColors.textDim, modifier = Modifier.size(18.dp))
         caption?.let { Text(it, style = Q2IType.numberSmall, color = Q2IColors.textDim) }
     }
 }

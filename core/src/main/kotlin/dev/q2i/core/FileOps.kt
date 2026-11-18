@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 /** The bridge's stderr when it has no connection (Bridge.NOT_CONNECTED uses this text). */
-const val BRIDGE_NOT_CONNECTED = "Q2I's system connection isn't available"
+const val BRIDGE_NOT_CONNECTED = "Q2I's connection isn't available"
 
 /** The bridge's stderr when a command ran past its time limit. The command may still be running on the headset. */
 const val BRIDGE_TIMED_OUT = "The headset didn't answer in time"
@@ -368,7 +368,7 @@ object SpaceProbe {
 }
 
 /**
- * Android/data and Android/obb through the system connection, as text commands only (file bytes never travel
+ * Android/data and Android/obb through Q2I's connection, as text commands only (file bytes never travel
  * through the bridge). Checks exit codes and parses output; never uses [ShellResult.ok], because a file name
  * may contain "Exception occurred".
  */

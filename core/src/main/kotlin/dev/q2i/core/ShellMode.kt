@@ -167,14 +167,11 @@ class ShellWatch(private val self: String, private val isImmersive: (String) -> 
  * all while the screen is off (no app can be switched then; the watcher waits for the screen-on broadcast).
  */
 object ShellPace {
-    const val GAME_MS = 500L
-    const val IDLE_MS = 2_000L
-
-    /** Null = wait for the screen to come on. */
-    fun delayMs(interactive: Boolean, gameInFront: Boolean): Long? = when {
+    /** Null = wait for the screen to come on. [speed] is the user's "Shell mode return speed" (Settings). */
+    fun delayMs(interactive: Boolean, gameInFront: Boolean, speed: ShellSpeed = ShellSpeed.DEFAULT): Long? = when {
         !interactive -> null
-        gameInFront -> GAME_MS
-        else -> IDLE_MS
+        gameInFront -> speed.gameMs
+        else -> speed.idleMs
     }
 }
 

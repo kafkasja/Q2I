@@ -151,7 +151,7 @@ fun ControllersSection(state: HealthUiState) {
                 g == null -> LoadingState("Reading controller history…")
                 g.controllerHistory.isEmpty() -> Text(
                     if (state.bridgeConnected) "No readings yet. Turn the controllers on while the headset is awake."
-                    else "No readings yet. Q2I reads the controllers through system statistics or the system connection.",
+                    else "No readings yet. Q2I reads the controllers through system statistics or Q2I's connection.",
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
                 )
                 else -> {
@@ -208,7 +208,7 @@ fun WifiSection(state: HealthUiState, retry: () -> Unit) {
                             Tile(r.standardName ?: "—", "Wi-Fi standard", Modifier.weight(1f))
                             Tile(
                                 r.disconnects24h?.toString() ?: "—", "Disconnects in 24 h", Modifier.weight(1f),
-                                caption = if (r.disconnects24h == null) "Needs the system connection" else r.disconnectsPerDay?.let { "${pct1(it)} a day on average" },
+                                caption = if (r.disconnects24h == null) "Needs Q2I's connection" else r.disconnectsPerDay?.let { "${pct1(it)} a day on average" },
                             )
                         }
                     }
@@ -242,7 +242,7 @@ fun HealthAlertsPanel(alerts: List<HealthAlert>, openHealth: () -> Unit) {
                         Text(a.body, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
                     }
                     QuietButton("Not now", color = Q2IColors.textDim) { prefs.dismiss(a.id) }
-                    if (a.kind != HealthAlertKind.SESSION) PrimaryButton("See in Health", onClick = openHealth)
+                    if (a.kind != HealthAlertKind.SESSION) PrimaryButton("Details", onClick = openHealth)
                 }
             }
         }

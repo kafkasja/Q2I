@@ -56,20 +56,39 @@ import androidx.compose.runtime.getValue
 /** Free and total bytes of the headset's internal storage (a fact, not a promise). */
 private data class Storage(val free: Long, val total: Long)
 
+/** Where Home's links go (other tabs and pages). */
+class HomeNav(
+    val openProfiles: () -> Unit,
+    val openOptimize: () -> Unit,
+    val openHealth: () -> Unit,
+    val openActivity: () -> Unit,
+)
+
+/** One entry in Home's suggestion list: a group of insights, or a measured optimization. */
+private sealed interface Suggestion {
+    val key: String
+    data class Insights(val g: Group) : Suggestion { override val key get() = "i:" + g.key }
+    data class Card(val card: dev.q2i.core.OptimizationCard) : Suggestion { override val key get() = "opt:" + card.def.id.name }
+}
+
+/** Home shows this many suggestions before "Show all". */
+private const val HOME_SUGGESTIONS = 4
+
+/**
+ * Home: one sentence about what Q2I did, the key numbers, the top suggestions (each with its own button), and the
+ * latest changes with Undo. Everything else lives in Optimize and Settings.
+ */
 @Composable
 fun OverviewScreen(
     state: UiState,
     vm: MainViewModel,
-    uninstall: (String) -> Unit,
-    openProfiles: () -> Unit,
-    openUnusedApps: () -> Unit,
-    openActivity: () -> Unit,
     health: HealthUiState,
     healthVm: HealthViewModel,
-    openHealth: () -> Unit,
     updates: UpdatesUiState,
     updatesVm: UpdatesViewModel,
+    nav: HomeNav,
 ) {
+    val openHealth = nav.openHealth
     val prefs = LocalUiPrefs.current
     // Battery facts and the top optimizations come from the Health data (cached for 2 minutes).
     LaunchedEffect(Unit) { healthVm.refresh() }
@@ -82,10 +101,14 @@ fun OverviewScreen(
     }
     val insights = state.report?.insights.orEmpty().filter { it.id != "bridge" && !prefs.isDismissed(it.id) }
     val groups = remember(insights) { group(insights) }
+    val suggestions = remember(groups, topCards) { groups.map { Suggestion.Insights(it) } + topCards.map { Suggestion.Card(it) } }
+    var allSuggestions by rememberSaveable { mutableStateOf(false) }
+    var unusedDialog by rememberSaveable { mutableStateOf(false) }
+    val shownSuggestions = if (allSuggestions) suggestions else suggestions.take(HOME_SUGGESTIONS)
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         item {
-            ScreenTitle("Overview", "What Q2I did for you, and what it suggests next") {
+            ScreenTitle("Home", "What Q2I did for you, and what to do next") {
                 val busy = state.busy ?: health.busy
                 if (busy != null) {
                     CircularProgressIndicator(Modifier.size(24.dp), color = Q2IColors.action, strokeWidth = 3.dp)
@@ -105,36 +128,39 @@ fun OverviewScreen(
             }
         }
         state.applying?.let { p -> item { ApplyingPanel(p) } }
-        item { Hero(state, health, storage, openProfiles, openHealth) }
+        item { Hero(state, health, healthVm, storage, nav) }
         if (updatesBannerCase(updates) != null) item { UpdatesBanner(updates, updatesVm) }
         health.guards?.alerts?.takeIf { it.isNotEmpty() }?.let { alerts -> item { HealthAlertsPanel(alerts, openHealth) } }
 
-        item { SectionHeader("Suggestions", modifier = Modifier.padding(top = Space.l)) }
+        item {
+            SectionHeader("Suggestions", "Each one does what it says, right here. Measured changes can be undone in Optimize.", Modifier.padding(top = Space.l)) {
+                QuietButton("All optimizations", onClick = nav.openOptimize)
+            }
+        }
         when {
             state.loading -> item { LoadingState("Looking at your headset…") }
-            groups.isEmpty() -> item {
+            suggestions.isEmpty() -> item {
                 EmptyState("Nothing to suggest", "Your headset looks tidy. Q2I checks again every time you open it.", Icons.Filled.CheckCircle)
             }
-            else -> items(groups, key = { it.key }) { g -> SuggestionGroup(g, state, vm, uninstall, openUnusedApps) }
-        }
-
-        if (topCards.isNotEmpty()) {
-            item {
-                SectionHeader("Top optimizations", "Measured on your headset. Every change can be undone in Health.", Modifier.padding(top = Space.l)) {
-                    QuietButton("All in Health", onClick = openHealth)
+            else -> {
+                items(shownSuggestions, key = { it.key }) { sug ->
+                    when (sug) {
+                        is Suggestion.Insights -> SuggestionGroup(sug.g, state, vm) { unusedDialog = true }
+                        is Suggestion.Card -> OptimizationCardRow(sug.card, healthVm, health, reconnect, compact = true, openHealth = nav.openOptimize)
+                    }
                 }
-            }
-            items(topCards, key = { "opt:" + it.def.id.name }) { card ->
-                OptimizationCardRow(card, healthVm, health, reconnect, compact = true, openHealth = openHealth)
+                if (suggestions.size > HOME_SUGGESTIONS) item {
+                    QuietButton(if (allSuggestions) "Show fewer" else "Show all ${suggestions.size} suggestions") { allSuggestions = !allSuggestions }
+                }
             }
         }
 
         item {
             SectionHeader("Recent changes", modifier = Modifier.padding(top = Space.l)) {
-                if (state.log.isNotEmpty()) QuietButton("See all in Activity", onClick = openActivity)
+                if (state.log.isNotEmpty()) QuietButton("See all", onClick = nav.openActivity)
             }
         }
-        val recent = state.data.recentLog.take(6)
+        val recent = state.data.recentLog.take(4)
         when {
             state.loading -> Unit
             recent.isEmpty() -> item {
@@ -150,7 +176,8 @@ fun OverviewScreen(
         }
         item { Gap(Space.xl) }
     }
-    // Cards that need a choice first (files to delete, game settings) open the same dialogs as on Health.
+    // Cards that need a choice first (files to delete, game settings) open the same dialogs as in Optimize.
+    if (unusedDialog) UnusedAppsDialog(state, vm) { unusedDialog = false }
     health.cleanup?.let { CleanupDialog(it, healthVm) }
     health.perf?.let { PerfDialog(it, healthVm, health.busy) }
 }
@@ -158,7 +185,7 @@ fun OverviewScreen(
 // ---- Hero: one sentence about what Q2I did, then the facts ----
 
 @Composable
-private fun Hero(state: UiState, health: HealthUiState, storage: Storage?, openProfiles: () -> Unit, openHealth: () -> Unit) {
+private fun Hero(state: UiState, health: HealthUiState, healthVm: HealthViewModel, storage: Storage?, nav: HomeNav) {
     val byPkg = state.data.byPkg
     // Only what Q2I did and is still in place; stock-disabled packages don't count.
     val off = state.applied.disabled.count { byPkg[it]?.state == AppState.DISABLED }
@@ -195,7 +222,7 @@ private fun Hero(state: UiState, health: HealthUiState, storage: Storage?, openP
                             style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        QuietButton(if (state.activeProfile == null) "Choose" else "Change", onClick = openProfiles)
+                        QuietButton(if (state.activeProfile == null) "Choose" else "Change", onClick = nav.openProfiles)
                     }
                 }
                 Fact("Battery", Modifier.weight(1f)) {
@@ -206,25 +233,28 @@ private fun Hero(state: UiState, health: HealthUiState, storage: Storage?, openP
                             style = MaterialTheme.typography.titleMedium.merge(Q2IType.numberSmall.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize)),
                             maxLines = 1, modifier = Modifier.weight(1f, fill = false),
                         )
-                        QuietButton("Details", onClick = openHealth)
+                        QuietButton("Details", onClick = nav.openHealth)
                     }
                     b.caption?.let {
                         Text(it, style = MaterialTheme.typography.bodyMedium, color = if (b.warn) Q2IColors.caution else Q2IColors.textDim, maxLines = 2)
                     }
                 }
                 Fact("Free storage", Modifier.weight(1f)) {
-                    Text(
-                        storage?.let { "${formatBytes(it.free)} of ${formatBytes(it.total)}" } ?: "—",
-                        style = MaterialTheme.typography.titleMedium.merge(Q2IType.numberSmall.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize)),
-                        maxLines = 1,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Text(
+                            storage?.let { "${formatBytes(it.free)} of ${formatBytes(it.total)}" } ?: "—",
+                            style = MaterialTheme.typography.titleMedium.merge(Q2IType.numberSmall.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize)),
+                            maxLines = 1, modifier = Modifier.weight(1f, fill = false),
+                        )
+                        QuietButton("Free up", onClick = nav.openOptimize)
+                    }
                 }
                 Fact("Meta apps in the background", Modifier.weight(1f)) {
                     // Prefer the Health count (non-cached Meta processes, comparable with a stock headset).
                     val meta = ((health.memory as? Section.Ready)?.value)?.meta
                     val n = meta?.active ?: state.report?.summary?.metaProcesses
                     Text(
-                        n?.toString() ?: if (state.canWrite) "—" else "Needs the system connection",
+                        n?.toString() ?: if (state.canWrite) "—" else "Needs Q2I's connection",
                         style = if (n != null) MaterialTheme.typography.titleMedium.merge(Q2IType.numberSmall.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize))
                         else MaterialTheme.typography.bodyLarge,
                         color = if (n != null) Q2IColors.text else Q2IColors.textDim,
@@ -235,6 +265,7 @@ private fun Hero(state: UiState, health: HealthUiState, storage: Storage?, openP
                     }
                 }
             }
+            MetaSleepAction(healthVm, health)
         }
     }
 }
@@ -308,11 +339,11 @@ private fun group(insights: List<Insight>): List<Group> {
 }
 
 @Composable
-private fun SuggestionGroup(g: Group, state: UiState, vm: MainViewModel, uninstall: (String) -> Unit, openUnusedApps: () -> Unit) {
+private fun SuggestionGroup(g: Group, state: UiState, vm: MainViewModel, chooseUnused: () -> Unit) {
     val prefs = LocalUiPrefs.current
     when (g.kind) {
         Kind.WARNING, Kind.OTHER -> Panel(accent = if (g.kind == Kind.WARNING) Q2IColors.caution else null) {
-            InsightRow(g.items.first(), state, vm, uninstall, big = true)
+            InsightRow(g.items.first(), state, vm, big = true)
         }
         Kind.UNUSED -> {
             val bytes = g.items.sumOf { i -> i.pkg?.let { state.data.byPkg[it]?.totalBytes } ?: 0L }
@@ -325,12 +356,12 @@ private fun SuggestionGroup(g: Group, state: UiState, vm: MainViewModel, uninsta
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            "Your games and apps, not Meta's. Uninstalling is up to you; you can reinstall from your library.",
+                            "Your games and apps, not Meta's. Pick which to uninstall; you can reinstall from your library.",
                             style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
                         )
                     }
                     QuietButton("Not now") { g.items.forEach { prefs.dismiss(it.id) } }
-                    PrimaryButton("Review", onClick = openUnusedApps)
+                    PrimaryButton("Choose apps to uninstall", enabled = state.idle, onClick = chooseUnused)
                 }
             }
         }
@@ -351,7 +382,7 @@ private fun SuggestionGroup(g: Group, state: UiState, vm: MainViewModel, uninsta
                     }
                     shown.forEach { i ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(Q2IColors.bg).padding(Space.l)) {
-                            InsightRow(i, state, vm, uninstall, big = false)
+                            InsightRow(i, state, vm, big = false)
                         }
                     }
                 }
@@ -361,7 +392,7 @@ private fun SuggestionGroup(g: Group, state: UiState, vm: MainViewModel, uninsta
 }
 
 @Composable
-private fun InsightRow(i: Insight, state: UiState, vm: MainViewModel, uninstall: (String) -> Unit, big: Boolean) {
+private fun InsightRow(i: Insight, state: UiState, vm: MainViewModel, big: Boolean) {
     val prefs = LocalUiPrefs.current
     var more by rememberSaveable(i.id) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
@@ -379,7 +410,7 @@ private fun InsightRow(i: Insight, state: UiState, vm: MainViewModel, uninstall:
         i.secondary?.let { a -> SecondaryButton(a.label, enabled = state.canWrite && state.idle) { vm.perform(a) } }
         i.action?.let { a ->
             when (a.kind) {
-                ActionKind.UNINSTALL -> SecondaryButton(a.label) { a.pkg?.let(uninstall) }
+                ActionKind.UNINSTALL -> SecondaryButton(a.label, enabled = state.idle) { vm.perform(a) }
                 ActionKind.RECONNECT_BRIDGE -> PrimaryButton(a.label) { vm.perform(a) }
                 else -> PrimaryButton(a.label, enabled = state.canWrite && state.idle) { vm.perform(a) }
             }

@@ -264,7 +264,7 @@ class HealthRepository(
         return out
     }
 
-    /** The current Wi-Fi link from WifiManager plus the connection history (DUMP or the system connection). */
+    /** The current Wi-Fi link from WifiManager plus the connection history (DUMP or Q2I's connection). */
     suspend fun wifi(): Pair<WifiReport, SourceKind> = withContext(Dispatchers.IO) {
         val wm = context.applicationContext.getSystemService(WifiManager::class.java)
         @Suppress("DEPRECATION")
@@ -344,7 +344,7 @@ class HealthRepository(
     @Volatile private var folderScan: FolderScan? = null
 
     /**
-     * Android/data|obb folder sizes over the system connection (one `du`, 0.2 s on the headset); reuses a scan
+     * Android/data|obb folder sizes over Q2I's connection (one `du`, 0.2 s on the headset); reuses a scan
      * younger than [maxAgeMs]. Null without a source. Health's leftover scan and Files' Storage share it.
      */
     suspend fun androidFolderSizes(maxAgeMs: Long = 60_000): List<FolderSize>? = withContext(Dispatchers.IO) {

@@ -18,7 +18,9 @@ import dev.q2i.core.SessionEvent
 import dev.q2i.core.SessionEventType
 import dev.q2i.core.SessionSignal
 import dev.q2i.core.SessionTracker
+import dev.q2i.footprint.WirelessKeeper
 import dev.q2i.health.SessionReporter
+
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -80,6 +82,8 @@ class GameSessionService : Service() {
         var tracker = SessionTracker(pkg, launchedAtMs)
         val window = EventWindow(launchedAtMs)
         c.sessions.update(launchedAtMs, pkg, tracker.phase)
+        // The game's settings are put back through the system connection when it ends: keep it available meanwhile.
+        val lease = WirelessKeeper.hold(this, dev.q2i.footprint.OwnFootprint.GAME_HOLD)
         try {
             while (currentCoroutineContext().isActive) {
                 if (!isWanted(launchedAtMs)) {
@@ -132,6 +136,7 @@ class GameSessionService : Service() {
                 delay(POLL_MS)
             }
         } finally {
+            lease.release()
             // Session report (close reason, heat, frame rate); a no-op when the game never started.
             SessionReporter.sessionEnded(applicationContext, pkg, launchedAtMs)
             c.sessions.clearIf(launchedAtMs)

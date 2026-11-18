@@ -608,7 +608,7 @@ class UpdateControl(
             if (ok) LogKind.info else LogKind.error, UpdateCommands.OCMS,
             if (ok) "Automatic app updates are on again" else "Could not turn every automatic app update back on", by, ok,
         )
-        OptResult(ok, if (ok) "Automatic app updates are on" else "Some parts could not be turned back on. See Activity.", null)
+        OptResult(ok, if (ok) "Automatic app updates are on" else "Some parts could not be turned back on. See Settings > Activity.", null)
     }
 
     /**

@@ -209,6 +209,53 @@ object DrainAnalyzer {
         return Duration.ofSeconds(minOf(seconds, Duration.ofDays(14).seconds))
     }
 
+    /**
+     * An immediate "time left" on battery from the current draw, before there is history: what is left in the
+     * battery (the charge counter, else [capacityMah] × level) ÷ the average draw in mA. Null when the draw is under
+     * 1 mA or unknown, or the level is 0; capped at 14 days.
+     */
+    fun quickTimeLeft(levelPct: Int, chargeCounterUah: Long?, capacityMah: Double, drainMa: Double?): Duration? {
+        if (drainMa == null || drainMa < 1.0 || levelPct <= 0) return null
+        val leftMah = chargeCounterUah?.takeIf { it > 0 }?.let { it / 1000.0 } ?: (capacityMah * levelPct.coerceAtMost(100) / 100.0)
+        if (leftMah <= 0) return null
+        val seconds = (leftMah / drainMa * 3600).toLong()
+        return Duration.ofSeconds(minOf(seconds, Duration.ofDays(14).seconds))
+    }
+
+    /**
+     * How long until full while plugged in. [Duration.ZERO] at 100 %. Otherwise from the charging current
+     * ([chargingMa], at least 10 mA): [capacityMah] × the missing percent ÷ current; else from a measured charge
+     * rate in %/h ([pctPerHour], above 0.05). Null when neither is known; capped at 2 days.
+     */
+    fun chargeTimeLeft(levelPct: Int, capacityMah: Double, chargingMa: Double?, pctPerHour: Double? = null): Duration? {
+        if (levelPct >= 100) return Duration.ZERO
+        val missingPct = (100 - levelPct.coerceAtLeast(0)).toDouble()
+        val hours = when {
+            chargingMa != null && chargingMa >= 10.0 && capacityMah > 0 -> capacityMah * missingPct / 100.0 / chargingMa
+            pctPerHour != null && pctPerHour > 0.05 -> missingPct / pctPerHour
+            else -> return null
+        }
+        return Duration.ofSeconds(minOf((hours * 3600).toLong(), Duration.ofDays(2).seconds))
+    }
+
+    /**
+     * The charge rate in %/h of the plug-in still going on: the newest unbroken run of plugged samples (same boot),
+     * at least 20 minutes long and with the level rising. Null otherwise.
+     */
+    fun chargeRate(samples: List<BatterySample>): Double? {
+        val sorted = samples.sortedBy { it.epochS }
+        val last = sorted.lastOrNull()?.takeIf { it.plugged } ?: return null
+        var first = last
+        for (s in sorted.asReversed().drop(1)) {
+            if (!s.plugged || s.bootCount != last.bootCount) break
+            first = s
+        }
+        val hours = (last.epochS - first.epochS) / 3600.0
+        val gained = last.levelPct - first.levelPct
+        if (hours < 1.0 / 3 || gained <= 0) return null
+        return gained / hours
+    }
+
     /** Capacity for rate maths: learned capacity, else counter/level estimate, else 90 % of design, else 3000. */
     fun capacityMah(learnedMah: Int?, now: BatteryNow?, designMah: Int?): Double {
         if (learnedMah != null && learnedMah > 0) return learnedMah.toDouble()

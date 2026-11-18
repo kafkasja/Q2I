@@ -136,7 +136,7 @@ object HealthReport {
                 "${sourceTopic(cmd)}: " + when (src) {
                     SourceKind.APP -> "read by Q2I itself"
                     SourceKind.APP_DUMP -> "read directly by Q2I"
-                    SourceKind.BRIDGE -> "read through the system connection"
+                    SourceKind.BRIDGE -> "read through Q2I's connection"
                 }
             },
         )
@@ -232,7 +232,7 @@ object HealthReport {
         OptStatus.APPLIED -> "done"
         OptStatus.MEASURING -> "done, measuring"
         OptStatus.NOT_NEEDED -> "already fine"
-        OptStatus.NEEDS_BRIDGE -> "needs the system connection"
+        OptStatus.NEEDS_BRIDGE -> "needs Q2I's connection"
         OptStatus.NEEDS_PERMISSION -> "needs file access"
         OptStatus.UNKNOWN -> "unknown"
     }

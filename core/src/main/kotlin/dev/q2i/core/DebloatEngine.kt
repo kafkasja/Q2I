@@ -532,8 +532,8 @@ class DebloatEngine(
         val kind = if (recorded?.enabled == false) ChangeKind.DISABLE else ChangeKind.ENABLE
         val change = Change(pkg, label(pkg), kind, "Restored to original state", Risk.SAFE)
         if (recorded == null && !changedByQ2I) {
-            log(LogKind.info, pkg, "Nothing to restore: Q2I never changed this package", by, true)
-            return StepResult(change, true, "Q2I never changed this package")
+            log(LogKind.info, pkg, "Nothing to restore: Q2I never changed this app", by, true)
+            return StepResult(change, true, "Q2I never changed this app")
         }
         // Q2I changed it but its original state was lost: back on, with normal background settings.
         val original = recorded ?: PackageState(enabled = true, bucket = null, runAnyInBackground = "default")
@@ -661,7 +661,7 @@ class DebloatEngine(
 
     companion object {
         const val NO_CATALOG = "No catalog for this OS build, so Q2I will not change anything"
-        const val PROTECTED = "Protected: Q2I never changes this package"
+        const val PROTECTED = "Protected: Q2I never changes this app"
         const val STALE_PLAN = "Skipped: you changed this app since the preview"
 
         /** State files Q2I must be able to read before it changes anything. */

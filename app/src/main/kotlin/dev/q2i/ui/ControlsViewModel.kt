@@ -65,7 +65,7 @@ class ControlsViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun ask(action: PowerAction) {
         if (!c.bridge.isConnected) {
-            message("${action.title} needs the system connection. Use the power button on the headset instead.")
+            message("${action.title} needs Q2I's connection. Use the power button on the headset instead.")
             return
         }
         if (action != PowerAction.RESTART) {
@@ -102,7 +102,7 @@ class ControlsViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 withContext(Dispatchers.IO) {
                     if (!c.bridge.isConnected) {
-                        message("The system connection dropped, so nothing happened. Reconnect in Settings and try again.")
+                        message("Q2I's connection dropped, so nothing happened. Reconnect in Settings and try again.")
                         return@withContext
                     }
                     c.store.log.append(LogEntry(Instant.now().toString(), LogKind.info, null, "${action.title} from Q2I", LogBy.user, true))

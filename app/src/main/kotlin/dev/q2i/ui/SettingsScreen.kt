@@ -24,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import dev.q2i.bridge.BridgeState
 import dev.q2i.core.LogBy
 import dev.q2i.core.LogKind
@@ -38,6 +40,8 @@ fun SettingsScreen(
     updates: UpdatesUiState,
     updatesVm: UpdatesViewModel,
     openSettings: (String) -> Unit,
+    openHealth: () -> Unit,
+    openActivity: () -> Unit,
     showIntro: () -> Unit,
 ) {
     var confirmRestore by remember { mutableStateOf(false) }
@@ -51,16 +55,39 @@ fun SettingsScreen(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         ScreenTitle("Settings")
         DamagedFilesNotice(state.damagedFiles, enabled = state.busy == null) { vm.setAsideDamaged(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+            PageLink(
+                "Health details", "Battery, history, heat, memory, Wi-Fi, background work and storage.",
+                Modifier.weight(1f), onClick = openHealth,
+            )
+            PageLink(
+                "Activity", if (state.log.isEmpty()) "Everything Q2I changes, with Undo." else "Everything Q2I changed, with Undo. ${state.log.size} entries.",
+                Modifier.weight(1f), onClick = openActivity,
+            )
+        }
 
+        SectionHeader("Updates", "Pause Meta's system updates and choose how apps update.", Modifier.padding(top = Space.s))
+        UpdatesPanel(updates, updatesVm)
+        MetaChangesPanel(updates, updatesVm)
+        FinalUpdatePanel(updates, updatesVm)
+
+        SectionHeader("Headset", "Restart, power off and quiet games.", Modifier.padding(top = Space.s))
+        PowerPanel()
+        QuietModeRow()
+
+        SectionHeader("Shell mode", "Make Q2I the headset's home instead of Horizon Home.", Modifier.padding(top = Space.s))
+        ShellModePanel(state, onSwitch = { on -> if (on) confirmShell = true else vm.setShellEnabled(false) })
+
+        SectionHeader("Connection", "How Q2I makes changes on the headset.", Modifier.padding(top = Space.s))
         Panel {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    Text("System connection", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text("Q2I's connection", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     ConnectionChip(state.bridge)
                 }
                 Text(
-                    "Q2I changes system apps through the headset's own debugging service. After a restart it " +
-                        "reconnects by itself over wireless debugging; only the very first setup needs a PC.",
+                    "Q2I needs this connection to turn apps off, put them to sleep or uninstall them. After a restart it " +
+                        "connects again by itself. Only the very first setup needs a computer. (Technically: Android's wireless debugging, ADB.)",
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
                 )
                 when (val b = state.bridge) {
@@ -69,8 +96,8 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyLarge, color = Q2IColors.caution,
                     )
                     is BridgeState.WirelessDebuggingOff -> Text(
-                        "Wireless debugging is off. Q2I doesn't switch it on by itself while you use the headset. Press Turn on to " +
-                            "let Q2I make changes again.",
+                        "The connection is switched off. Q2I doesn't switch it on by itself while you use the headset. Press " +
+                            "Let Q2I make changes.",
                         style = MaterialTheme.typography.bodyLarge, color = Q2IColors.caution,
                     )
                     is BridgeState.Unavailable -> Text(
@@ -96,38 +123,34 @@ fun SettingsScreen(
                             }
                         }
                         BridgeState.Connecting -> SecondaryButton("Connecting…", enabled = false) {}
-                        is BridgeState.WirelessDebuggingOff -> PrimaryButton("Turn on") { vm.reconnect(enableWireless = true) }
+                        is BridgeState.WirelessDebuggingOff -> PrimaryButton("Let Q2I make changes") { vm.reconnect(enableWireless = true) }
                         else -> PrimaryButton("Reconnect") { vm.reconnect(enableWireless = true) }
                     }
                 }
             }
         }
 
-        SectionHeader("Updates", "Pause Meta's system updates and choose how apps update.", Modifier.padding(top = Space.s))
-        UpdatesPanel(updates, updatesVm)
-        MetaChangesPanel(updates, updatesVm)
-        FinalUpdatePanel(updates, updatesVm)
-
-        SectionHeader("Headset", "Restart, power off and quiet games.", Modifier.padding(top = Space.s))
-        PowerPanel()
-        QuietModeRow()
-
-        SectionHeader("Shell mode", "Make Q2I the headset's home instead of Horizon Home.", Modifier.padding(top = Space.s))
-        ShellModePanel(state, onSwitch = { on -> if (on) confirmShell = true else vm.setShellEnabled(false) })
 
         SectionHeader("What Q2I does by itself", "After restarts and updates, and how to undo it all.", Modifier.padding(top = Space.s))
         SwitchRow(
             "Reconnect automatically after restart",
-            "After a restart, Q2I switches wireless debugging back on so it can reconnect without a PC. This keeps " +
-                "the headset's debugging service available on your Wi-Fi network. Turn this off to keep wireless " +
-                "debugging off after a restart; Q2I then only reconnects when you press Reconnect.",
+            "After a restart, Q2I switches its connection back on by itself, so you never need a computer. While it is " +
+                "on, other devices on your home Wi-Fi could ask to connect too (the headset still asks you first). Turn " +
+                "this off and Q2I only connects when you press Reconnect.",
             state.autoReconnect, vm::setAutoReconnect,
         )
         SwitchRow(
             "Re-apply after updates",
-            "After a restart, if Meta switched something back on, Q2I turns it off again and notes it in Activity.",
+            "After a restart, if Meta switched something back on, Q2I turns it off again and notes it in Activity (top of Settings).",
             state.autoReapply, vm::setAutoReapply,
         )
+
+        SectionHeader(
+            "Q2I's own battery and memory use",
+            "What Q2I runs in the background, what it costs, and how to turn it down or off.",
+            Modifier.padding(top = Space.s),
+        )
+        FootprintSection()
 
         val updatesChanged = updates.config.osMode != dev.q2i.core.OsUpdateMode.OFF || updates.config.components.isNotEmpty()
         UndoAllPanel(state, updatesChanged) { confirmRestore = true }
@@ -163,7 +186,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
                 )
                 Text(
-                    "Unofficial and not affiliated with Meta. Every change is reversible: Undo in Activity, " +
+                    "Unofficial and not affiliated with Meta. Every change is reversible: Undo in Activity (top of Settings), " +
                         "\"Undo everything Q2I did\" above, or the Q2I restore script on a PC. A factory reset also undoes everything.",
                     style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
                 )
@@ -183,7 +206,7 @@ fun SettingsScreen(
                 off.takeIf { it > 0 }?.let { "Turns ${if (it == 1) "1 app" else "$it apps"} back on" },
                 asleep.takeIf { it > 0 }?.let { "wakes ${if (it == 1) "1 app" else "$it apps"}" },
             ).joinToString(" and ").ifEmpty { "Puts every app Q2I touched back the way it was" }.replaceFirstChar { it.uppercase() } +
-                ". Your choices in Apps are kept, so a profile you apply later still respects them.",
+                ". Your choices in Optimize > Each app are kept, so a profile you apply later still respects them.",
             lines = names + listOfNotNull(
                 "System updates: allowed again".takeIf { updates.config.osMode != dev.q2i.core.OsUpdateMode.OFF },
                 "Automatic app updates: back on".takeIf { updates.config.components.isNotEmpty() },
@@ -284,5 +307,24 @@ private fun UndoAllPanel(state: UiState, updatesChanged: Boolean, onClick: () ->
             }
             DangerButton("Restore everything…", enabled = changedSomething && state.canWrite && state.idle, onClick = onClick)
         }
+    }
+}
+
+/** A row that opens a Settings sub-page. */
+@Composable
+private fun PageLink(title: String, body: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.heightIn(min = 88.dp).clickableSurface(RoundedCornerShape(Radius.panel), Q2IColors.surface, onClick = onClick)
+            .padding(horizontal = Space.xl, vertical = Space.l),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.l),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+        }
+        androidx.compose.material3.Icon(
+            androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Q2IColors.textDim,
+        )
     }
 }

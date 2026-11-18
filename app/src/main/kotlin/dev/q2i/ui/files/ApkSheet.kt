@@ -79,7 +79,7 @@ private fun ApkBody(a: ApkInfo, bridge: Boolean) {
         }
         Text(status(a), style = MaterialTheme.typography.bodyLarge)
         if (!ApkInstall.mayInstall(a.pkg)) {
-            Banner(Icons.Filled.Warning, "Q2I can't install this package.", Q2IColors.caution)
+            Banner(Icons.Filled.Warning, "Q2I can't install this app.", Q2IColors.caution)
         }
         if (a.sameSigner == false) {
             Banner(
@@ -92,16 +92,16 @@ private fun ApkBody(a: ApkInfo, bridge: Boolean) {
             val n = a.obb.size
             Text(
                 "$n game file${if (n == 1) "" else "s"} will be copied: ${formatBytes(a.obbBytes)}" +
-                    if (bridge) "" else ". Game files (OBB) need the system connection and won't be copied.",
+                    if (bridge) "" else ". Game files (.obb) need Q2I's connection and won't be copied.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (bridge) Q2IColors.text else Q2IColors.caution,
             )
             a.obb.forEach { Text("${it.name} · ${formatBytes(it.bytes)}", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim) }
         } else if (!bridge) {
-            Text("Without the system connection Android's own installer opens; it asks you to confirm.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+            Text("Without Q2I's connection Android's own installer opens; it asks you to confirm.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
         }
         if (a.isInstalled) {
-            Text("To go back afterwards, uninstall it from Library or Apps. Android can't install an older version over a newer one.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+            Text("To go back afterwards, uninstall it from Library or Optimize > Each app. Android can't install an older version over a newer one.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
         }
         Text("Only install apps from people you trust.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
     }

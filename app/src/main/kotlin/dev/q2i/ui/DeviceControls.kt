@@ -31,7 +31,7 @@ fun PowerPanel() {
             )
             if (!s.bridgeConnected) {
                 Text(
-                    "Needs the system connection. Without it, hold the headset's power button until the power menu appears.",
+                    "Needs Q2I's connection. Without it, hold the headset's power button until the power menu appears.",
                     style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution,
                 )
             }
@@ -101,13 +101,13 @@ fun QuietModeRow() {
         SwitchRow(
             "Quiet mode during games",
             "Switches Android's Do not disturb to priority only while a VR game you started from your Q2I library runs, and " +
-                "puts it back as it was when the game ends. Needs the system connection when the game starts. Meta's own " +
+                "puts it back as it was when the game ends. Needs Q2I's connection when the game starts. Meta's own " +
                 "pop-ups in VR may ignore this; Q2I hasn't been able to confirm that they respect it.",
             on = s.quietEnabled, set = vm::setQuiet,
         )
         if (s.quietPending) {
             Text(
-                "Do not disturb is still on from your last game. Q2I switches it back when the system connection is available.",
+                "Do not disturb is still on from your last game. Q2I switches it back when Q2I's connection is available.",
                 style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution,
             )
         }

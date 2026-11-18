@@ -66,6 +66,10 @@ data class BatteryView(
     val timeLeft: Duration?,
     val controllers: List<ControllerBattery>?,
     val autoSleepMs: Long?,
+    /** Android's own time-to-full while charging (ms), or null. */
+    val chargeTimeMs: Long? = null,
+    /** Battery capacity used for the estimates (learned, else from the counter, else design). */
+    val capacityMah: Double = 3000.0,
 )
 
 data class MemoryView(val memory: MemoryNow, val meta: MetaProcessCount?)
@@ -97,6 +101,8 @@ data class HealthUiState(
     /** Live current (abs mA) while the screen is visible, and its 5-minute average. */
     val liveCurrentMa: Double? = null,
     val liveAverageMa: Double? = null,
+    /** Plugged in, as read with the live current (the battery section's value is only as new as the last refresh). */
+    val livePlugged: Boolean? = null,
     val bridgeConnected: Boolean = false,
     val fileAccess: Boolean = false,
     val busy: String? = null,
@@ -150,7 +156,7 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
                 // Phase 1: app APIs only, shown within a moment.
                 val quick = withContext(Dispatchers.IO) { c.healthRepo.quick(_state.value.showExperimental) }
                 publishQuick(quick)
-                // Phase 2: everything, including the system connection.
+                // Phase 2: everything, including Q2I's connection.
                 apps = withContext(Dispatchers.IO) {
                     runCatching { c.device.loadApps(c.catalog, c.store.readApplied(), emptySet()) }.getOrDefault(apps)
                 }
@@ -215,6 +221,8 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
             timeLeft = if (b.plugged) null else DrainAnalyzer.timeLeft(b.levelPct, s.drain?.overall?.pctPerHour),
             controllers = s.controllers,
             autoSleepMs = s.vrPower?.autoSleepMs,
+            chargeTimeMs = if (b.plugged) BatterySampler.chargeTimeRemainingMs(getApplication()) else null,
+            capacityMah = DrainAnalyzer.capacityMah(s.checkin?.learnedMah, b, s.designMah),
         )
         return Section.Ready(view, source)
     }
@@ -224,7 +232,7 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
         val src = r.sources
         val history = withContext(Dispatchers.IO) { historyFor(_state.value.historyRange) }
         val total = withContext(Dispatchers.IO) { runCatching { c.healthRepo.totalBytes() }.getOrNull() }
-        val needs = "Needs the system connection"
+        val needs = "Needs Q2I's connection"
         _state.update { st ->
             st.copy(
                 battery = batterySection(s, SourceKind.APP),
@@ -270,17 +278,26 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
     fun startLive() {
         if (liveJob?.isActive == true) return
         liveJob = viewModelScope.launch {
+            var lastGoodAt = 0L
+            var plugged: Boolean? = null
             while (isActive) {
-                val ua = withContext(Dispatchers.IO) { BatterySampler.currentUa(getApplication()) }
+                val (ua, nowPlugged) = withContext(Dispatchers.IO) {
+                    BatterySampler.currentUa(getApplication()) to BatterySampler.now(getApplication())?.plugged
+                }
                 val now = System.currentTimeMillis()
+                // Charging and draining don't mix in one average: plugging in or out starts it again.
+                if (nowPlugged != null && plugged != null && nowPlugged != plugged) liveWindow.clear()
+                if (nowPlugged != null) plugged = nowPlugged
                 if (ua != null) {
+                    lastGoodAt = now
                     val ma = abs(ua) / 1000.0
                     liveWindow.addLast(now to ma)
                     while (liveWindow.isNotEmpty() && now - liveWindow.first().first > 5 * 60_000) liveWindow.removeFirst()
                     val avg = liveWindow.map { it.second }.average()
-                    _state.update { it.copy(liveCurrentMa = ma, liveAverageMa = if (liveWindow.size >= 3) avg else null) }
-                } else {
-                    _state.update { it.copy(liveCurrentMa = null) }
+                    _state.update { it.copy(liveCurrentMa = ma, liveAverageMa = if (liveWindow.size >= 3) avg else null, livePlugged = plugged) }
+                } else if (now - lastGoodAt > LIVE_STALE_MS) {
+                    // One failed read keeps the last good value; only a lasting failure shows "unknown".
+                    _state.update { it.copy(liveCurrentMa = null, livePlugged = plugged) }
                 }
                 delay(LIVE_MS)
             }
@@ -448,16 +465,16 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun findDuplicates() = run("Looking for duplicate APK files…") {
+    fun findDuplicates() = run("Looking for duplicate installers (.apk)…") {
         val found = c.healthRepo.findDuplicates()
-        message(if (found.isEmpty()) "No duplicate APK files in Download." else "Found ${found.size} duplicate APK files.")
+        message(if (found.isEmpty()) "No duplicate installers (.apk) in Download." else "Found ${found.size} duplicate installers (.apk).")
     }
 
     fun scanLeftovers() = run("Measuring folders…") {
         val found = c.healthRepo.scanLeftovers()
         message(
             when {
-                found == null -> "Q2I needs the system connection to measure folders."
+                found == null -> "Q2I needs Q2I's connection to measure folders."
                 found.isEmpty() -> "No leftovers from removed apps."
                 else -> "Found ${found.size} leftover folders."
             },
@@ -617,6 +634,7 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val CACHE_MS = 2 * 60_000L
         private const val LIVE_MS = 5_000L
+        private const val LIVE_STALE_MS = 30_000L
         const val BATTERY_SAVER_SETTINGS = "android.settings.BATTERY_SAVER_SETTINGS"
 
         fun propName(p: dev.q2i.core.PerfProp) = when (p) {

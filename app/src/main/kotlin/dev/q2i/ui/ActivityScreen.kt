@@ -73,7 +73,7 @@ fun ActivityScreen(state: UiState, vm: MainViewModel, share: (List<LogEntry>, (S
             state.loading -> LoadingState("Reading the activity log…")
             state.log.isEmpty() -> EmptyState(
                 "Q2I hasn't changed anything yet",
-                "Changes you make appear here, with Undo. Apply a profile in Profiles, or choose an app in Apps.",
+                "Changes you make appear here, with Undo. Apply a profile or choose an app in Optimize.",
             )
             byDay.isEmpty() -> EmptyState("No problems", "Every change Q2I made worked.", Icons.Filled.CheckCircle)
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.xs)) {

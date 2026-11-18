@@ -20,7 +20,7 @@ object HealthAlerts {
                 HealthAlert(
                     "standby:${standby.fromEpochS}", HealthAlertKind.STANDBY,
                     StandbyAnalyzer.headline(standby),
-                    StandbyAnalyzer.advice(standby, autoSleepMs).firstOrNull() ?: "See Health for the details.",
+                    StandbyAnalyzer.advice(standby, autoSleepMs).firstOrNull() ?: "See Settings > Health details.",
                 ),
             )
         }

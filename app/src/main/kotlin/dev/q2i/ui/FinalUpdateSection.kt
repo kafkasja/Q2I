@@ -96,7 +96,7 @@ fun FinalUpdatePanel(s: UpdatesUiState, vm: UpdatesActions) {
                 when {
                     s.listRecorded -> "Q2I has a list of Meta's apps on this version, so it can show what the next update changes."
                     s.bridgeConnected -> "Q2I is recording the list of Meta's apps on this version…"
-                    else -> "Connect the system connection so Q2I can record Meta's apps before an update and show what changed after it."
+                    else -> "Connect Q2I's connection so Q2I can record Meta's apps before an update and show what changed after it."
                 },
                 style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
             )
@@ -209,7 +209,7 @@ fun MetaChangesPanel(s: UpdatesUiState, vm: UpdatesActions) {
                 Text("Nothing changed: no Meta app was added, removed, or switched on or off.", style = MaterialTheme.typography.bodyLarge)
             }
             ChangeGroup("Switched back on", c.reEnabled, s, Q2IColors.caution) { pkg ->
-                if (pkg in s.q2iTurnedOff) "Q2I had turned this off. Overview offers to turn it off again." else null
+                if (pkg in s.q2iTurnedOff) "Q2I had turned this off. Home offers to turn it off again." else null
             }
             ChangeGroup("Added", c.added, s, Q2IColors.textDim) { null }
             ChangeGroup("Removed", c.removed, s, Q2IColors.textDim) { null }

@@ -35,7 +35,7 @@ val META_SHORTCUTS = listOf(
         listOf("com.oculus.action.SOFTWARE_UPDATE_SETTINGS", "android.settings.SYSTEM_UPDATE_SETTINGS"),
     ),
     MetaShortcut(
-        "Storage", "Meta's view of free space and app sizes. Q2I's Files tab shows more detail.",
+        "Storage", "Meta's view of free space and app sizes. Library > Files in Q2I shows more detail.",
         listOf("com.oculus.action.STORAGE_SETTINGS", "android.settings.INTERNAL_STORAGE_SETTINGS"),
     ),
     MetaShortcut(

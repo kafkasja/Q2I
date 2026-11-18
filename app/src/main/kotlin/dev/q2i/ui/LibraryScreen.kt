@@ -106,6 +106,8 @@ fun LibraryScreen(
     readOnly: ReadOnly?,
     onTurnOn: (String) -> Unit,
     onReconnect: (Boolean) -> Unit,
+    canUninstall: (String) -> Boolean = { false },
+    onUninstall: (String) -> Unit = {},
 ) {
     val s by vm.state.collectAsStateWithLifecycle()
     val searching = s.query.isNotBlank()
@@ -118,7 +120,7 @@ fun LibraryScreen(
         val usesBridge = s.profiles.isNotEmpty() || s.file.cleanLaunch.enabled || s.file.apps.values.any { it.cleanLaunch == true }
         if (usesBridge && readOnly != null) {
             Box(Modifier.padding(bottom = Space.m)) {
-                Banner(Icons.Filled.Info, "Games still start, but game settings and clean launch need the system connection.", Q2IColors.caution) {
+                Banner(Icons.Filled.Info, "Games still start, but game settings and clean launch need Q2I's connection.", Q2IColors.caution) {
                     readOnly.actionLabel?.let { l -> SecondaryButton(l) { onReconnect(readOnly.enablesWireless) } }
                 }
             }
@@ -198,7 +200,7 @@ fun LibraryScreen(
     }
 
     when (val d = s.dialog) {
-        is LibraryDialog.App -> s.app(d.pkg)?.let { LibraryAppDialog(it, s, vm) }
+        is LibraryDialog.App -> s.app(d.pkg)?.let { LibraryAppDialog(it, s, vm, canUninstall(it.pkg)) { vm.dismissDialog(); onUninstall(it.pkg) } }
         LibraryDialog.Options -> LaunchOptionsDialog(s, vm, readOnly, onReconnect)
         is LibraryDialog.TurnOn -> ConfirmDialog(
             title = "Turn on ${s.label(d.pkg)}?",
@@ -381,7 +383,7 @@ private fun CoverArt(app: LibraryApp, coverRev: Int, modifier: Modifier) {
 // ---- Dialogs ----
 
 @Composable
-private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryViewModel) {
+private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryViewModel, canUninstall: Boolean, onUninstall: () -> Unit) {
     val prefs = s.file.prefs(app.pkg)
     val vr = app.kind == AppKind.VR
     val saved = s.profiles[app.pkg]
@@ -458,6 +460,17 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                             SecondaryButton("Choose cover…") { vm.pickCover(app.pkg) }
                             if (prefs.customCover) QuietButton("Use default cover") { vm.resetCover(app.pkg) }
+                        }
+                    }
+                }
+                if (canUninstall) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                            Text(
+                                "Removes the app and what it stored on the headset. Cloud saves and purchases stay; reinstall from Meta's library.",
+                                style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim, modifier = Modifier.weight(1f),
+                            )
+                            DangerButton("Uninstall…", onClick = onUninstall)
                         }
                     }
                 }

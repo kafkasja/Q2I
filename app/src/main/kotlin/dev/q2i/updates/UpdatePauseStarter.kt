@@ -11,11 +11,16 @@ import java.time.Instant
 
 /**
  * Starts the pause before unlock (LOCKED_BOOT_COMPLETED) and after Q2I itself was updated (its process was killed).
- * Runs in the `:vpn` process and never touches the app container (credential storage may still be locked).
+ * Runs in the `:vpn` process and never touches the app container (credential storage may still be locked). When
+ * nothing needs pausing, the process ends itself right after the check.
+
  */
 class UpdatePauseStarter : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        if (intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+            UpdatePause.exitWhenIdle()
+            return
+        }
         val pending = goAsync()
         Thread({
             try {
@@ -31,6 +36,9 @@ class UpdatePauseStarter : BroadcastReceiver() {
                 Log.e("Q2I", "Update pause start after ${intent.action} failed", e)
             } finally {
                 pending.finish()
+                // Nothing to pause (the usual case): this process was started only to look. End it rather than
+                // leaving a cached :vpn process behind after every restart and every Q2I update.
+                UpdatePause.exitWhenIdle()
             }
         }, "q2i-update-pause-start").start()
     }

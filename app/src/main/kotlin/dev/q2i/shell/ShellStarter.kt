@@ -43,7 +43,7 @@ object ShellStarter {
 
     private const val TAG = "Q2I"
 
-    /** How long a plain start may take to show Q2I before the system connection starts it instead. */
+    /** How long a plain start may take to show Q2I before Q2I's connection starts it instead. */
     private const val FALLBACK_AFTER_MS = 3_000L
 
     private const val ALERT_CHANNEL = "shell_alerts"
@@ -109,7 +109,7 @@ object ShellStarter {
 
     /**
      * Opens Q2I's Shell mode target. Never throws. Returns false when nothing was started. Suspends up to about
-     * 3 s while it waits for Q2I to show (then the system connection starts it instead).
+     * 3 s while it waits for Q2I to show (then Q2I's connection starts it instead).
      */
     suspend fun open(context: Context, reason: ShellStartReason, from: String? = null): Boolean {
         val c = context.container
@@ -149,7 +149,7 @@ object ShellStarter {
             "--activity-reorder-to-front --el $EXTRA_SHELL_START $id"
         val r = runCatching { c.bridge.run(cmd) }.getOrNull()
         if (r != null && r.ok && !r.stdout.contains("Error")) {
-            Log.i(TAG, "Shell mode: opened through the system connection")
+            Log.i(TAG, "Shell mode: opened through Q2I's connection")
             return true
         }
         Log.w(TAG, "Shell mode: fallback start failed: ${r?.message}")

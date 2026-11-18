@@ -63,9 +63,14 @@ class Q2IApp : Application() {
         // Builds the container (catalog parse, state migration) off the main thread while the
         // activity starts; the first main-thread access then finds it ready or waits less.
         io.launch { container }
-        // Battery history: periodic job, a sample now, and level/plug changes while the process lives.
-        BatterySampler.schedule(this)
-        io.launch { BatterySampler.record(this@Q2IApp, SampleReason.APP_START) }
+        // Battery history: periodic job (as set in Settings), a sample now, and level/plug changes while the process lives.
+        io.launch {
+            BatterySampler.schedule(this@Q2IApp)
+            BatterySampler.record(this@Q2IApp, SampleReason.APP_START)
+        }
+        // Wireless debugging "Only when needed": an open Q2I screen counts as using the connection.
+        registerActivityLifecycleCallbacks(dev.q2i.footprint.WirelessKeeper.UiTracker(this))
+
         ContextCompat.registerReceiver(
             this, BatterySampler.LiveReceiver(), IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_EXPORTED,
         )
@@ -127,6 +132,10 @@ class AppContainer(context: Context) {
     val files = FileRepository(context.applicationContext, bridge, store, trash, clock)
     val apks = ApkReader(context.applicationContext)
     val thumbnails = Thumbnails(context.applicationContext, apks)
+
+    /** Uninstalling your own apps (full uninstall, then the folders the OS left) and finding what they left in shared storage. */
+    val uninstaller = dev.q2i.core.Uninstaller(bridge) { kind, pkg, detail, ok -> engine.log(kind, pkg, detail, dev.q2i.core.LogBy.user, ok) }
+    val leftoverFinder = dev.q2i.data.LeftoverFinder(context.applicationContext)
 
     // Update control: updates.json lives in device-protected storage (read before unlock), mirrored like the other state files.
     val updateStore = UpdateStore(UpdatePause.dir(context), context.getExternalFilesDir(null)?.let { File(it, "state") })

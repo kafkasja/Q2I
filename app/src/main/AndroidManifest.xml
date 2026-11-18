@@ -113,7 +113,8 @@
             </intent-filter>
         </receiver>
 
-        <!-- Battery history: one sample every 15 minutes (also ends an Update now window that is over) -->
+        <!-- Battery history: one sample every 15 minutes by default, 30/60 or off in Settings (also ends an Update now window that is over) -->
+
         <service
             android:name=".health.SampleJobService"
             android:exported="false"
@@ -122,6 +123,12 @@
         <!-- After a restart: drift, app update and download checks, outside the boot receiver's time limit -->
         <service
             android:name=".BootCheckJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Wireless debugging "Only when needed": one check after Q2I stopped using its connection for 2 minutes -->
+        <service
+            android:name=".footprint.WirelessIdleJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 

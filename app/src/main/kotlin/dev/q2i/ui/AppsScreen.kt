@@ -318,7 +318,7 @@ private fun AppDetail(app: AppInfo, data: DeviceData, state: UiState, vm: MainVi
                     },
                 )
                 if (!state.canWrite) {
-                    Text("You can look at every option. Changing one needs the system connection.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution)
+                    Text("You can look at every option. Changing one needs Q2I's connection.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution)
                 }
             }
 
@@ -327,7 +327,7 @@ private fun AppDetail(app: AppInfo, data: DeviceData, state: UiState, vm: MainVi
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 QuietButton(if (details) "Hide details" else "Details", color = Q2IColors.textDim) { details = !details }
                 Box(Modifier.weight(1f))
-                if (app.isUserApp) DangerButton("Uninstall…") { uninstall(app.pkg) }
+                if (vm.mayUninstall(app.pkg)) DangerButton("Uninstall…", enabled = state.idle) { uninstall(app.pkg) }
             }
             if (details) {
                 Text(
@@ -345,7 +345,7 @@ private fun AppDetail(app: AppInfo, data: DeviceData, state: UiState, vm: MainVi
             summary = if (o == Override.OFF) {
                 e?.breaks?.takeIf { it.isNotBlank() }?.let { "Stops working: $it" } ?: "${app.label} is switched off completely until you choose another option."
             } else SLEEP_TEXT,
-            lines = listOf("Some people rely on this app. You can undo it here or in Activity."),
+            lines = listOf("Some people rely on this app. You can undo it here or in Settings > Activity."),
             confirmLabel = verb,
             danger = o == Override.OFF,
             onConfirm = { confirm = null; vm.setOverride(app.pkg, o) },
@@ -363,7 +363,7 @@ private fun NotificationsControl(app: AppInfo, state: UiState, vm: MainViewModel
     val status = all[app.pkg]
     Text("Notifications", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = Space.s))
     val note: String? = when {
-        status == null && !connected -> "Q2I needs the system connection to see this app's notifications."
+        status == null && !connected -> "Q2I needs Q2I's connection to see this app's notifications."
         status == null -> null
         status.state == NotificationState.NOT_USED -> "This app doesn't show notifications."
         status.state == NotificationState.FIXED -> "Allowed. The headset keeps notifications on for this app."

@@ -148,6 +148,33 @@ data class ApplyProgress(val title: String, val step: Int, val total: Int) {
     val fraction: Float get() = if (total <= 0) 0f else step.coerceIn(0, total).toFloat() / total
 }
 
+/** Uninstalling [step] of [total] ([label]); step 0 = about to start. [system]: through Android's own dialog, one app at a time. */
+@Immutable
+data class UninstallProgress(val step: Int, val total: Int, val label: String, val system: Boolean = false) {
+    val text: String get() = if (step <= 0) "Starting…" else "Uninstalling $step of $total…"
+}
+
+/**
+ * After an uninstall: what happened to each app, and what they left in shared storage. [selected] holds paths.
+ * Shown as one dialog; the leftovers go to Q2I's trash (7 days), never deleted for good from here.
+ */
+@Immutable
+data class UninstallReview(
+    val results: List<dev.q2i.core.UninstallOutcome>,
+    val leftovers: List<dev.q2i.core.LeftoverItem>,
+    val selected: Set<String>,
+    /** No "Access all files": Q2I couldn't look for leftovers. */
+    val noFileAccess: Boolean = false,
+    val freedBytes: Long = 0,
+)
+
+sealed interface MainEvent {
+    /** No system connection: uninstall these through Android's dialog, one after the other. */
+    data class SystemUninstall(val pkgs: List<String>) : MainEvent
+    /** Apps were removed: the library and health should read again. */
+    data object PackagesRemoved : MainEvent
+}
+
 /** A snackbar message. Shown one at a time, oldest first, and removed by [id] once shown. */
 data class UserMessage(val id: Long, val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
 
@@ -173,6 +200,10 @@ data class UiState(
     val damagedFiles: List<String> = emptyList(),
     /** Shell mode (shell.json, made to agree with the starter component), read with every load. */
     val shell: ShellConfig = ShellConfig(),
+    /** Apps waiting for the user's OK to uninstall (the confirm dialog). */
+    val uninstallAsk: List<String>? = null,
+    val uninstalling: UninstallProgress? = null,
+    val uninstallReview: UninstallReview? = null,
 ) {
     val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null && damagedFiles.isEmpty()
 
@@ -396,7 +427,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ActionKind.REAPPLY -> reapply(pkg)
             ActionKind.KEEP_ON -> pkg?.let { setOverride(it, Override.KEEP_ON) }
             ActionKind.RECONNECT_BRIDGE -> reconnect()
-            ActionKind.UNINSTALL -> Unit // handled by the UI (system uninstall dialog)
+            ActionKind.UNINSTALL -> pkg?.let { askUninstall(listOf(it)) }
         }
     }
 
@@ -471,9 +502,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _notifications.value = emptyMap()
         message(
             when {
-                failed > 0 -> "$failed apps could not be restored.$props See Activity."
+                failed > 0 -> "$failed apps could not be restored.$props See Settings > Activity."
                 shellLeftOn -> "Apps are back.$props Shell mode couldn't be switched off; switch it off in Settings."
-                notifs.any { !it.ok } -> "Apps are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Activity."
+                notifs.any { !it.ok } -> "Apps are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Settings > Activity."
                 !updates.ok -> "Apps are back.$props Update settings: ${updates.message}"
                 doze?.ok == false -> "Apps are back.$props Meta's installer: ${doze.message}"
                 quietLeft -> "Apps are back.$props Do not disturb is still on; switch it off in the headset's quick settings."
@@ -554,7 +585,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _notifications = MutableStateFlow<Map<String, NotificationStatus>>(emptyMap())
 
-    /** POST_NOTIFICATIONS state per package, read when its detail pane opens (needs the system connection). */
+    /** POST_NOTIFICATIONS state per package, read when its detail pane opens (needs Q2I's connection). */
     val notifications: StateFlow<Map<String, NotificationStatus>> = _notifications
 
     private fun mayBlockNotifications(pkg: String): Boolean {
@@ -562,7 +593,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return NotificationPolicy.mayBlock(pkg, c.catalog?.get(pkg), app?.isUserApp == true)
     }
 
-    /** Reads [pkg]'s notification state; quietly does nothing without the system connection. */
+    /** Reads [pkg]'s notification state; quietly does nothing without Q2I's connection. */
     fun loadNotifications(pkg: String) {
         if (_state.value.bridge !is BridgeState.Connected) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -603,7 +634,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val failed = results.count { !it.ok }
         message(
             if (failed == 0) "Restored ${pkgs.size} ${if (pkgs.size == 1) "app" else "apps"}"
-            else "$failed of ${pkgs.size} apps could not be restored. See Activity.",
+            else "$failed of ${pkgs.size} apps could not be restored. See Settings > Activity.",
         )
     }
 
@@ -736,6 +767,152 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(autoReconnect = on) }
     }
 
+    // ---- Uninstall ----
+
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<MainEvent>(extraBufferCapacity = 8)
+    val events: kotlinx.coroutines.flow.SharedFlow<MainEvent> = _events
+
+    /** Why Q2I won't uninstall [pkg] (Meta, protected, catalog-listed, system, Q2I itself); null when it may. */
+    fun uninstallRefusal(pkg: String): String? =
+        dev.q2i.core.UninstallPolicy.refusal(pkg, c.catalog, _state.value.data.byPkg[pkg]?.isUserApp == true)
+
+    fun mayUninstall(pkg: String) = uninstallRefusal(pkg) == null
+
+    /** Opens the confirm dialog for [pkgs]; apps Q2I may not uninstall are left out, with the reason when none is left. */
+    fun askUninstall(pkgs: List<String>) {
+        val ok = pkgs.distinct().filter(::mayUninstall)
+        if (ok.isEmpty()) {
+            message(pkgs.firstOrNull()?.let(::uninstallRefusal) ?: "Nothing to uninstall")
+            return
+        }
+        _state.update { it.copy(uninstallAsk = ok) }
+    }
+
+    fun cancelUninstall() = _state.update { it.copy(uninstallAsk = null) }
+
+    /** The user said yes: through Q2I's connection one by one, else Android's dialog per app. */
+    fun confirmUninstall() {
+        val pkgs = _state.value.uninstallAsk ?: return
+        _state.update { it.copy(uninstallAsk = null) }
+        if (_state.value.bridge is BridgeState.Connected) uninstallViaBridge(pkgs)
+        else _events.tryEmit(MainEvent.SystemUninstall(pkgs))
+    }
+
+    private fun uninstallViaBridge(pkgs: List<String>) {
+        val d = _state.value.data
+        val apps = pkgs.mapNotNull { d.byPkg[it] }
+        run("Uninstalling…") {
+            val results = mutableListOf<dev.q2i.core.UninstallOutcome>()
+            try {
+                apps.forEachIndexed { i, app ->
+                    val p = UninstallProgress(i + 1, apps.size, app.label)
+                    _state.update { it.copy(busy = p.text, uninstalling = p) }
+                    results += c.uninstaller.uninstall(app.pkg, app.label, c.catalog, app.isUserApp)
+                }
+            } finally {
+                _state.update { it.copy(busy = "Looking for leftovers…", uninstalling = null) }
+                packagesRemoved(results.filter { it.ok }.map { it.pkg })
+            }
+            finishUninstall(results, apps)
+        }
+    }
+
+    /** Android's dialog ran for [pkgs]: what's gone now counts as uninstalled (the dialog's answer isn't reliable). */
+    fun systemUninstallFinished(pkgs: List<String>) {
+        val d = _state.value.data
+        val apps = pkgs.mapNotNull { d.byPkg[it] }
+        _state.update { it.copy(uninstalling = null) }
+        run("Looking for leftovers…") {
+            val pm = getApplication<Application>().packageManager
+            val results = apps.map { app ->
+                val gone = runCatching { pm.getPackageInfo(app.pkg, 0) }.isFailure
+                if (gone) c.engine.log(LogKind.info, app.pkg, "Uninstalled ${app.label} (Android's uninstall dialog)", LogBy.user, true)
+                dev.q2i.core.UninstallOutcome(app.pkg, app.label, gone, if (gone) "Uninstalled" else "Kept: the uninstall was cancelled")
+            }
+            packagesRemoved(results.filter { it.ok }.map { it.pkg })
+            finishUninstall(results, apps)
+        }
+    }
+
+    fun systemUninstallProgress(step: Int, total: Int, pkg: String) =
+        _state.update { it.copy(uninstalling = UninstallProgress(step, total, it.data.label(pkg), system = true)) }
+
+    private fun packagesRemoved(pkgs: List<String>) {
+        if (pkgs.isEmpty()) return
+        pkgs.forEach(AppIcons::forget)
+        c.device.invalidate()
+        _events.tryEmit(MainEvent.PackagesRemoved)
+    }
+
+    /** Leftovers for the apps that are gone, then one result: a message when all is clear, else the review dialog. */
+    private fun finishUninstall(results: List<dev.q2i.core.UninstallOutcome>, apps: List<AppInfo>) {
+        val gone = results.filter { it.ok }
+        val freed = apps.filter { a -> gone.any { it.pkg == a.pkg } }.sumOf { it.totalBytes }
+        val others = _state.value.data.apps.filter { a -> gone.none { it.pkg == a.pkg } }.map { it.label }
+        var noAccess = false
+        val leftovers = gone.flatMap { r ->
+            val found = runCatching { c.leftoverFinder.find(r.pkg, r.label, others) }
+                .onFailure { Log.w(PERF, "Leftover search failed for ${r.pkg}", it) }.getOrDefault(emptyList())
+            if (found == null) noAccess = true
+            found.orEmpty()
+        }.distinctBy { it.path }
+        val failed = results.filter { !it.ok }
+        if (failed.isEmpty() && leftovers.isEmpty()) {
+            message(
+                (if (gone.size == 1) "Uninstalled ${gone[0].label}" else "Uninstalled ${gone.size} apps") +
+                    (if (freed > 0) ", ${dev.q2i.core.formatBytes(freed)} freed." else ".") +
+                    (if (noAccess) " Allow file access in Files to also find what they left behind." else ""),
+            )
+            return
+        }
+        _state.update {
+            it.copy(
+                uninstallReview = UninstallReview(
+                    results, leftovers, leftovers.filter { l -> l.preselected }.map { l -> l.path }.toSet(), noAccess, freed,
+                ),
+            )
+        }
+    }
+
+    fun toggleLeftover(path: String) = _state.update { s ->
+        val r = s.uninstallReview ?: return@update s
+        s.copy(uninstallReview = r.copy(selected = if (path in r.selected) r.selected - path else r.selected + path))
+    }
+
+    fun setAllLeftovers(on: Boolean) = _state.update { s ->
+        val r = s.uninstallReview ?: return@update s
+        s.copy(uninstallReview = r.copy(selected = if (on) r.leftovers.map { it.path }.toSet() else emptySet()))
+    }
+
+    fun dismissUninstallReview() = _state.update { it.copy(uninstallReview = null) }
+
+    /** Moves the ticked leftovers to Q2I's trash (kept 7 days); the message offers Undo. */
+    fun trashLeftovers() {
+        val r = _state.value.uninstallReview ?: return
+        val items = r.leftovers.filter { it.path in r.selected }
+        _state.update { it.copy(uninstallReview = null) }
+        if (items.isEmpty()) return
+        run("Moving to Trash…") {
+            val res = c.files.toTrash(items.map { it.path })
+            val moved = items.filter { i -> res.done.any { it.first == i.path } }
+            moved.forEach { c.files.log(it.pkg, "Moved ${dev.q2i.core.FilePaths.relative(it.path)} to Trash (left by an uninstalled app)") }
+            res.failed.forEach { (p, f) -> c.files.log(null, "Could not move ${dev.q2i.core.FilePaths.relative(p)} to Trash: ${f.detail.ifBlank { f.failure.name }}", ok = false) }
+            val ids = res.done.map { it.second }
+            val bytes = moved.sumOf { it.bytes }
+            val text = buildString {
+                append(if (moved.size == 1) "Moved 1 item" else "Moved ${moved.size} items")
+                append(" (${dev.q2i.core.formatBytes(bytes)}) to Trash. It's kept for 7 days.")
+                if (res.failed.isNotEmpty()) append(" ${res.failed.size} couldn't be moved; see Settings > Activity.")
+            }
+            message(text, if (ids.isNotEmpty()) "Undo" else null, if (ids.isNotEmpty()) ({ restoreTrash(ids) }) else null)
+        }
+    }
+
+    private fun restoreTrash(ids: List<String>) = run("Putting back…") {
+        val r = c.files.restore(ids)
+        message(if (r.failed.isEmpty()) "Put back ${if (r.done.size == 1) "1 item" else "${r.done.size} items"}" else "${r.failed.size} items couldn't be put back. They are in Files > Trash.")
+    }
+
     // ---- Messages ----
 
     /** Queues a snackbar message. Safe from any thread. */
@@ -753,7 +930,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val someWorked = r.steps.any { it.ok }
         val text = r.error ?: when {
             failed.isEmpty() -> okText ?: if (r.steps.size == 1) "Done" else "Done: ${r.steps.size} changes applied"
-            else -> "${failed.size} of ${r.steps.size} changes failed: ${failed.first().message}. See Activity."
+            else -> "${failed.size} of ${r.steps.size} changes failed: ${failed.first().message}. See Settings > Activity."
         }
         val action = undo?.takeIf { someWorked }
         message(text, action?.let { "Undo" }, action)

@@ -183,12 +183,12 @@ private fun ColumnScope.FolderPane(dir: String, s: FilesUiState, vm: FilesViewMo
             modifier = Modifier.fillMaxWidth().padding(bottom = Space.s),
         )
     }
-    if (appData && !s.bridgeConnected) ReadOnlyNotice(readOnly ?: dev.q2i.ui.ReadOnly("Needs the system connection.", "Reconnect", true), onReconnect)
+    if (appData && !s.bridgeConnected) ReadOnlyNotice(readOnly ?: dev.q2i.ui.ReadOnly("Needs Q2I's connection.", "Reconnect", true), onReconnect)
     BusyPanel(s)
     Box(Modifier.weight(1f).fillMaxWidth()) {
         when (val l = s.listing) {
             Section.Loading -> LoadingState("Reading ${FilesViewModel.placeName(dir).ifEmpty { "headset storage" }}…")
-            is Section.Unavailable -> EmptyState("Needs the system connection", "Android keeps app folders private; Q2I reads them through its system connection.", Icons.Filled.Close)
+            is Section.Unavailable -> EmptyState("Needs Q2I's connection", "Android keeps app folders private; Q2I reads them through its connection.", Icons.Filled.Close)
             is Section.Failed -> EmptyState("Q2I couldn't open this folder", l.message.replaceFirstChar { it.uppercase() })
             is Section.Ready -> when {
                 visible.isNullOrEmpty() && l.value.isEmpty() && s.query.isEmpty() -> EmptyState("This folder is empty", null, Q2IIcons.Folder) {

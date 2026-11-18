@@ -261,7 +261,7 @@ private fun DetailsDialog(d: FilesDialog.Details, vm: FilesViewModel) {
                     }
                 }
                 if (FilePaths.zone(e.path) == FileZone.APP_DATA) {
-                    Text("Q2I reaches this folder through its system connection.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+                    Text("Q2I reaches this folder through its connection.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
                 }
             }
         },
@@ -282,11 +282,11 @@ fun kindTitle(e: FileEntry): String = when (e.kind) {
     FileKind.IMAGE -> "Picture"
     FileKind.VIDEO -> "Video"
     FileKind.AUDIO -> "Sound"
-    FileKind.APK -> "App installer (APK)"
-    FileKind.OBB -> "Game files (OBB)"
+    FileKind.APK -> "App installer (.apk)"
+    FileKind.OBB -> "Game files (.obb)"
     FileKind.ARCHIVE -> "Archive"
     FileKind.TEXT -> "Text"
-    FileKind.SPLIT_APK -> "Split app package"
+    FileKind.SPLIT_APK -> "Part of an app installer (split .apk)"
     FileKind.OTHER -> if (e.isLink) "Link" else dev.q2i.core.FileNames.extension(e.name).uppercase().let { if (it.isEmpty()) "File" else "$it file" }
 }
 

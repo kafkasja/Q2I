@@ -383,7 +383,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
             } else staged(e) { f -> ViewerTarget.Image(listOf(e.path), 0, listOf(f.path)) }
             FileKind.VIDEO -> if (!appData) _state.update { it.copy(viewer = ViewerTarget.Video(e.path)) } else staged(e) { ViewerTarget.Video(e.path, it.path) }
             FileKind.TEXT -> if (!appData) _state.update { it.copy(viewer = ViewerTarget.Text(e.path)) } else staged(e) { ViewerTarget.Text(e.path, it.path) }
-            FileKind.APK -> if (!appData) openApk(e.path) else message("Copy the APK to Download first to install it.")
+            FileKind.APK -> if (!appData) openApk(e.path) else message("Copy the installer to Download first to install it.")
             else -> openWithOtherApp(e)
         }
     }
@@ -695,7 +695,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun install(info: ApkInfo) {
-        if (!ApkInstall.mayInstall(info.pkg)) return message("Q2I can't install this package.")
+        if (!ApkInstall.mayInstall(info.pkg)) return message("Q2I can't install this app.")
         if (!repo.bridgeConnected()) {
             _state.update { it.copy(dialog = null) }
             val uri = runCatching { repo.contentUri(File(info.path)) }.getOrElse { return message("Q2I can't hand this file to Android's installer.") }
@@ -827,7 +827,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
             FileFailure.NOT_FOUND -> "it's no longer there"
             FileFailure.NOT_ALLOWED -> f.detail.ifBlank { "Q2I keeps this folder unchanged" }.replaceFirstChar { it.lowercase() }
             FileFailure.NO_SPACE -> "not enough free space"
-            FileFailure.NEEDS_BRIDGE -> "needs the system connection"
+            FileFailure.NEEDS_BRIDGE -> "needs Q2I's connection"
             FileFailure.INVALID_NAME -> "names can't contain / or be empty"
             FileFailure.EXISTS -> "something with that name is already there"
             FileFailure.IO -> "the headset reported an error" + (f.detail.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")

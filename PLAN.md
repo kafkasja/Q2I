@@ -79,8 +79,13 @@ Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build 
 4. **Inside Q2I (the 2D panel today):**
    - Library: every app, including sideloaded ones, with search, favourites and sorting. No store rows, ads or Horizon promotions.
    - One-tap launch. Q2I applies that game's performance profile and can close background apps first.
-   - Files: a file manager for the headset's storage.
-   - Overview, Health, Apps, Profiles, Activity and Settings: debloat, overrides, measured optimizations, diagnostics, update control and shortcuts into Meta's own settings pages.
+   - Four tabs (since 2026-11-18; before that eight):
+     - **Home:** what Q2I did (one sentence), key numbers (profile, battery, free storage, Meta apps running), up to four suggestions each with its own button ("Show all"), recent changes with Undo.
+     - **Library:** "Games & apps" (the library) and "Files" (the file manager; the "Q2I Files" launcher entry opens it). An app's ⋮ dialog can uninstall your own apps.
+     - **Optimize:** "Clean up & speed up" (unused games and apps as a multi-select uninstall list, then every measured optimization card), "Profiles", "Each app" (per-app control, notifications, uninstall).
+     - **Settings:** links to **Health details** (battery, history, heat, memory, Wi-Fi, background work, storage) and **Activity** (the log, export), then Updates, Headset (power, quiet mode), Shell mode, Q2I's connection, what Q2I does by itself, Undo everything, Meta settings shortcuts, About.
+   - Everything shown can be acted on where it is shown: unused apps uninstall from Home or Optimize, background drainers sleep from Home, Health details or Optimize, large temporary files clear from Health details.
+   - Uninstall: only games and apps the user installed (never Meta's, protected, catalog-listed, system or Q2I; enforced in `core` `UninstallPolicy`). With Q2I's connection: `pm uninstall` one by one (never `-k`) with "Uninstalling 3 of 7…", then Android/data and Android/obb of that exact app are removed if the OS left them. Without it: Android's dialog per app. Then a leftovers step: installer copies (matched by the package the APK declares), OBB copies, that game's mod folders (ticked), folders named after the app (ticked only when empty) and its captures (never ticked) go to Q2I's Trash (7 days, Undo).
    - An "Update now" button: lifts the update pause, lets the OS update, then pauses again.
    - "Undo everything Q2I did" (Restore everything): returns every package and setting to how it was before Q2I.
 
@@ -91,7 +96,7 @@ Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build 
 - On/off lives in two places that must agree: `shell.json` (`enabled`) and the component `dev.q2i.shell.ShellStarterReceiver` (disabled in the manifest, enabled only while Shell mode is on). The PC restore script switches Shell mode off with one `pm disable` of that component; Q2I then writes `enabled=false` and logs "Shell mode was switched off from a PC". Every disagreement resolves to off.
 - `ShellStarterReceiver` (`BOOT_COMPLETED`) opens Q2I after unlock and starts the watcher; on `MY_PACKAGE_REPLACED` it only restarts the watcher. `BootReceiver` is unchanged and runs in parallel.
 - `ShellWatchService` (foreground, `specialUse`, minimal notification, sticky) reads app-switch events (UsageStats, shared reader `launch/UsageEvents.kt`). When Horizon Home resumes right after an immersive app other than Q2I (`ShellWatch` in core), it opens Q2I. Not after Q2I itself (quitting Q2I is the way out to Home), not after 2D apps, not for Meta's overlay, lock screen or Guardian, not when the user went on to another app in the same moment, and never for events older than 10 s.
-- Battery: no wake lock, no alarm. Events are read every 0.5 s while a game is in front, every 2 s otherwise while the screen is on, and not at all while it is off (the loop waits for the screen-on broadcast). Each read is one binder call. Measuring it is in the device test plan (section 10).
+- Battery: no wake lock, no alarm. Events are read at the "Shell mode return speed" from Settings: Balanced (default) every 1 s while a game is in front and every 3 s otherwise, Fast 0.5 s / 2 s, Battery saver 3 s / 5 s; not at all while the screen is off (the loop waits for the screen-on broadcast). Each read is one binder call. Measuring it is in the device test plan (section 10).
 - Opening: `MainActivity` with `REORDER_TO_FRONT` and the start id; if it doesn't report ready within 3 s, the bridge runs `am start -n dev.q2i/dev.q2i.MainActivity --activity-reorder-to-front --el shell_start <id>`.
 - Crash guard (`ShellGuard` in core): each start is written as pending before it happens; ready when `MainActivity` resumes with the id; failed after 15 s, or when Q2I's process crashed or froze after the start (`getHistoricalProcessExitReasons`). 3 failures within 2 minutes switch Shell mode off, disable the component, post one notification and show the reason in Settings. Two automatic starts are at least 3 s apart.
 - Horizon Home stays installed underneath as the system fallback. It is never disabled; Q2I never touches `com.oculus.vrshell`, `com.oculus.systemux` or the HOME role.
@@ -106,6 +111,8 @@ Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build 
 - `app/.../bridge/Bridge.kt` with an embedded ADB client (libadb-android 3.1.1) and Q2I's own key in `files/adb/`.
 - **Transport order: TLS first.** Q2I finds wireless debugging's TLS port over mDNS (`_adb-tls-connect._tcp`) and connects with its key. The key is already authorized, so no pairing code is needed. This needs the user to have accepted "always allow wireless debugging on this network" once; on a new Wi-Fi network the prompt appears again. Fallback: plain ADB to `127.0.0.1:5555`, open after a PC ran `adb tcpip 5555`, until the next reboot. The first connection there shows a one-time "Allow USB debugging?" prompt for Q2I's key.
 - **When Q2I may switch wireless debugging on** (`adb_wifi_enabled=1`, using `WRITE_SECURE_SETTINGS` from setup): only at boot when "Reconnect automatically after restart" is on, on an explicit Reconnect / Turn on, and on the very first app open before any successful connection. Opening Q2I or refreshing never switches it on. If the user switched it off, Overview and Settings say so and offer "Turn on".
+- **Wireless debugging "Only when needed"** (Settings, default; the other choice is "Always on"): Q2I switches it off again 2 minutes after its last use of the connection (a one-off job, `WirelessKeeper`), and switches it back on by itself when it needs the connection. It is "in use" while a Q2I screen is visible, while a game session that needs its settings put back runs, and while a command or connect is in flight. Rules (`WirelessPolicy` in core, unit-tested): only what Q2I switched on itself is ever switched off, and only what Q2I switched off is switched back on without asking; any change by the user or a PC, and every restart, ends that. Never while another ADB client (a PC over Wi-Fi or port 5555) is connected: adbd's established sockets in `/proc/net/tcp*` are checked first, and an unreadable list counts as "connected". While it is off, a PC can't connect over Wi-Fi until Q2I is opened (which switches it back on) or, over USB, `q2i-setup -ReconnectOnly` / `--reconnect-only` opens port 5555.
+
 - **Command protocol:** each command runs as `( cmd ) 2>&1; echo <random marker>$?`, and output is read until the marker line, so a command's exit code is exact and the library's end-of-stream bug (section 1.2) never matters. Default timeout 30 s; after a timeout a 3 s probe decides whether the connection is dead. A dropped connection reconnects on the next command (at most once per 10 s, 20 s budget). Output is capped at 32 MB. Commands are logged, output never.
 - If the key files are damaged, Q2I never replaces them silently: it says "run q2i-restore -Uninstall, then q2i-setup".
 - Fallback when no transport works (new network, prompt dismissed): `q2i-setup --reconnect-only` from a PC.
@@ -165,10 +172,11 @@ Q2I does not need to stay open. Once a change is applied it stays in effect:
 | Change | How it persists |
 |---|---|
 | Disabled packages, deep sleep | Stored by Android's package manager and standby buckets. Survives closing Q2I and rebooting. |
-| Update pause | The VPN service (process `:vpn`) keeps the updater offline; it starts before unlock after a restart. If Q2I stops, updates are allowed again. The disabled app auto-update components are stored by the package manager. |
+| Update pause | The VPN service (process `:vpn`) keeps the updater offline; it starts before unlock after a restart. If Q2I stops, updates are allowed again. The disabled app auto-update components are stored by the package manager. When nothing is paused, the `:vpn` process ends itself about 2 s after its boot/update check (it used to stay cached, about 40 MB), and Q2I never starts it just to stop nothing. |
 | Performance defaults (`debug.oculus.*`) | Reset on reboot. `BootReceiver` reconnects and re-applies them within a 40 s budget without opening the UI. |
 | Per-game profiles | `GameSessionService` (foreground, minimal notification) puts the settings back when the game ends, independently of the UI. |
-| Battery and controller history | `SampleJobService` every 15 minutes (persisted) plus a receiver for level and plug changes. |
+| Battery and controller history | `SampleJobService` every 15 minutes by default (30, 60 or off in Settings; off means no standby report; with history off it runs hourly only for the controller check, or not at all) plus a receiver for level and plug changes. |
+
 | Shell mode | `ShellStarterReceiver` after a restart, `ShellWatchService` (foreground, minimal notification) while Shell mode is on. |
 
 - The UI is only needed to change settings.
@@ -192,17 +200,18 @@ A built-in file manager modelled on KFM, the user's existing file manager for mo
 - In-app Restore everything also undoes the experimental doze-allowlist change, puts Do not disturb back and switches quiet mode off, and runs under the game launcher's lock, so it can't interleave with a game starting or ending.
 - Do not disturb left on by a game whose session is gone (Q2I killed mid-game, a restart) is put back by the periodic job and by the check after a restart, not only when Q2I is opened. Quiet mode only starts for a watched session (usage access).
 
-### 3.10 Overview page ("what Q2I did for you") — built
-The first screen of the control panel after Library. Clean and readable at a glance:
+### 3.10 Home ("what Q2I did for you") — built
+The Home tab (called Overview before 2026-11-18). Clean and readable at a glance:
 - **Hero:** "N apps turned off, M in deep sleep" (counted from what Q2I applied, not stock-disabled packages), plus facts: profile, free storage, battery (level, idle drain, health; heat and low battery first), and Meta apps running in the background ("A stock Quest 2 runs 26").
 - **Suggestions:** cards with one-tap actions, warnings first, "Not now" hides a card for 30 days. For example:
-  - "16 apps you haven't opened in 30+ days use 55.6 GB." Review.
+  - "16 apps you haven't opened in 30+ days use 55.6 GB." Choose apps to uninstall (a checklist dialog right on Home).
   - "X runs in the background but you never open it." Put it to deep sleep.
   - "Meta switched Y back on after the update." Re-apply / Keep it on.
   - "Catalog verified on v209, you're on v210."
-  - "Wireless debugging is off." Turn on.
-- **Top optimizations:** up to three cards from Health.
-- **Alerts** from Health: abnormal standby drain, controller battery, a game closed for low memory (2 days).
+  - "Q2I can only look right now." Let Q2I make changes.
+- **Top optimizations:** up to three cards from Optimize, in the same list as the suggestions. Home shows four suggestions, then "Show all".
+- **Meta apps running:** when some can be put to deep sleep, the button is right under the number.
+- **Alerts** from Health details: abnormal standby drain, controller battery, a game closed for low memory (2 days).
 - **Update banner:** pause question, reminder, Update now window, "What Meta changed".
 - **Recent changes** in plain language with Undo, for example "Put Horizon Worlds into deep sleep · 2 min ago · Undo".
 - Built from the action log, usage stats, storage stats and the drift check, by a deterministic, unit-tested insights engine in `core`.

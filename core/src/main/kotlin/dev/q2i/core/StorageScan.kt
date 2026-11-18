@@ -17,7 +17,7 @@ data class CleanupItem(
     val kind: CleanupKind,
     /** Shared-storage absolute path (the app deletes it), or null for leftovers. */
     val path: String?,
-    /** Android/data|obb leftover (deleted through the system connection), or null. */
+    /** Android/data|obb leftover (deleted through Q2I's connection), or null. */
     val leftover: FolderSize?,
 )
 

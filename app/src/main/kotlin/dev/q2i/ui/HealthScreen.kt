@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import dev.q2i.core.DrainAnalyzer
 import dev.q2i.core.MemoryPressure
 import dev.q2i.core.SensorKind
 import dev.q2i.core.SourceKind
@@ -71,7 +72,7 @@ fun HealthScreen(vm: HealthViewModel, state: HealthUiState, readOnly: ReadOnly?,
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.xxl)) {
         item {
-            ScreenTitle("Health", "Battery, heat, memory and storage, measured on this headset") {
+            ScreenTitle("Health details", "Battery, heat, memory and storage, measured on this headset") {
                 state.busy?.let {
                     CircularProgressIndicator(Modifier.size(24.dp), color = Q2IColors.action, strokeWidth = 3.dp)
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
@@ -89,11 +90,10 @@ fun HealthScreen(vm: HealthViewModel, state: HealthUiState, readOnly: ReadOnly?,
         item { StandbySection(vm, state) }
         item { ControllersSection(state) }
         item { ThermalSection(state.thermal, reconnectNow) }
-        item { MemorySection(state) }
+        item { MemorySection(vm, state) }
         item { WifiSection(state) { vm.refresh(force = true) } }
         item { BackgroundSection(vm, state, reconnectNow) }
-        item { StorageSection(state, reconnectNow) }
-        item { OptimizeSection(vm, state, reconnectNow) }
+        item { StorageSection(vm, state, reconnectNow) }
         item { Gap(Space.xl) }
     }
     state.cleanup?.let { CleanupDialog(it, vm) }
@@ -103,7 +103,7 @@ fun HealthScreen(vm: HealthViewModel, state: HealthUiState, readOnly: ReadOnly?,
 fun sourceCaption(s: SourceKind): String = when (s) {
     SourceKind.APP -> "Read by Q2I"
     SourceKind.APP_DUMP -> "Read by Q2I from system statistics"
-    SourceKind.BRIDGE -> "Read through the system connection"
+    SourceKind.BRIDGE -> "Read through Q2I's connection"
 }
 
 /** Loading / unavailable / failed in one consistent place; [ready] only for Ready. */
@@ -143,22 +143,56 @@ private fun BatterySection(vm: HealthViewModel, state: HealthUiState) {
                     badge = if (n.levelPct <= 15 && !n.plugged) ({ Badge("Low", Q2IColors.caution) }) else null,
                 )
                 val live = state.liveCurrentMa
+                val plugged = state.livePlugged ?: n.plugged
+                // 0 mA is a real reading: full and trickle charging (or the headset idling on the charger).
+                val nowMa = live ?: n.currentUa?.let { abs(it) / 1000.0 }
+                val avgMa = state.liveAverageMa
                 Tile(
-                    live?.let { "${it.roundToInt()} mA" } ?: n.currentUa?.let { "${abs(it) / 1000} mA" } ?: "—",
-                    if (n.plugged) "Charging current" else "Draining now",
-                    Modifier.weight(1f),
-                    caption = state.liveAverageMa?.let { "5-min average ${it.roundToInt()} mA" }
-                        ?: if (live == null && n.currentUa == null) "The headset doesn't report it" else "Updates every 5 seconds",
-                )
-                Tile(
-                    b.timeLeft?.let(::durationShort) ?: "—", "Time left",
+                    nowMa?.let { "${it.roundToInt()} mA" } ?: "—",
+                    if (plugged) "Charging current" else "Draining now",
                     Modifier.weight(1f),
                     caption = when {
-                        n.plugged -> "Plugged in"
-                        b.timeLeft == null -> "Needs a few hours of history"
-                        else -> "At your recent drain"
+                        nowMa == null -> "The headset doesn't report it"
+                        plugged && nowMa < 1.0 && n.levelPct >= 100 -> "Full, trickle charging"
+                        avgMa != null -> "5-min average ${avgMa.roundToInt()} mA ${if (plugged) "into the battery" else "out of the battery"}"
+                        else -> "Updates every 5 seconds"
                     },
                 )
+                val rateMa = avgMa ?: nowMa
+                if (plugged) {
+                    val chargeRate = remember(state.history) { DrainAnalyzer.chargeRate(state.history) }
+                    val system = b.chargeTimeMs?.let { java.time.Duration.ofMillis(it) }
+                    val ours = DrainAnalyzer.chargeTimeLeft(n.levelPct, b.capacityMah, rateMa, chargeRate)
+                    val full = n.levelPct >= 100
+                    Tile(
+                        when {
+                            full -> "Full"
+                            system != null -> durationShort(system)
+                            ours != null -> durationShort(ours)
+                            else -> "—"
+                        },
+                        if (full) "Battery" else "Full in",
+                        Modifier.weight(1f),
+                        caption = when {
+                            full -> "100 % and plugged in"
+                            system != null -> "Android's estimate"
+                            ours != null && rateMa != null && rateMa >= 10.0 -> "Estimate at ${rateMa.roundToInt()} mA charging"
+                            ours != null -> "Estimate at ${fmt1(chargeRate ?: 0.0)} %/h charging"
+                            else -> "Needs a few minutes of charging"
+                        },
+                    )
+                } else {
+                    val quick = DrainAnalyzer.quickTimeLeft(n.levelPct, n.chargeCounterUah, b.capacityMah, rateMa)
+                    Tile(
+                        (b.timeLeft ?: quick)?.let(::durationShort) ?: "—", "Time left",
+                        Modifier.weight(1f),
+                        caption = when {
+                            b.timeLeft != null -> "At your recent drain"
+                            quick != null && rateMa != null -> "Estimate at ${rateMa.roundToInt()} mA, improves with use"
+                            else -> "Needs a few minutes on battery"
+                        },
+                    )
+                }
                 val idle = b.drain?.idle ?: b.drain?.overall
                 Tile(
                     idle?.let { "${fmt2(it.pctPerHour)} %/h" } ?: "—",
@@ -171,14 +205,14 @@ private fun BatterySection(vm: HealthViewModel, state: HealthUiState) {
                     Modifier.weight(1f),
                     caption = listOfNotNull(
                         b.health.cycleCount?.let { "$it charge cycles" },
-                        if (b.health.healthPct == null) "Capacity needs the system connection" else null,
+                        if (b.health.healthPct == null) "Capacity needs Q2I's connection" else null,
                     ).joinToString(" · ").ifEmpty { null },
                 )
                 Tile(
                     b.controllers?.takeIf { it.isNotEmpty() }?.joinToString("  ") { "${it.side.take(1)} ${it.pct} %" } ?: "—",
                     "Controllers",
                     Modifier.weight(1f),
-                    caption = if (b.controllers == null) "Needs the system connection" else if (b.controllers.isEmpty()) "Not connected" else null,
+                    caption = if (b.controllers == null) "Needs Q2I's connection" else if (b.controllers.isEmpty()) "Not connected" else null,
                 )
             }
             b.autoSleepMs?.let {
@@ -247,7 +281,7 @@ private fun ThermalSection(s: Section<ThermalSnapshot>, reconnect: () -> Unit) {
             fun temp(v: Double?) = v?.let { "${fmt1(it)} °C" } ?: "—"
             val none = t.readings.isEmpty()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-                val cap = if (none) "Needs the system connection" else null
+                val cap = if (none) "Needs Q2I's connection" else null
                 Tile(temp(t.max(SensorKind.CPU)), "Processor", Modifier.weight(1f), caption = cap)
                 Tile(temp(t.max(SensorKind.GPU)), "Graphics", Modifier.weight(1f), caption = cap)
                 Tile(temp(t.max(SensorKind.BATTERY)), "Battery", Modifier.weight(1f), caption = cap)
@@ -258,7 +292,7 @@ private fun ThermalSection(s: Section<ThermalSnapshot>, reconnect: () -> Unit) {
 }
 
 @Composable
-private fun MemorySection(state: HealthUiState) {
+private fun MemorySection(vm: HealthViewModel, state: HealthUiState) {
     val s = state.memory
     Column {
         SectionHeader("Memory", (s as? Section.Ready)?.let { sourceCaption(it.source) }) {
@@ -276,9 +310,10 @@ private fun MemorySection(state: HealthUiState) {
                 Tile(
                     m.meta?.active?.toString() ?: "—", "Meta apps running",
                     Modifier.weight(1f),
-                    caption = m.meta?.let { "${it.cached} more waiting in memory · stock: ${dev.q2i.core.STOCK_ACTIVE_META_PROCESSES}" } ?: "Needs the system connection",
+                    caption = m.meta?.let { "${it.cached} more waiting in memory · stock: ${dev.q2i.core.STOCK_ACTIVE_META_PROCESSES}" } ?: "Needs Q2I's connection",
                 )
             }
+            MetaSleepAction(vm, state, Modifier.padding(top = Space.m))
         }
     }
 }
@@ -303,7 +338,7 @@ private fun BackgroundSection(vm: HealthViewModel, state: HealthUiState, reconne
                     return@SectionBody
                 }
                 val rows = shown.map { o ->
-                    val name = o.packages.firstOrNull()?.let { vm.labelOf(it) } ?: "System process ${o.uid}"
+                    val name = o.packages.firstOrNull()?.let { vm.labelOf(it) } ?: "A system process (ID ${o.uid})"
                     BarRow(
                         o.uid.toString(),
                         if (o.packages.size > 1) "$name and ${o.packages.size - 1} more" else name,
@@ -339,7 +374,7 @@ private fun BackgroundSection(vm: HealthViewModel, state: HealthUiState, reconne
 }
 
 @Composable
-private fun StorageSection(state: HealthUiState, reconnect: () -> Unit) {
+private fun StorageSection(vm: HealthViewModel, state: HealthUiState, reconnect: () -> Unit) {
     Column {
         SectionHeader("Storage", (state.storage as? Section.Ready)?.let { sourceCaption(it.source) })
         SectionBody(state.storage, "Measuring storage…", reconnect) { st, _ ->
@@ -365,7 +400,13 @@ private fun StorageSection(state: HealthUiState, reconnect: () -> Unit) {
                             ).filter { it.bytes > 0 },
                         )
                         if (st.topCaches.isNotEmpty()) {
-                            Text("Largest temporary files", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = Space.s))
+                            // Shown, so it can be acted on: the same "Clear temporary files" as the Optimize card.
+                            val clear = state.cards.firstOrNull { it.def.id == dev.q2i.core.OptId.CLEAR_CACHES && it.status == dev.q2i.core.OptStatus.AVAILABLE }
+                            SectionHeader("Largest temporary files", "Apps rebuild these when they need them.", Modifier.padding(top = Space.s)) {
+                                if (clear != null) {
+                                    SecondaryButton(clear.primaryLabel ?: "Clear temporary files", enabled = state.busy == null && (!clear.def.needsBridge || state.bridgeConnected)) { vm.applyCard(clear) }
+                                }
+                            }
                             st.topCaches.forEach { (name, bytes) ->
                                 Row(Modifier.fillMaxWidth()) {
                                     Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -374,12 +415,30 @@ private fun StorageSection(state: HealthUiState, reconnect: () -> Unit) {
                             }
                         }
                     } else {
-                        Banner(Icons.Filled.Info, "The breakdown by apps, data and temporary files needs the system connection.", Q2IColors.caution) {
+                        Banner(Icons.Filled.Info, "The breakdown by apps, data and temporary files needs Q2I's connection.", Q2IColors.caution) {
                             SecondaryButton("Reconnect", onClick = reconnect)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Under a count of Meta apps running: put the ones that work in the background to deep sleep, right here (the
+ * Optimize card's own action and Undo). Nothing when there is nothing to put to sleep.
+ */
+@Composable
+fun MetaSleepAction(vm: HealthViewModel, state: HealthUiState, modifier: Modifier = Modifier) {
+    val card = state.cards.firstOrNull { it.def.id == dev.q2i.core.OptId.SLEEP_BACKGROUND && it.status == dev.q2i.core.OptStatus.AVAILABLE } ?: return
+    val n = card.offenders.count { it.sleepablePkg != null }
+    if (n == 0) return
+    Row(modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Text(
+            "${if (n == 1) "1 app works" else "$n apps work"} in the background. Deep sleep stops that; they still open normally.",
+            style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim, modifier = Modifier.weight(1f),
+        )
+        SecondaryButton(card.primaryLabel ?: "Deep sleep", enabled = state.busy == null && state.bridgeConnected) { vm.applyCard(card) }
     }
 }

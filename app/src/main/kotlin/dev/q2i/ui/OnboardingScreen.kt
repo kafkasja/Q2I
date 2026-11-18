@@ -48,7 +48,7 @@ private enum class Pick(val title: String, val profile: Profile?, val text: Stri
     MINIMAL("Minimal", Profile.MINIMAL, "Only what you need to play. Store, social, Explore, Horizon Worlds, promotions, telemetry and ads go quiet."),
     BALANCED("Balanced", Profile.BALANCED, "Promotions, Explore, Horizon Worlds, telemetry and ads go quiet. Store, social, browser and TV stay."),
     STOCK("Stock", Profile.STOCK, "Keep everything as Meta set it up."),
-    LATER("Decide later", null, "Look around first. Nothing changes until you choose a profile in Profiles."),
+    LATER("Decide later", null, "Look around first. Nothing changes until you choose a profile in Optimize > Profiles."),
 }
 
 /**
@@ -189,7 +189,7 @@ private fun Access(state: UiState, vm: MainViewModel) {
             is BridgeState.Connected -> Check.OK to "Connected. Q2I can make changes."
             BridgeState.Connecting -> Check.WAIT to "Connecting…"
             BridgeState.WaitingForAllow -> Check.WAIT to "Waiting for \"Allow\". Tick \"Always allow from this computer\" in the prompt in the headset and choose Allow."
-            is BridgeState.WirelessDebuggingOff -> Check.MISSING to "Wireless debugging is off. Turn it on to let Q2I make changes."
+            is BridgeState.WirelessDebuggingOff -> Check.MISSING to "Q2I's connection is switched off. Switch it on to let Q2I make changes."
             is BridgeState.Unavailable -> Check.MISSING to "Not available. Make sure Wi-Fi is on and press Reconnect. If that fails, run the Q2I setup on a PC once."
         }
         CheckRow(bridgeCheck, "System connection", bridgeText) {
@@ -258,7 +258,7 @@ private fun ChooseProfile(state: UiState, vm: MainViewModel, pick: Pick?, choose
             val plan = state.plan
             when {
                 pick == null -> EmptyState("Pick one on the left", "You'll see every app it would change, with what stops working.")
-                pick.profile == null -> EmptyState("Nothing changes now", "Q2I shows you what's running and suggests changes. Choose a profile later in Profiles.", Icons.Filled.Info)
+                pick.profile == null -> EmptyState("Nothing changes now", "Q2I shows you what's running and suggests changes. Choose a profile later in Optimize > Profiles.", Icons.Filled.Info)
                 state.loading -> LoadingState("Reading your apps…")
                 plan == null -> LoadingState("Working out the changes…")
                 plan.isEmpty -> EmptyState("${pick.title}: nothing to change", "Your headset already matches it.", Icons.Filled.CheckCircle)
@@ -288,7 +288,7 @@ private fun Confirm(state: UiState, pick: Pick?, pauseUpdates: Boolean, setPause
             pick?.profile == null || included.isEmpty() -> {
                 Text("You're set. Q2I doesn't change any apps.", style = MaterialTheme.typography.displaySmall)
                 Text(
-                    "Overview shows what's running in the background and suggests what to change. Profiles and Apps let you decide.",
+                    "Home shows what's running in the background and suggests what to change. Optimize lets you decide, profile by profile or app by app.",
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
                 )
             }
@@ -302,13 +302,13 @@ private fun Confirm(state: UiState, pick: Pick?, pauseUpdates: Boolean, setPause
                     )
                 }
                 Text(
-                    "Undo any time: one app in Activity, or everything at once in Settings.",
+                    "Undo any time: one change in Settings > Activity, or everything at once in Settings.",
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
                 )
                 if (!state.canWrite) {
                     Banner(
                         Icons.Filled.Refresh,
-                        "Applying needs the system connection, which isn't available yet. Press Finish, then apply ${pick.title} in Profiles once Q2I is connected.",
+                        "Applying needs Q2I's connection, which isn't available yet. Press Finish, then apply ${pick.title} in Optimize > Profiles once Q2I is connected.",
                         Q2IColors.caution,
                     )
                 }

@@ -21,6 +21,11 @@ import dev.q2i.core.SampleReason
 import dev.q2i.core.LogBy
 import dev.q2i.core.OsUpdateMode
 import dev.q2i.core.QuietMode
+import dev.q2i.core.HistoryInterval
+import dev.q2i.core.SampleSchedule
+import dev.q2i.footprint.FootprintPrefs
+import dev.q2i.footprint.OwnFootprint
+
 import dev.q2i.bridge.BridgeState
 import dev.q2i.updates.UpdateCheck
 import dev.q2i.updates.UpdatePause
@@ -35,19 +40,34 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
- * Battery history: one sample every 15 minutes (JobScheduler), at boot, at app start and when the level or the
- * plug state changes while Q2I's process is alive. No wakelock, no system connection, no network.
+ * Battery history: one sample every 15 minutes by default (JobScheduler; 30 or 60 minutes or off in Settings), at
+ * boot, at app start and when the level or the plug state changes while Q2I's process is alive. No wakelock, no
+ * system connection, no network. Off: no samples at all (and so no standby report); the job then runs only for the
+ * hourly controller check, or not at all.
  */
 object BatterySampler {
     const val JOB_ID = 4201
     private const val TAG = "Q2I"
 
-    /** Idempotent: schedules the periodic job if it isn't scheduled yet. */
+    /** Battery history is switched on (any interval). */
+    fun enabled(context: Context): Boolean = FootprintPrefs.history(context) != HistoryInterval.OFF
+
+    /**
+     * Idempotent: makes the periodic job match the settings (battery history interval, controller check). Leaves a
+     * job with the right period alone, replaces one with another period, and cancels it when nothing needs it.
+     */
     fun schedule(context: Context) {
         val js = context.getSystemService(JobScheduler::class.java) ?: return
-        if (js.getPendingJob(JOB_ID) != null) return
+        val minutes = SampleSchedule.periodMinutes(FootprintPrefs.history(context), FootprintPrefs.controllerCheck(context))
+        val pending = js.getPendingJob(JOB_ID)
+        if (minutes == null) {
+            if (pending != null) js.cancel(JOB_ID)
+            return
+        }
+        val period = minutes * 60_000L
+        if (pending != null && pending.intervalMillis == period) return
         val job = JobInfo.Builder(JOB_ID, ComponentName(context, SampleJobService::class.java))
-            .setPeriodic(15 * 60_000L, 5 * 60_000L)
+            .setPeriodic(period, period / 3)
             .setPersisted(true)
             .build()
         if (js.schedule(job) != JobScheduler.RESULT_SUCCESS) Log.w(TAG, "Could not schedule the battery sampler")
@@ -69,7 +89,7 @@ object BatterySampler {
             levelPct = level * 100 / scale,
             plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
             charging = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1) == BatteryManager.BATTERY_STATUS_CHARGING,
-            currentUa = prop(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW),
+            currentUa = bm?.let(::currentOf),
             chargeCounterUah = prop(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)?.takeIf { it > 0 },
             voltageMv = i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1).takeIf { it > 0 },
             tempDeciC = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE },
@@ -78,10 +98,19 @@ object BatterySampler {
         )
     }
 
-    /** Live current in µA (abs not applied), or null. Cheap: one binder call. */
-    fun currentUa(context: Context): Long? =
-        context.getSystemService(BatteryManager::class.java)?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-            ?.takeIf { it != 0L && it != Long.MIN_VALUE }
+    /**
+     * Live current in µA (abs not applied), or null when the headset doesn't report it. 0 is a real reading (full,
+     * trickle charging); only the "unsupported" markers count as unknown. Cheap: one binder call.
+     */
+    fun currentUa(context: Context): Long? = context.getSystemService(BatteryManager::class.java)?.let(::currentOf)
+
+    private fun currentOf(bm: BatteryManager): Long? =
+        runCatching { bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) }.getOrNull()
+            ?.takeIf { it != Long.MIN_VALUE && it != Int.MIN_VALUE.toLong() }
+
+    /** Android's own "full in" estimate in ms while charging, or null when it doesn't know (-1) or isn't charging. */
+    fun chargeTimeRemainingMs(context: Context): Long? =
+        runCatching { context.getSystemService(BatteryManager::class.java)?.computeChargeTimeRemaining() }.getOrNull()?.takeIf { it > 0 }
 
     /** One sample; never throws, null when the level is unknown. */
     fun read(context: Context, reason: SampleReason): BatterySample? = runCatching {
@@ -110,10 +139,14 @@ object BatterySampler {
     /** Appends a sample to battery.csv on Dispatchers.IO. Failures are logged, never thrown. */
     suspend fun record(context: Context, reason: SampleReason) = withContext(Dispatchers.IO) {
         val s = read(context, reason) ?: return@withContext
-        runCatching { context.container.health.samples.append(s) }
-            .onSuccess { LiveReceiver.remember(s.levelPct, s.plugged) }
-            .onFailure { Log.e(TAG, "Could not write a battery sample", it) }
+        LiveReceiver.remember(s.levelPct, s.plugged)
+        // History off: nothing is stored, but the charging reminder still works.
+        if (enabled(context)) {
+            runCatching { context.container.health.samples.append(s) }
+                .onFailure { Log.e(TAG, "Could not write a battery sample", it) }
+        }
         ChargeReminder.onBattery(context, s.levelPct, s.plugged)
+
     }
 
     /**
@@ -137,8 +170,10 @@ object BatterySampler {
             val app = context.applicationContext
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try {
-                    runCatching { app.container.health.samples.append(sample(app, n, reason)) }
-                        .onFailure { Log.e(TAG, "Could not write a battery sample", it) }
+                    if (enabled(app)) {
+                        runCatching { app.container.health.samples.append(sample(app, n, reason)) }
+                            .onFailure { Log.e(TAG, "Could not write a battery sample", it) }
+                    }
                     ChargeReminder.onBattery(app, n.levelPct, n.plugged)
                 } finally {
                     pending.finish()
@@ -170,6 +205,8 @@ class SampleJobService : JobService() {
             try {
                 BatterySampler.record(applicationContext, SampleReason.PERIODIC)
                 ControllerSampler.maybeSample(applicationContext)
+                // One binder call: lets Settings show Q2I's own CPU time over the last 24 hours.
+                OwnFootprint.snapshot(applicationContext)
                 val updating = runCatching { UpdatePause.serviceStore(applicationContext).readConfig().osMode == OsUpdateMode.UPDATING }
                     .getOrDefault(false)
                 if (updating) UpdateCheck.settle(applicationContext, LogBy.drift)

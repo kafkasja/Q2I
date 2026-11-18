@@ -121,7 +121,7 @@ data class DiagnosticsSnapshot(
     val offenders: List<Offender>?,
     /** Null = no file access (MANAGE_EXTERNAL_STORAGE). */
     val sharedFiles: List<CleanupItem>?,
-    /** Null = needs the system connection. */
+    /** Null = needs Q2I's connection. */
     val leftovers: List<CleanupItem>?,
     val drain: DrainSummary?,
     val showExperimental: Boolean,
@@ -277,7 +277,7 @@ class OptimizationEngine(
         }
         val offenders = s.offenders ?: return card(
             OptId.SLEEP_BACKGROUND, OptStatus.UNKNOWN, "Background apps",
-            "Q2I needs the system connection to see which apps work in the background.",
+            "Q2I needs Q2I's connection to see which apps work in the background.",
         )
         val sleepable = offenders.filter { it.sleepablePkg != null && it.score >= MIN_OFFENDER_MIN_PER_DAY }.take(MAX_SLEEP)
         if (sleepable.isEmpty()) {
@@ -369,7 +369,7 @@ class OptimizationEngine(
         val effect = recentCleanup(rec)
         val disk = s.disk ?: return card(
             OptId.CLEAR_CACHES, OptStatus.UNKNOWN, "Temporary app files",
-            "Q2I needs the system connection to measure app caches.", effect = effect,
+            "Q2I needs Q2I's connection to measure app caches.", effect = effect,
         )
         if (disk.appCacheBytes < MIN_CACHE_BYTES) {
             return card(OptId.CLEAR_CACHES, OptStatus.NOT_NEEDED, "App caches are small", "Apps keep only ${formatBytes(disk.appCacheBytes)} of temporary files.", effect = effect)
@@ -400,7 +400,7 @@ class OptimizationEngine(
                 "${r.size} recording${if (r.size == 1) "" else "s"}" + (year?.let { " from $it onward" } ?: "")
             },
             files.count { it.kind == CleanupKind.SCREENSHOT }.takeIf { it > 0 }?.let { "$it screenshot${if (it == 1) "" else "s"}" },
-            files.any { it.kind == CleanupKind.DUPLICATE_APK }.takeIf { it }?.let { "duplicate APK files" },
+            files.any { it.kind == CleanupKind.DUPLICATE_APK }.takeIf { it }?.let { "duplicate installers" },
             files.any { it.kind == CleanupKind.OLD_BACKUP }.takeIf { it }?.let { "old app backups" },
         )
         return card(
@@ -414,7 +414,7 @@ class OptimizationEngine(
         val effect = recentCleanup(rec)
         val items = s.leftovers ?: return card(
             OptId.CLEAN_LEFTOVERS, OptStatus.UNKNOWN, "Leftovers from apps you removed",
-            "Q2I needs the system connection to look for them.", effect = effect,
+            "Q2I needs Q2I's connection to look for them.", effect = effect,
         )
         val total = items.sumOf { it.bytes }
         if (total < MIN_LEFTOVER_BYTES) {
@@ -577,7 +577,7 @@ class OptimizationEngine(
     /**
      * GUIDED: records the start with the current value; the UI then opens Settings. AUTO_SLEEP stays `applied`
      * until [verifyGuided] sees the new value; AUTO_UPDATE_APPS can't be read back, so the user's word marks it `done`
-     * on this guided route. Q2I's own route (UpdateControl.pauseAppUpdates, with the system connection) records `applied`.
+     * on this guided route. Q2I's own route (UpdateControl.pauseAppUpdates, with Q2I's connection) records `applied`.
      */
     fun startGuided(id: OptId, current: String?, baseline: Baseline): OptimizationRecord {
         require(Optimizations.def(id).kind == OptKind.GUIDED) { "$id is not a guided optimization" }

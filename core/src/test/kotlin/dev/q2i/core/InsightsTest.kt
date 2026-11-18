@@ -117,10 +117,10 @@ class InsightsTest {
             InsightInput(emptyList(), bridgeConnected = false, wirelessDebuggingOff = true, wirelessTurnedOffSinceQ2i = true),
         )
         val i = r.insights.single()
-        assertEquals("Wireless debugging is off", i.title)
+        assertEquals("Q2I can only look right now", i.title)
         assertEquals(ActionKind.RECONNECT_BRIDGE, i.action?.kind)
-        assertEquals("Turn on", i.action?.label)
-        assertTrue(i.body.startsWith("Wireless debugging was switched off since Q2I turned it on"))
+        assertEquals("Let Q2I make changes", i.action?.label)
+        assertTrue(i.body.startsWith("Q2I's connection was switched off since Q2I turned it on"))
     }
 
     @Test fun catalogVersionMismatchIsInfo() {
