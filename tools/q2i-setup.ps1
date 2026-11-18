@@ -1,0 +1,224 @@
+<#
+.SYNOPSIS
+    One-time PC setup for Q2I on a Meta Quest: installs the app, grants its permissions
+    and switches on the local ADB bridge.
+
+.DESCRIPTION
+    Run with the headset plugged in over USB (developer mode on):
+
+        powershell -ExecutionPolicy Bypass -File q2i-setup.ps1
+
+    After every headset restart the bridge is off again. Plug the headset in and run:
+
+        powershell -ExecutionPolicy Bypass -File q2i-setup.ps1 -ReconnectOnly
+
+.PARAMETER Apk
+    APK to install. Default: the debug build in the repository, then q2i.apk next to this script.
+.PARAMETER Address
+    Connect over Wi-Fi to ip[:port] instead of USB.
+.PARAMETER Serial
+    adb serial of the headset when more than one device is connected.
+.PARAMETER AdbPath
+    Full path to adb.exe if it isn't on PATH or in the Android SDK.
+.PARAMETER ReconnectOnly
+    Only re-enable the bridge (adb tcpip 5555). Needed after every headset restart.
+.PARAMETER DryRun
+    Print the commands that would change the headset instead of running them.
+
+.NOTES
+    Exit codes: 0 ok, 1 error, 2 not a Quest, 3 install failed, 4 a required permission
+    could not be granted, 5 finished but the health check found problems.
+#>
+[CmdletBinding()]
+param(
+    [string]$Apk,
+    [string]$Address,
+    [string]$Serial,
+    [string]$AdbPath,
+    [switch]$ReconnectOnly,
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'q2i-common.ps1')
+$script:Q2iDryRun = [bool]$DryRun
+$Pkg = $script:Q2iPackage
+$BridgePort = 5555
+
+function Get-HeadsetIp {
+    $r = Invoke-AdbShell 'ip -4 addr show wlan0' 30
+    if ($r.ExitCode -eq 0 -and $r.Output -match 'inet (\d+\.\d+\.\d+\.\d+)/') { return $Matches[1] }
+    return $null
+}
+
+# adb tcpip makes adbd listen on port 5555 until the next reboot. Q2I connects to it
+# on localhost; that is its privileged bridge.
+function Enable-Bridge {
+    Write-Step "Switching on the bridge (adbd on port $BridgePort)"
+    $ip = Get-HeadsetIp
+    $r = Invoke-AdbChange -Arguments @('tcpip', "$BridgePort") -TimeoutSec 30
+    if ($r.ExitCode -ne 0) {
+        Write-Fail "adb tcpip failed: $(Get-FirstLine $r.Output)"
+        return $false
+    }
+    if (-not $script:Q2iDryRun) {
+        # adbd restarts; the USB (or Wi-Fi) connection drops for a moment.
+        Start-Sleep -Seconds 3
+        if ($script:AdbAddress) {
+            $null = Invoke-Process $script:Adb @('connect', $script:AdbAddress) 20
+        }
+        $null = Invoke-Process $script:Adb @('-s', $script:AdbSerial, 'wait-for-device') 45
+        $port = Get-Prop 'service.adb.tcp.port'
+        if ($port -eq "$BridgePort") { Write-Ok "adbd is listening on port $BridgePort" }
+        else { Write-Warn "Could not confirm the port (service.adb.tcp.port='$port')." }
+    }
+    if ($ip) {
+        Write-Ok "Headset IP: $ip"
+        Write-Info "From this PC you can also use: adb connect ${ip}:$BridgePort"
+    } else {
+        Write-Warn 'Could not read the headset IP (is Wi-Fi on?).'
+    }
+    return $true
+}
+
+# ---------------------------------------------------------------- main
+
+Initialize-Adb $AdbPath
+Select-Quest -Address $Address -Serial $Serial
+
+if ($ReconnectOnly) {
+    if (-not (Enable-Bridge)) { exit 1 }
+    Write-Host ''
+    Write-Host 'Done. Q2I can use its bridge again until the next headset restart.' -ForegroundColor Green
+    exit 0
+}
+
+# ---- build / catalog
+Write-Step 'Checking the OS build'
+$osBuild = Get-Prop 'ro.build.display.id'
+$device = Get-Prop 'ro.product.device'
+$vros = Get-Prop 'ro.vros.build.version'
+Write-Ok "Build $osBuild (device $device, vros $vros)"
+$catalogOk = $false
+$catalogs = Get-Catalogs
+if ($catalogs.Count -eq 0) {
+    Write-Warn 'No catalog files found next to this script; cannot check build support.'
+} else {
+    $match = Get-MatchingCatalogs $catalogs $osBuild $device
+    if ($match.Count -gt 0) {
+        $catalogOk = $true
+        Write-Ok "Catalog: $($match[0].File)"
+        if ((Test-Has $match[0] 'vrosBuild') -and $vros -and "$($match[0].vrosBuild)" -ne $vros) {
+            Write-Warn "The catalog was made on vros $($match[0].vrosBuild); this headset runs vros $vros."
+        }
+    } else {
+        Write-Warn "No catalog for build $osBuild. Q2I will install, but it won't change any packages on this build."
+    }
+}
+
+# ---- APK
+Write-Step 'Installing Q2I'
+$repoRoot = Split-Path $PSScriptRoot -Parent
+if ($Apk) {
+    if (-not (Test-Path -LiteralPath $Apk -PathType Leaf)) { Exit-WithError "APK not found: $Apk" }
+    $apkPath = (Resolve-Path -LiteralPath $Apk).Path
+} else {
+    $apkPath = $null
+    foreach ($c in @(
+            (Join-Path $repoRoot 'app\build\outputs\apk\debug\app-debug.apk'),
+            (Join-Path $repoRoot 'core\build\outputs\apk\debug\core-debug.apk'),
+            (Join-Path $PSScriptRoot 'q2i.apk'))) {
+        if (Test-Path -LiteralPath $c -PathType Leaf) { $apkPath = $c; break }
+    }
+    if (-not $apkPath) {
+        Exit-WithError 'No APK found. Download q2i.apk from the release page into this folder, or pass -Apk <path>.' 3
+    }
+}
+Write-Info "APK: $apkPath"
+$r = Invoke-AdbChange -Arguments @('install', '-r', $apkPath) -TimeoutSec 300
+if ($r.ExitCode -ne 0 -or ($r.Output -match 'Failure')) {
+    $msg = $r.Output -split "`n" | Where-Object { $_ -match 'Failure|error' } | Select-Object -First 1
+    if (-not $msg) { $msg = Get-FirstLine $r.Output }
+    Write-Fail "Install failed: $msg"
+    if ($r.Output -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE') {
+        Write-Info 'A Q2I build signed with a different key is installed. Run q2i-restore -Uninstall first.'
+    }
+    exit 3
+}
+if (-not $script:Q2iDryRun) { Write-Ok 'Installed' }
+
+# ---- permissions
+Write-Step 'Granting permissions'
+$grantFailed = $false
+$grants = @(
+    @{ Cmd = "appops set $Pkg GET_USAGE_STATS allow"; Name = 'usage access (GET_USAGE_STATS)'; Required = $true },
+    @{ Cmd = "pm grant $Pkg android.permission.WRITE_SECURE_SETTINGS"; Name = 'WRITE_SECURE_SETTINGS'; Required = $true },
+    @{ Cmd = "pm grant $Pkg android.permission.POST_NOTIFICATIONS"; Name = 'notifications'; Required = $false },
+    @{ Cmd = "pm grant $Pkg android.permission.PACKAGE_USAGE_STATS"; Name = 'PACKAGE_USAGE_STATS'; Required = $false }
+)
+foreach ($g in $grants) {
+    $r = Invoke-AdbChange -Arguments @('shell', $g.Cmd) -TimeoutSec 30
+    if ($r.ExitCode -eq 0 -and $r.Output -notmatch 'Exception|Error|Security') {
+        if (-not $script:Q2iDryRun) { Write-Ok $g.Name }
+    } elseif ($g.Required) {
+        Write-Fail "$($g.Name): $(Get-FirstLine $r.Output)"
+        $grantFailed = $true
+    } else {
+        Write-Info "$($g.Name): not needed by this build (skipped)"
+    }
+}
+if ($grantFailed) { Exit-WithError 'A required permission could not be granted.' 4 }
+
+# ---- bridge
+$bridgeOk = Enable-Bridge
+Write-Host ''
+Write-Host 'Next, in the headset:' -ForegroundColor Cyan
+Write-Info '1. Put the headset on and open Q2I (Library > Unknown Sources).'
+Write-Info '2. Q2I connects to its bridge and the headset asks "Allow USB debugging?".'
+Write-Info '   Tick "Always allow from this computer" and press Allow. This is Q2I itself asking,'
+Write-Info '   so it only appears once.'
+Write-Info '3. After every headset restart, plug in and run: q2i-setup.ps1 -ReconnectOnly'
+
+# ---- health check
+Write-Step 'Health check'
+$problems = 0
+$path = Invoke-AdbShell "pm path $Pkg" 30
+if ($path.ExitCode -eq 0 -and $path.Output -match 'package:') {
+    $dump = (Invoke-AdbShell "dumpsys package $Pkg" 60).Output
+    $ver = if ($dump -match 'versionName=(\S+)') { $Matches[1] } else { '?' }
+    Write-Ok "Q2I installed (version $ver)"
+
+    $ops = (Invoke-AdbShell "appops get $Pkg GET_USAGE_STATS" 30).Output
+    if ($ops -match 'GET_USAGE_STATS: allow') { Write-Ok 'Usage access' } else { Write-Fail 'Usage access not granted'; $problems++ }
+
+    if ($dump -match 'WRITE_SECURE_SETTINGS: granted=true') { Write-Ok 'WRITE_SECURE_SETTINGS' }
+    else { Write-Fail 'WRITE_SECURE_SETTINGS not granted'; $problems++ }
+
+    if ($dump -match 'POST_NOTIFICATIONS: granted=true') { Write-Ok 'Notifications' }
+    elseif ($dump -match 'POST_NOTIFICATIONS') { Write-Warn 'Notifications not granted' }
+} else {
+    Write-Fail 'Q2I is not installed'
+    $problems++
+}
+
+$port = Get-Prop 'service.adb.tcp.port'
+if ($port -eq "$BridgePort") { Write-Ok "Bridge port $BridgePort open (until the next restart)" }
+else { Write-Fail "Bridge port is not open (service.adb.tcp.port='$port')"; $problems++ }
+
+$ip = Get-HeadsetIp
+if ($ip) { Write-Ok "Headset IP $ip" } else { Write-Warn 'No Wi-Fi IP' }
+
+if ($catalogOk) { Write-Ok "Build $osBuild is supported" }
+else { Write-Warn "Build $osBuild has no catalog; package changes stay off" }
+
+Write-Host ''
+if ($script:Q2iDryRun) {
+    Write-Host 'Dry run finished; nothing was changed.' -ForegroundColor Magenta
+    exit 0
+}
+if ($problems -gt 0 -or -not $bridgeOk) {
+    Write-Host "Setup finished with $problems problem(s)." -ForegroundColor Yellow
+    exit 5
+}
+Write-Host 'Setup complete.' -ForegroundColor Green
+exit 0

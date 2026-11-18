@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "device": "hollywood",
+  "osBuild": "TEST.BUILD.1",
+  "vrosBuild": 209,
+  "packages": [
+    {
+      "id": "com.oculus.explore",
+      "label": "Explore",
+      "category": "horizon",
+      "description": "The Explore feed of videos, posts and promoted apps.",
+      "breaks": "The Explore tab will not open.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": ["disable", "sleep"],
+      "profiles": { "minimal": "disable", "balanced": "disable" },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.store",
+      "label": "Store",
+      "category": "store",
+      "description": "The Meta Store.",
+      "breaks": "You can't buy or download apps.",
+      "risk": "medium",
+      "protected": false,
+      "allowed": ["disable", "sleep"],
+      "profiles": { "minimal": "disable", "balanced": "sleep" },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.socialplatform",
+      "label": "Social",
+      "category": "social",
+      "description": "Friends, parties and chats.",
+      "breaks": "Parties and chats stop working.",
+      "risk": "low",
+      "protected": false,
+      "allowed": ["sleep"],
+      "profiles": { "minimal": "disable" }
+    },
+    {
+      "id": "com.oculus.metrics",
+      "label": "Metrics",
+      "category": "telemetry",
+      "description": "Usage metrics uploads.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": ["disable", "sleep"],
+      "profiles": {}
+    },
+    {
+      "id": "com.oculus.vrshell",
+      "label": "Shell",
+      "category": "system",
+      "description": "The VR shell.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": ["disable"],
+      "profiles": { "minimal": "disable" }
+    },
+    {
+      "id": "com.oculus.handtracking",
+      "label": "Hand tracking",
+      "category": "system",
+      "description": "Hand tracking.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": { "minimal": "disable" }
+    },
+    {
+      "id": "com.oculus.inputextras",
+      "label": "Input extras",
+      "category": "other",
+      "description": "Reviewed: optional input demo content.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": ["disable"],
+      "profiles": {}
+    }
+  ]
+}

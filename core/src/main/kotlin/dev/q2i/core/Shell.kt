@@ -1,0 +1,44 @@
+package dev.q2i.core
+
+data class ShellResult(val exitCode: Int, val stdout: String, val stderr: String = "") {
+    val ok: Boolean get() = exitCode == 0 && !stdout.contains("Exception occurred") && !stderr.contains("Exception")
+    val message: String get() = (stderr.ifBlank { stdout }).trim().lineSequence().firstOrNull().orEmpty()
+}
+
+/** A privileged shell on the headset (the ADB bridge in the app, a fake in tests). */
+interface Shell {
+    suspend fun run(cmd: String): ShellResult
+}
+
+/** Shell commands Q2I issues. Package names are validated before they reach a command line. */
+object Commands {
+    private val pkgName = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$""")
+
+    fun requireValid(pkg: String): String = pkg.also { require(pkgName.matches(it)) { "Invalid package name: $it" } }
+
+    const val LIST_DISABLED = "pm list packages -d"
+    const val LIST_PROCESSES = "ps -A -o NAME"
+    fun disable(pkg: String) = "pm disable-user --user 0 ${requireValid(pkg)}"
+    fun enable(pkg: String) = "pm enable --user 0 ${requireValid(pkg)}"
+    fun getBucket(pkg: String) = "am get-standby-bucket ${requireValid(pkg)}"
+    fun setBucket(pkg: String, bucket: Int) = "am set-standby-bucket ${requireValid(pkg)} ${Buckets.name(bucket)}"
+    fun getRunAnyInBackground(pkg: String) = "cmd appops get ${requireValid(pkg)} RUN_ANY_IN_BACKGROUND"
+    fun setRunAnyInBackground(pkg: String, mode: String) = "cmd appops set ${requireValid(pkg)} RUN_ANY_IN_BACKGROUND $mode"
+}
+
+object Buckets {
+    const val EXEMPT = 5
+    const val ACTIVE = 10
+    const val WORKING_SET = 20
+    const val FREQUENT = 30
+    const val RARE = 40
+    const val RESTRICTED = 45
+    const val NEVER = 50
+
+    private val names = mapOf(ACTIVE to "active", WORKING_SET to "working_set", FREQUENT to "frequent", RARE to "rare", RESTRICTED to "restricted")
+
+    /** Buckets the shell can set. Exempt and never are owned by the system. */
+    fun isSettable(bucket: Int) = bucket in names
+
+    fun name(bucket: Int): String = names[bucket] ?: error("Bucket $bucket cannot be set")
+}

@@ -1,0 +1,45 @@
+package dev.q2i.core
+
+/** A tiny model of the headset's package manager, standby buckets and app ops. */
+class FakeShell(states: Map<String, PackageState> = emptyMap()) : Shell {
+    val state = states.toMutableMap()
+    val commands = mutableListOf<String>()
+    var processes = listOf<String>()
+    val failOn = mutableSetOf<String>()
+
+    override suspend fun run(cmd: String): ShellResult {
+        commands += cmd
+        if (failOn.any { cmd.startsWith(it) }) return ShellResult(1, "", "Error: failed")
+        val a = cmd.split(" ")
+        fun pkgState(p: String) = state[p]
+        return when {
+            cmd == Commands.LIST_DISABLED ->
+                ShellResult(0, state.filterValues { !it.enabled }.keys.sorted().joinToString("\n") { "package:$it" })
+            cmd == Commands.LIST_PROCESSES -> ShellResult(0, (listOf("NAME") + processes).joinToString("\n"))
+            cmd.startsWith("pm disable-user") -> update(a.last()) { it.copy(enabled = false) }
+            cmd.startsWith("pm enable") -> update(a.last()) { it.copy(enabled = true) }
+            cmd.startsWith("am get-standby-bucket") -> pkgState(a[2])?.let { ShellResult(0, "${it.bucket}\n") } ?: missing(a[2])
+            cmd.startsWith("am set-standby-bucket") -> update(a[2]) { it.copy(bucket = bucketOf(a[3])) }
+            cmd.startsWith("cmd appops get") -> pkgState(a[3])?.let {
+                if (it.runAnyInBackground == "default") ShellResult(0, "No operations.\nDefault mode: allow\n")
+                else ShellResult(0, "RUN_ANY_IN_BACKGROUND: ${it.runAnyInBackground}; time=+1m ago\n")
+            } ?: missing(a[3])
+            cmd.startsWith("cmd appops set") -> update(a[3]) { it.copy(runAnyInBackground = a[5]) }
+            else -> ShellResult(127, "", "unknown command")
+        }
+    }
+
+    private fun update(pkg: String, f: (PackageState) -> PackageState): ShellResult {
+        val s = state[pkg] ?: return missing(pkg)
+        state[pkg] = f(s)
+        return ShellResult(0, "")
+    }
+
+    private fun missing(pkg: String) =
+        ShellResult(255, "\nException occurred while executing: Unknown package: $pkg\n")
+
+    private fun bucketOf(name: String) = when (name) {
+        "active" -> 10; "working_set" -> 20; "frequent" -> 30; "rare" -> 40; "restricted" -> 45
+        else -> name.toInt()
+    }
+}

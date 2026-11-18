@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# Rescue: undo Q2I's package changes from a PC, without using the headset's UI.
+#
+# Reads Q2I's state files from the headset and puts packages back:
+#   * snapshot.json (taken before Q2I changed anything): re-enables every package that was
+#     enabled in the snapshot and is disabled now, and puts back the standby bucket and
+#     background-run setting of every package Q2I put to sleep.
+#   * only applied.json: re-enables every package Q2I disabled and wakes every package it
+#     put to sleep.
+#   * neither: re-enables the catalog's packages that are disabled (except ones that were
+#     already disabled on a stock headset), after asking.
+# Never reboots the headset and never touches packages that the snapshot, applied.json or
+# the catalog don't mention.
+#
+# Exit codes: 0 ok, 1 error, 2 not a Quest, 3 cancelled, 4 some commands failed.
+
+usage() {
+    cat <<'EOF'
+Usage: q2i-restore.sh [options]
+
+  --dry-run           print the commands instead of running them
+  --uninstall         also uninstall Q2I after restoring
+  --yes               don't ask for confirmation
+  --state-from <dir>  use snapshot.json / applied.json saved earlier (every run saves a
+                      copy and prints where) instead of reading them from the headset
+  --address <ip[:port]>
+                      connect over Wi-Fi instead of USB
+  --serial <serial>   adb serial of the headset when several devices are connected
+  --adb <path>        adb binary to use
+  -h, --help          show this help
+EOF
+}
+
+Q2I_SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=q2i-common.sh
+. "$Q2I_SCRIPT_DIR/q2i-common.sh"
+
+ADDRESS=""; SERIAL=""; ADB_PATH=""; UNINSTALL=0; YES=0; STATE_FROM=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --address) ADDRESS=$2; shift 2 ;;
+        --serial) SERIAL=$2; shift 2 ;;
+        --adb) ADB_PATH=$2; shift 2 ;;
+        --uninstall) UNINSTALL=1; shift ;;
+        --dry-run) Q2I_DRY_RUN=1; shift ;;
+        --yes|-y) YES=1; shift ;;
+        --state-from) STATE_FROM=$2; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; die "Unknown option: $1" ;;
+    esac
+done
+
+PKG=$Q2I_PKG
+STATE_DIR="/sdcard/Android/data/$PKG/files/state"
+
+# Packages that are disabled on a stock headset. Never re-enable these from the catalog.
+ORIGINALLY_DISABLED="com.meta.credentialsmanager"
+
+W=$Q2I_WORK
+PLAN="$W/plan.tsv"
+: >"$PLAN"
+add_action() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$PLAN"; }
+in_file() { [ -f "$2" ] && grep -qxF "$1" "$2"; }
+
+run_any_in_background() {
+    adb_shell 30 "cmd appops get $1 RUN_ANY_IN_BACKGROUND"
+    local v
+    v=$(printf '%s\n' "$ADB_OUT" | sed -n 's/.*RUN_ANY_IN_BACKGROUND: \([A-Za-z_]*\).*/\1/p' | head -n 1)
+    if [ -z "$v" ] && printf '%s' "$ADB_OUT" | grep -q 'No operations'; then v=default; fi
+    printf '%s' "$v"
+}
+
+# ---------------------------------------------------------------- main
+
+init_adb "$ADB_PATH"
+select_quest "$ADDRESS" "$SERIAL"
+
+# ---- state files
+SNAPSHOT=""; APPLIED=""
+if [ -n "$STATE_FROM" ]; then
+    step "Reading saved state from $STATE_FROM"
+    [ -d "$STATE_FROM" ] || die "Folder not found: $STATE_FROM"
+    for name in snapshot.json applied.json; do
+        if [ ! -f "$STATE_FROM/$name" ]; then info "$name not found"; continue; fi
+        require_json_tool
+        if ! json_query takenAt "$STATE_FROM/$name" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
+        ok "$name"
+        if [ "$name" = snapshot.json ]; then SNAPSHOT="$STATE_FROM/$name"; else APPLIED="$STATE_FROM/$name"; fi
+    done
+else
+    step "Reading Q2I's state from the headset"
+    COPY_DIR="${TMPDIR:-/tmp}/q2i-restore-$(date +%Y%m%d-%H%M%S)"
+    for name in snapshot.json applied.json; do
+        if ! adb_shell 30 "ls $STATE_DIR/$name"; then info "$name not found"; continue; fi
+        mkdir -p "$COPY_DIR"
+        local_file="$COPY_DIR/$name"
+        if ! adb_run 60 pull "$STATE_DIR/$name" "$(native_path "$local_file")" || [ ! -f "$local_file" ]; then
+            warn "Could not copy $name: $(first_line "$ADB_OUT")"
+            continue
+        fi
+        require_json_tool
+        if ! json_query takenAt "$local_file" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
+        ok "$name (copy saved to $local_file)"
+        if [ "$name" = snapshot.json ]; then SNAPSHOT=$local_file; else APPLIED=$local_file; fi
+    done
+fi
+
+# ---- current state
+step "Reading the current package state"
+adb_shell 60 "pm list packages --user 0" || die "Could not list packages: $(first_line "$ADB_OUT")"
+printf '%s\n' "$ADB_OUT" | sed -n 's/^package:\([^ ]*\).*/\1/p' >"$W/installed.txt"
+adb_shell 60 "pm list packages -d --user 0" || die "Could not list disabled packages: $(first_line "$ADB_OUT")"
+printf '%s\n' "$ADB_OUT" | sed -n 's/^package:\([^ ]*\).*/\1/p' >"$W/disabled.txt"
+ok "$(awk 'END { print NR }' "$W/installed.txt") packages, $(awk 'END { print NR }' "$W/disabled.txt") disabled"
+
+: >"$W/a_disabled.txt"; : >"$W/a_sleeping.txt"
+if [ -n "$APPLIED" ]; then
+    json_query disabled "$APPLIED" >"$W/a_disabled.txt"
+    json_query sleeping "$APPLIED" >"$W/a_sleeping.txt"
+fi
+
+ASK_ALWAYS=0
+if [ -n "$SNAPSHOT" ] && [ "$(json_query haspackages "$SNAPSHOT")" = 1 ]; then
+    MODE=snapshot
+    TAKEN=$(json_query takenAt "$SNAPSHOT")
+    info "Using snapshot.json${TAKEN:+ from $TAKEN}"
+    json_query snapshot "$SNAPSHOT" >"$W/snapshot.tsv"
+    # Current buckets for every package, in one call.
+    adb_shell 60 "am get-standby-bucket"
+    printf '%s\n' "$ADB_OUT" >"$W/buckets.txt"
+    adb_shell 60 "cmd appops query-op RUN_ANY_IN_BACKGROUND ignore"
+    printf '%s\n' "$ADB_OUT" | awk 'NF { print $1 }' >"$W/ignored.txt"
+
+    # Prints "A<TAB>pkg<TAB>what<TAB>command" for actions and "R<TAB>pkg<TAB>wanted" for
+    # packages whose background setting has to be checked.
+    awk -F'\t' -v OFS='\t' '
+        BEGIN { bn[10] = "active"; bn[20] = "working_set"; bn[30] = "frequent"; bn[40] = "rare"; bn[45] = "restricted" }
+        FILENAME == ARGV[1] { inst[$0] = 1; next }
+        FILENAME == ARGV[2] { dis[$0] = 1; next }
+        FILENAME == ARGV[3] { n = split($0, a, ": "); if (n == 2 && a[2] ~ /^[0-9]+$/) bucket[a[1]] = a[2] + 0; next }
+        FILENAME == ARGV[4] { ign[$0] = 1; next }
+        FILENAME == ARGV[5] { slp[$0] = 1; next }
+        FILENAME == ARGV[6] {
+            p = $1; snap[p] = 1
+            if (!(p in inst)) next
+            if ($2 == "1" && (p in dis)) print "A", p, "enable", "pm enable --user 0 " p
+            # Only packages that look put to sleep are checked; buckets drift on their own.
+            if (!((p in slp) || (p in ign) || ((p in bucket) && bucket[p] == 45))) next
+            if ($3 ~ /^[0-9]+$/) {
+                want = $3 + 0
+                if (want == 50) want = 40     # "never" cannot be set; rare is the closest
+                if ((want in bn) && (p in bucket) && bucket[p] != want)
+                    print "A", p, "bucket " bucket[p] " -> " want, "am set-standby-bucket " p " " bn[want]
+            }
+            if ($4 != "") print "R", p, $4
+            next
+        }
+        FILENAME == ARGV[7] {
+            if (!($0 in snap) && ($0 in dis)) print "A", $0, "enable", "pm enable --user 0 " $0
+            next
+        }
+        END {
+            for (p in slp) {
+                if ((p in snap) || !(p in inst)) continue
+                print "A", p, "wake: bucket -> active", "am set-standby-bucket " p " active"
+                print "A", p, "wake: background -> default", "cmd appops set " p " RUN_ANY_IN_BACKGROUND default"
+            }
+        }
+    ' "$W/installed.txt" "$W/disabled.txt" "$W/buckets.txt" "$W/ignored.txt" "$W/a_sleeping.txt" \
+      "$W/snapshot.tsv" "$W/a_disabled.txt" >"$W/snapplan.tsv"
+
+    while IFS="$(printf '\t')" read -r kind p a b; do
+        case "$kind" in
+            A) add_action "$p" "$a" "$b" ;;
+            R)
+                now=$(run_any_in_background "$p")
+                if [ -n "$now" ] && [ "$now" != "$a" ]; then
+                    add_action "$p" "background $now -> $a" "cmd appops set $p RUN_ANY_IN_BACKGROUND $a"
+                fi ;;
+        esac
+    done <"$W/snapplan.tsv"
+elif [ -n "$APPLIED" ]; then
+    MODE=applied
+    warn "No snapshot.json; using applied.json instead."
+    while read -r p; do
+        [ -n "$p" ] || continue
+        in_file "$p" "$W/disabled.txt" && add_action "$p" enable "pm enable --user 0 $p"
+    done <"$W/a_disabled.txt"
+    while read -r p; do
+        [ -n "$p" ] || continue
+        in_file "$p" "$W/installed.txt" || continue
+        add_action "$p" "wake: bucket -> active" "am set-standby-bucket $p active"
+        add_action "$p" "wake: background -> default" "cmd appops set $p RUN_ANY_IN_BACKGROUND default"
+    done <"$W/a_sleeping.txt"
+else
+    MODE=catalog
+    ASK_ALWAYS=1
+    warn "No state files from Q2I. Falling back to the catalog: re-enabling catalog packages that are disabled."
+    require_json_tool
+    ALL=$(all_catalogs)
+    [ -n "$ALL" ] || die "No catalog files found next to this script; nothing to go on."
+    OS_BUILD=$(get_prop ro.build.display.id)
+    USE=$(matching_catalogs "$OS_BUILD" "$(get_prop ro.product.device)")
+    if [ -z "$USE" ]; then
+        warn "No catalog for build $OS_BUILD; using all $(printf '%s\n' "$ALL" | awk 'END { print NR }') catalog file(s)."
+        USE=$ALL
+    fi
+    : >"$W/ids.txt"
+    printf '%s\n' "$USE" | while read -r f; do
+        [ -n "$f" ] && json_query catalog "$f" | tail -n +2
+    done | sort -u >"$W/ids.txt"
+    while read -r p; do
+        [ -n "$p" ] || continue
+        in_file "$p" "$W/disabled.txt" || continue
+        case " $ORIGINALLY_DISABLED " in
+            *" $p "*) info "Leaving $p disabled (disabled on a stock headset)"; continue ;;
+        esac
+        add_action "$p" enable "pm enable --user 0 $p"
+    done <"$W/ids.txt"
+fi
+
+# ---- plan
+step "Plan ($MODE)"
+COUNT=$(awk 'END { print NR }' "$PLAN")
+if [ "$COUNT" -eq 0 ]; then
+    ok "Nothing to restore."
+else
+    awk -F'\t' '{ printf "         %-48s %s\n", $1, $2 }' "$PLAN"
+fi
+if [ -n "$APPLIED" ]; then
+    PROPS=$(json_query props "$APPLIED" | awk 'NF' | paste -sd, - | sed 's/,/, /g')
+    [ -n "$PROPS" ] && info "Performance properties set by Q2I ($PROPS) reset at the next headset restart."
+fi
+[ "$UNINSTALL" = 1 ] && info "Then uninstall $PKG."
+
+if { [ "$COUNT" -gt 0 ] || [ "$UNINSTALL" = 1 ]; } && [ "$Q2I_DRY_RUN" != 1 ] && [ "$YES" != 1 ]; then
+    printf 'Go ahead? [y/N] '
+    answer=""
+    read -r answer || answer=""
+    case "$answer" in
+        y|Y|yes|YES|Yes) ;;
+        *) warn "Cancelled; nothing was changed."; exit 3 ;;
+    esac
+elif [ "$ASK_ALWAYS" = 1 ] && [ "$COUNT" -gt 0 ] && [ "$Q2I_DRY_RUN" = 1 ]; then
+    info "(A real run asks for confirmation here.)"
+fi
+
+# ---- run
+FAILED=0
+if [ "$COUNT" -gt 0 ]; then
+    step "Restoring"
+    while IFS="$(printf '\t')" read -r p what cmd; do
+        if ! adb_change 60 shell "$cmd" || printf '%s' "$ADB_OUT" | grep -Eq 'Exception|Error:'; then
+            fail "$p: $(first_line "$ADB_OUT")"
+            FAILED=$((FAILED + 1))
+        fi
+    done <"$PLAN"
+fi
+
+if [ "$UNINSTALL" = 1 ]; then
+    step "Uninstalling $PKG"
+    adb_shell 30 "pm path $PKG"
+    if ! printf '%s' "$ADB_OUT" | grep -q 'package:'; then
+        ok "$PKG is not installed"
+    else
+        adb_shell 60 "dumpsys device_policy"
+        if printf '%s' "$ADB_OUT" | grep -qF "$PKG"; then
+            warn "$PKG is a device admin/owner; turn off update control in Q2I first or the uninstall fails."
+        fi
+        if ! adb_change 120 uninstall "$PKG" || printf '%s' "$ADB_OUT" | grep -q 'Failure'; then
+            fail "Uninstall failed: $(first_line "$ADB_OUT")"
+            FAILED=$((FAILED + 1))
+        elif [ "$Q2I_DRY_RUN" != 1 ]; then
+            ok "Uninstalled"
+            info "Q2I's bridge key stays authorised until you revoke USB debugging authorisations"
+            info "in the headset's developer settings."
+        fi
+    fi
+fi
+
+echo
+if [ "$Q2I_DRY_RUN" = 1 ]; then say "Dry run finished; nothing was changed." "$C_MAGENTA"; exit 0; fi
+if [ "$FAILED" -gt 0 ]; then say "Finished with $FAILED failed command(s)." "$C_YELLOW"; exit 4; fi
+say "Restore complete. No restart needed." "$C_GREEN"
+exit 0

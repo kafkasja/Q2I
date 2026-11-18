@@ -1,0 +1,283 @@
+<#
+.SYNOPSIS
+    Rescue: undo Q2I's package changes from a PC, without using the headset's UI.
+
+.DESCRIPTION
+    Reads Q2I's state files from the headset and puts packages back:
+
+      * snapshot.json (taken before Q2I changed anything): re-enables every package that was
+        enabled in the snapshot and is disabled now, and puts back the standby bucket and
+        background-run setting of every package Q2I put to sleep.
+      * only applied.json: re-enables every package Q2I disabled and wakes every package it
+        put to sleep.
+      * neither: re-enables the catalog's packages that are disabled (except ones that were
+        already disabled on a stock headset), after asking.
+
+    Never reboots the headset and never touches packages that the snapshot, applied.json
+    or the catalog don't mention.
+
+        powershell -ExecutionPolicy Bypass -File q2i-restore.ps1 -DryRun
+        powershell -ExecutionPolicy Bypass -File q2i-restore.ps1
+        powershell -ExecutionPolicy Bypass -File q2i-restore.ps1 -Uninstall
+
+.PARAMETER Address
+    Connect over Wi-Fi to ip[:port] instead of USB.
+.PARAMETER Serial
+    adb serial of the headset when more than one device is connected.
+.PARAMETER AdbPath
+    Full path to adb.exe if it isn't on PATH or in the Android SDK.
+.PARAMETER Uninstall
+    Also uninstall Q2I after restoring.
+.PARAMETER DryRun
+    Print the commands instead of running them.
+.PARAMETER Yes
+    Don't ask for confirmation.
+.PARAMETER StateFrom
+    Folder with snapshot.json / applied.json saved earlier (every run saves a copy and
+    prints where). Use it when Q2I's files on the headset are gone.
+
+.NOTES
+    Exit codes: 0 ok, 1 error, 2 not a Quest, 3 cancelled, 4 some commands failed.
+#>
+[CmdletBinding()]
+param(
+    [string]$Address,
+    [string]$Serial,
+    [string]$AdbPath,
+    [switch]$Uninstall,
+    [switch]$DryRun,
+    [switch]$Yes,
+    [string]$StateFrom
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'q2i-common.ps1')
+$script:Q2iDryRun = [bool]$DryRun
+$Pkg = $script:Q2iPackage
+$StateDir = "/sdcard/Android/data/$Pkg/files/state"
+
+# Packages that are disabled on a stock headset. Never re-enable these from the catalog.
+$OriginallyDisabled = @('com.meta.credentialsmanager')
+
+# Standby buckets that "am set-standby-bucket" accepts.
+$BucketNames = @{ 10 = 'active'; 20 = 'working_set'; 30 = 'frequent'; 40 = 'rare'; 45 = 'restricted' }
+
+$plan = New-Object System.Collections.ArrayList
+function Add-Action([string]$Package, [string]$What, [string]$Command) {
+    [void]$plan.Add([pscustomobject]@{ Package = $Package; What = $What; Command = $Command })
+}
+
+function Get-RunAnyInBackground([string]$Package) {
+    $r = Invoke-AdbShell "cmd appops get $Package RUN_ANY_IN_BACKGROUND" 30
+    if ($r.Output -match 'RUN_ANY_IN_BACKGROUND: (\w+)') { return $Matches[1] }
+    if ($r.Output -match 'No operations') { return 'default' }
+    return $null
+}
+
+function Get-StringList($Obj, [string]$Name) {
+    if (-not (Test-Has $Obj $Name) -or $null -eq $Obj.$Name) { return @() }
+    return @($Obj.$Name | ForEach-Object { [string]$_ } | Where-Object { $_ })
+}
+
+# ---------------------------------------------------------------- main
+
+Initialize-Adb $AdbPath
+Select-Quest -Address $Address -Serial $Serial
+
+# ---- state files
+$snapshot = $null
+$applied = $null
+if ($StateFrom) {
+    Write-Step "Reading saved state from $StateFrom"
+    if (-not (Test-Path -LiteralPath $StateFrom -PathType Container)) { Exit-WithError "Folder not found: $StateFrom" }
+    foreach ($name in @('snapshot.json', 'applied.json')) {
+        $local = Join-Path $StateFrom $name
+        if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { Write-Info "$name not found"; continue }
+        $j = Read-JsonFile $local
+        if ($null -eq $j) { continue }
+        Write-Ok $name
+        if ($name -eq 'snapshot.json') { $snapshot = $j } else { $applied = $j }
+    }
+} else {
+    Write-Step "Reading Q2I's state from the headset"
+    $localDir = Join-Path ([System.IO.Path]::GetTempPath()) ('q2i-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    foreach ($name in @('snapshot.json', 'applied.json')) {
+        $remote = "$StateDir/$name"
+        $exists = Invoke-AdbShell "ls $remote" 30
+        if ($exists.ExitCode -ne 0) { Write-Info "$name not found"; continue }
+        $null = New-Item -ItemType Directory -Path $localDir -Force
+        $local = Join-Path $localDir $name
+        $r = Invoke-Adb -Arguments @('pull', $remote, $local) -TimeoutSec 60
+        if ($r.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $local)) {
+            Write-Warn "Could not copy ${name}: $(Get-FirstLine $r.Output)"
+            continue
+        }
+        $j = Read-JsonFile $local
+        if ($null -eq $j) { continue }
+        Write-Ok "$name (copy saved to $local)"
+        if ($name -eq 'snapshot.json') { $snapshot = $j } else { $applied = $j }
+    }
+}
+
+# ---- current state
+Write-Step 'Reading the current package state'
+$r = Invoke-AdbShell 'pm list packages --user 0' 60
+if ($r.ExitCode -ne 0) { Exit-WithError "Could not list packages: $(Get-FirstLine $r.Output)" }
+$installed = @{}
+foreach ($l in ($r.Output -split "`n")) { if ($l -match '^package:(\S+)') { $installed[$Matches[1]] = $true } }
+$r = Invoke-AdbShell 'pm list packages -d --user 0' 60
+if ($r.ExitCode -ne 0) { Exit-WithError "Could not list disabled packages: $(Get-FirstLine $r.Output)" }
+$disabled = @{}
+foreach ($l in ($r.Output -split "`n")) { if ($l -match '^package:(\S+)') { $disabled[$Matches[1]] = $true } }
+Write-Ok "$($installed.Count) packages, $($disabled.Count) disabled"
+
+$appliedDisabled = Get-StringList $applied 'disabled'
+$appliedSleeping = Get-StringList $applied 'sleeping'
+$mode = $null
+$askAlways = $false
+
+if ($null -ne $snapshot -and (Test-Has $snapshot 'packages')) {
+    $mode = 'snapshot'
+    Write-Info "Using snapshot.json$(if (Test-Has $snapshot 'takenAt') { " from $($snapshot.takenAt)" })"
+    $snapPkgs = @{}
+    foreach ($p in $snapshot.packages.PSObject.Properties) { $snapPkgs[$p.Name] = $p.Value }
+
+    # Current buckets for every package, in one call.
+    $buckets = @{}
+    $r = Invoke-AdbShell 'am get-standby-bucket' 60
+    foreach ($l in ($r.Output -split "`n")) { if ($l -match '^(\S+): (\d+)$') { $buckets[$Matches[1]] = [int]$Matches[2] } }
+    $ignored = @{}
+    $r = Invoke-AdbShell 'cmd appops query-op RUN_ANY_IN_BACKGROUND ignore' 60
+    foreach ($l in ($r.Output -split "`n")) { if ($l.Trim()) { $ignored[$l.Trim()] = $true } }
+
+    foreach ($name in ($snapPkgs.Keys | Sort-Object)) {
+        $s = $snapPkgs[$name]
+        if (-not $installed.ContainsKey($name)) { continue }
+        $wasEnabled = -not ((Test-Has $s 'enabled') -and $s.enabled -eq $false)
+        if ($wasEnabled -and $disabled.ContainsKey($name)) {
+            Add-Action $name 'enable' "pm enable --user 0 $name"
+        }
+        # Only packages that look put to sleep are checked; buckets drift on their own.
+        $sleeping = ($appliedSleeping -contains $name) -or $ignored.ContainsKey($name) -or
+            ($buckets.ContainsKey($name) -and $buckets[$name] -eq 45)
+        if (-not $sleeping) { continue }
+        if (Test-Has $s 'bucket') {
+            $want = [int]$s.bucket
+            if ($want -eq 50) { $want = 40 }      # "never" can't be set; rare is the closest
+            if ($BucketNames.ContainsKey($want) -and $buckets.ContainsKey($name) -and $buckets[$name] -ne $want) {
+                Add-Action $name "bucket $($buckets[$name]) -> $want" "am set-standby-bucket $name $($BucketNames[$want])"
+            }
+        }
+        if (Test-Has $s 'runAnyInBackground') {
+            $want = [string]$s.runAnyInBackground
+            $now = Get-RunAnyInBackground $name
+            if ($want -and $now -and $now -ne $want) {
+                Add-Action $name "background $now -> $want" "cmd appops set $name RUN_ANY_IN_BACKGROUND $want"
+            }
+        }
+    }
+    # Packages Q2I changed that the snapshot doesn't cover.
+    foreach ($name in $appliedDisabled) {
+        if ($snapPkgs.ContainsKey($name) -or -not $disabled.ContainsKey($name)) { continue }
+        Add-Action $name 'enable' "pm enable --user 0 $name"
+    }
+    foreach ($name in $appliedSleeping) {
+        if ($snapPkgs.ContainsKey($name) -or -not $installed.ContainsKey($name)) { continue }
+        Add-Action $name 'wake: bucket -> active' "am set-standby-bucket $name active"
+        Add-Action $name 'wake: background -> default' "cmd appops set $name RUN_ANY_IN_BACKGROUND default"
+    }
+} elseif ($null -ne $applied) {
+    $mode = 'applied'
+    Write-Warn 'No snapshot.json; using applied.json instead.'
+    foreach ($name in $appliedDisabled) {
+        if ($disabled.ContainsKey($name)) { Add-Action $name 'enable' "pm enable --user 0 $name" }
+    }
+    foreach ($name in $appliedSleeping) {
+        if (-not $installed.ContainsKey($name)) { continue }
+        Add-Action $name 'wake: bucket -> active' "am set-standby-bucket $name active"
+        Add-Action $name 'wake: background -> default' "cmd appops set $name RUN_ANY_IN_BACKGROUND default"
+    }
+} else {
+    $mode = 'catalog'
+    $askAlways = $true
+    Write-Warn "No state files from Q2I. Falling back to the catalog: re-enabling catalog packages that are disabled."
+    $catalogs = Get-Catalogs
+    if ($catalogs.Count -eq 0) { Exit-WithError 'No catalog files found next to this script; nothing to go on.' }
+    $osBuild = Get-Prop 'ro.build.display.id'
+    $use = Get-MatchingCatalogs $catalogs $osBuild (Get-Prop 'ro.product.device')
+    if ($use.Count -eq 0) {
+        Write-Warn "No catalog for build $osBuild; using all $($catalogs.Count) catalog file(s)."
+        $use = $catalogs
+    }
+    $ids = @{}
+    foreach ($c in $use) { foreach ($p in @($c.packages)) { if (Test-Has $p 'id') { $ids[[string]$p.id] = $true } } }
+    foreach ($name in ($ids.Keys | Sort-Object)) {
+        if (-not $disabled.ContainsKey($name)) { continue }
+        if ($OriginallyDisabled -contains $name) { Write-Info "Leaving $name disabled (disabled on a stock headset)"; continue }
+        Add-Action $name 'enable' "pm enable --user 0 $name"
+    }
+}
+
+# ---- plan
+Write-Step "Plan ($mode)"
+if ($plan.Count -eq 0) {
+    Write-Ok 'Nothing to restore.'
+} else {
+    foreach ($a in $plan) { Write-Info ("{0,-48} {1}" -f $a.Package, $a.What) }
+}
+if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.props) {
+    $props = @($applied.props.PSObject.Properties | ForEach-Object { $_.Name })
+    if ($props.Count -gt 0) {
+        Write-Info "Performance properties set by Q2I ($($props -join ', ')) reset at the next headset restart."
+    }
+}
+if ($Uninstall) { Write-Info "Then uninstall $Pkg." }
+
+if (($plan.Count -gt 0 -or $Uninstall) -and -not $script:Q2iDryRun -and -not $Yes) {
+    $answer = ''
+    try { $answer = Read-Host 'Go ahead? [y/N]' } catch { $answer = '' }
+    if ($answer -notmatch '^(y|yes)$') { Write-Warn 'Cancelled; nothing was changed.'; exit 3 }
+} elseif ($askAlways -and $plan.Count -gt 0 -and $script:Q2iDryRun) {
+    Write-Info '(A real run asks for confirmation here.)'
+}
+
+# ---- run
+$failed = 0
+if ($plan.Count -gt 0) {
+    Write-Step 'Restoring'
+    foreach ($a in $plan) {
+        $r = Invoke-AdbChange -Arguments @('shell', $a.Command) -TimeoutSec 60
+        if ($r.ExitCode -ne 0 -or $r.Output -match 'Exception|Error:') {
+            Write-Fail "$($a.Package): $(Get-FirstLine $r.Output)"
+            $failed++
+        }
+    }
+}
+
+if ($Uninstall) {
+    Write-Step "Uninstalling $Pkg"
+    $path = Invoke-AdbShell "pm path $Pkg" 30
+    if ($path.Output -notmatch 'package:') {
+        Write-Ok "$Pkg is not installed"
+    } else {
+        $dp = Invoke-AdbShell 'dumpsys device_policy' 60
+        if ($dp.Output -match [regex]::Escape($Pkg)) {
+            Write-Warn "$Pkg is a device admin/owner; turn off update control in Q2I first or the uninstall fails."
+        }
+        $r = Invoke-AdbChange -Arguments @('uninstall', $Pkg) -TimeoutSec 120
+        if ($r.ExitCode -ne 0 -or $r.Output -match 'Failure') {
+            Write-Fail "Uninstall failed: $(Get-FirstLine $r.Output)"
+            $failed++
+        } elseif (-not $script:Q2iDryRun) {
+            Write-Ok 'Uninstalled'
+            Write-Info 'Q2I''s bridge key stays authorised until you revoke USB debugging authorisations'
+            Write-Info 'in the headset''s developer settings.'
+        }
+    }
+}
+
+Write-Host ''
+if ($script:Q2iDryRun) { Write-Host 'Dry run finished; nothing was changed.' -ForegroundColor Magenta; exit 0 }
+if ($failed -gt 0) { Write-Host "Finished with $failed failed command(s)." -ForegroundColor Yellow; exit 4 }
+Write-Host 'Restore complete. No restart needed.' -ForegroundColor Green
+exit 0
