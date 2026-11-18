@@ -3,10 +3,10 @@ package dev.q2i.updates
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import dev.q2i.core.PauseServiceState
 import dev.q2i.core.PauseStatus
-import dev.q2i.core.UpdatePolicy
 import java.time.Instant
 
 /**
@@ -20,7 +20,9 @@ class UpdatePauseStarter : BroadcastReceiver() {
         Thread({
             try {
                 val store = UpdatePause.serviceStore(context)
-                if (!UpdatePolicy.blocks(store.readConfig())) return@Thread
+                // An Update now window that ended while the headset was off counts as paused: the pause must be back
+                // before Meta's updater checks, a few seconds after the restart (the main process records it later).
+                if (!PauseRules.shouldBlock(store.readConfig(), Instant.now(), Build.FINGERPRINT)) return@Thread
                 UpdatePause.sync(context).onFailure {
                     val now = Instant.now().toString()
                     store.writeStatus(PauseStatus(PauseServiceState.ERROR, now, error = "Could not start after restart: ${it.message}", at = now))

@@ -42,6 +42,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         ScreenTitle("Settings")
+        DamagedFilesNotice(state.damagedFiles, enabled = state.busy == null) { vm.setAsideDamaged(it) }
 
         Panel {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {

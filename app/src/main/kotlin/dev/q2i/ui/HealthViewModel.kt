@@ -492,12 +492,12 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun applyPerf(profile: PerfProfile) = run("Applying game settings…") {
-        perfMessage(c.perf.applyGlobal(profile, LogBy.user), "Game settings applied and verified")
+        perfMessage(c.launcher.applyGlobal(profile), "Game settings applied and verified")
         _state.update { it.copy(perf = perfUi(it.perf?.results.orEmpty())) }
     }
 
     fun clearPerf() = run("Clearing game settings…") {
-        perfMessage(c.perf.clearGlobal(LogBy.user), "Back to the headset's own settings")
+        perfMessage(c.launcher.clearGlobal(), "Back to the headset's own settings")
         _state.update { s -> s.copy(perf = s.perf?.let { perfUi(it.results) }) }
     }
 
@@ -516,14 +516,21 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
     fun playGame(pkg: String, profile: PerfProfile?) {
         run("Starting…") {
             c.health.updatePerf { f -> f.copy(games = if (profile == null) f.games - pkg else f.games + (pkg to profile)) }
+            // The real kind: a 2D app gets neither game settings nor a clean launch, like a Play in the Library.
+            val kind = c.libraryRepo.kindOf(pkg)
+            if (kind == null) {
+                message("Q2I can't start this app; start it from your library.")
+                return@run
+            }
             val prepared = try {
-                c.launcher.prepare(pkg, AppKind.VR, LaunchOptions(applySettings = true, cleanLaunch = c.library.read().cleanLaunchFor(pkg))) {}
+                c.launcher.prepare(pkg, kind, LaunchOptions(applySettings = true, cleanLaunch = c.library.read().cleanLaunchFor(pkg))) {}
             } catch (e: LaunchException) {
                 message("Q2I can't start this app; start it from your library.")
                 return@run
             }
             if (prepared.props.any { !it.ok }) perfMessage(prepared.props, "")
             prepared.notes.firstOrNull()?.let { message(it) }
+            if (kind != AppKind.VR && profile != null) message("Saved. Game settings apply to VR games only, so ${label(pkg)} starts as usual.")
             _events.emit(HealthEvent.Launch(pkg, prepared.intent))
         }
     }

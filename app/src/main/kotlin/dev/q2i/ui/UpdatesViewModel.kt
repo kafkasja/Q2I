@@ -22,6 +22,7 @@ import dev.q2i.core.PauseStatus
 import dev.q2i.core.UpdateCommands
 import dev.q2i.core.UpdatePolicy
 import dev.q2i.core.UpdatesConfig
+import dev.q2i.updates.UpdateCheck
 import dev.q2i.updates.UpdatePause
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -220,6 +221,8 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
         val app = getApplication<Application>()
         val r = c.updates.updateNow(Build.FINGERPRINT)
         if (!r.ok) return@run report(r)
+        // The pause comes back by itself when the window ends, even if Q2I isn't opened again.
+        UpdatePolicy.windowEndsAt(c.updates.config())?.let { UpdateCheck.scheduleWindowEnd(app, it) }
         val asked = Instant.now()
         UpdatePause.sync(app).onFailure { message("Could not stop the pause: ${it.message}") }
         val s = UpdatePause.await(app, setOf(PauseServiceState.STOPPED), asked)

@@ -18,6 +18,11 @@ import dev.q2i.container
 import dev.q2i.core.BatteryNow
 import dev.q2i.core.BatterySample
 import dev.q2i.core.SampleReason
+import dev.q2i.core.LogBy
+import dev.q2i.core.OsUpdateMode
+import dev.q2i.updates.UpdateCheck
+import dev.q2i.updates.UpdatePause
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -147,7 +152,10 @@ object BatterySampler {
     }
 }
 
-/** Periodic job: one sample, then done. Target: well under 50 ms CPU per run. */
+/**
+ * Periodic job: one sample, then done. Target: well under 50 ms CPU per run. Also ends an Update now window that is
+ * over (only reads updates.json unless one is open), so the pause returns without a restart or Q2I being opened.
+ */
 class SampleJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -155,6 +163,13 @@ class SampleJobService : JobService() {
         scope.launch {
             try {
                 BatterySampler.record(applicationContext, SampleReason.PERIODIC)
+                val updating = runCatching { UpdatePause.serviceStore(applicationContext).readConfig().osMode == OsUpdateMode.UPDATING }
+                    .getOrDefault(false)
+                if (updating) UpdateCheck.settle(applicationContext, LogBy.drift)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Q2I", "Periodic job failed", e)
             } finally {
                 jobFinished(params, false)
             }

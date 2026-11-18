@@ -34,7 +34,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.q2i"
-        minSdk = 32
+        minSdk = 34
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"

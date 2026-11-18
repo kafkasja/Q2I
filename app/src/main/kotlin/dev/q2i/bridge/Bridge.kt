@@ -12,8 +12,11 @@ import io.github.muntashirakon.adb.AdbStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,8 +67,8 @@ sealed interface BridgeState {
  *
  * Wireless debugging opens a TLS port on the Wi-Fi network, so Q2I switches it on only when asked
  * to ([connect] with enableWireless): after a restart (BootReceiver), when the user presses
- * Reconnect / Turn on, and during first-run setup (before Q2I has ever connected). Every other
- * reconnect leaves the setting as the user left it.
+ * Reconnect / Turn on, and when Q2I opens before it has ever connected (first-run setup). Every
+ * other reconnect, including the automatic ones before a command, leaves the setting as the user left it.
  */
 class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     private val _state = MutableStateFlow<BridgeState>(BridgeState.Unavailable("Not connected yet"))
@@ -82,6 +85,17 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     @Volatile
     private var lastReconnectAt = 0L
 
+    /**
+     * A TCP connection attempt that may be waiting for the user to tap "Allow". It outlives a cancelled [connect]
+     * (its own scope), so the prompt on screen stays the one that counts: the next [connect] waits for the same
+     * attempt instead of opening a second prompt, and a late "Allow" is still adopted.
+     */
+    private class PendingTcp(val manager: AbsAdbConnectionManager, val attempt: Deferred<Boolean>)
+
+    @Volatile
+    private var pendingTcp: PendingTcp? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val isConnected: Boolean get() = manager?.isAlive() == true
 
     /**
@@ -95,8 +109,9 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     val isFirstRun: Boolean get() = !prefs.getBoolean(KEY_EVER_CONNECTED, false)
 
     /**
-     * Connects if needed. Safe to call repeatedly; returns the resulting state. Only with
-     * [enableWireless] (or during first-run setup) does Q2I switch wireless debugging on.
+     * Connects if needed. Safe to call repeatedly; returns the resulting state. Only with [enableWireless] does Q2I
+     * switch wireless debugging on: callers pass it for an explicit Reconnect / Turn on, after a restart, and when
+     * Q2I opens during first-run setup ([isFirstRun]); background reconnects never do.
      */
     suspend fun connect(allowTcp: Boolean = true, enableWireless: Boolean = false): BridgeState = connectLock.withLock {
         if (isConnected) return@withLock _state.value
@@ -104,7 +119,7 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
         _state.value = BridgeState.Connecting
         val result = try {
             withContext(Dispatchers.IO) {
-                val wireless = wirelessDebuggingOn(enableWireless || isFirstRun)
+                val wireless = wirelessDebuggingOn(enableWireless)
                 (if (wireless) connectWireless() else null)
                     ?: (if (allowTcp) connectTcp() else null)
                     ?: if (wireless) BridgeState.Unavailable(UNREACHABLE) else offState(enableWireless)
@@ -113,7 +128,8 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
             Log.w(TAG, "ADB key unreadable", e)
             BridgeState.Unavailable(e.message ?: "Q2I's connection key is damaged")
         } catch (e: CancellationException) {
-            _state.value = BridgeState.Unavailable("Connecting took too long")
+            _state.value = if (pendingTcp?.attempt?.isActive == true) BridgeState.WaitingForAllow
+            else BridgeState.Unavailable("Connecting took too long")
             throw e
         }
         if (result is BridgeState.Connected) prefs.edit().putBoolean(KEY_EVER_CONNECTED, true).apply()
@@ -130,24 +146,62 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
 
     private suspend fun connectWireless(): BridgeState? {
         val m = newManager(timeoutSeconds = 15)
-        val ok = runCatching { runInterruptible { m.connectTls(context, 12_000) } }
-            .onFailure { Log.i(TAG, "Wireless debugging connection failed: $it") }
-            .getOrDefault(false)
+        val ok = try {
+            runInterruptible { m.connectTls(context, 12_000) }
+        } catch (e: CancellationException) {
+            close(m) // a cancelled connect must not leave a half-open connection behind
+            throw e
+        } catch (e: Exception) {
+            Log.i(TAG, "Wireless debugging connection failed: $e")
+            false
+        }
         return if (ok && m.isAlive()) BridgeState.Connected(Transport.WIRELESS).also { manager = m } else close(m)
     }
 
-    private suspend fun connectTcp(): BridgeState? = coroutineScope {
-        if (!portOpen(TCP_PORT)) return@coroutineScope null
-        val m = newManager(timeoutSeconds = 90).apply { setThrowOnUnauthorised(false) }
-        val attempt = async(Dispatchers.IO) {
-            runCatching { runInterruptible { m.connect(LOCALHOST, TCP_PORT) } }
-                .onFailure { Log.i(TAG, "TCP connection failed: $it") }
-                .getOrDefault(false)
+    /** Under [connectLock]. Reuses an attempt still waiting for "Allow" rather than starting a second one. */
+    private suspend fun connectTcp(): BridgeState? {
+        val p = pendingTcp?.takeIf { it.attempt.isActive } ?: run {
+            if (!portOpen(TCP_PORT)) return null
+            val m = newManager(timeoutSeconds = 90).apply { setThrowOnUnauthorised(false) }
+            val attempt = scope.async {
+                try {
+                    runInterruptible { m.connect(LOCALHOST, TCP_PORT) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.i(TAG, "TCP connection failed: $e")
+                    false
+                }
+            }
+            PendingTcp(m, attempt).also { started ->
+                pendingTcp = started
+                scope.launch { adoptLate(started) }
+            }
         }
         // If the handshake takes more than a moment, adbd is waiting for the user to tap "Allow".
-        if (withTimeoutOrNull(3_000) { attempt.await() } == null) _state.value = BridgeState.WaitingForAllow
-        val ok = attempt.await()
-        if (ok && m.isAlive()) BridgeState.Connected(Transport.TCP).also { manager = m } else close(m)
+        if (withTimeoutOrNull(3_000) { p.attempt.await() } == null) _state.value = BridgeState.WaitingForAllow
+        val ok = p.attempt.await()
+        if (pendingTcp === p) pendingTcp = null
+        return if (ok && p.manager.isAlive()) BridgeState.Connected(Transport.TCP).also { manager = p.manager } else close(p.manager)
+    }
+
+    /** The caller of [connectTcp] was cancelled before the attempt ended: take the connection if "Allow" came later. */
+    private suspend fun adoptLate(p: PendingTcp) {
+        val ok = runCatching { p.attempt.await() }.getOrDefault(false)
+        connectLock.withLock {
+            if (pendingTcp !== p) return@withLock // a connect() call took (or dropped) it
+            pendingTcp = null
+            if (ok && p.manager.isAlive() && manager?.isAlive() != true) {
+                manager?.let(::close)
+                manager = p.manager
+                prefs.edit().putBoolean(KEY_EVER_CONNECTED, true).apply()
+                _state.value = BridgeState.Connected(Transport.TCP)
+                Log.i(TAG, "Connection state: connected after Allow")
+            } else {
+                close(p.manager)
+                if (_state.value == BridgeState.WaitingForAllow) _state.value = BridgeState.Unavailable("Q2I wasn't allowed to connect")
+            }
+        }
     }
 
     private fun close(m: AbsAdbConnectionManager): BridgeState? {
@@ -180,7 +234,7 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
 
     /** Why nothing connected while wireless debugging is off. */
     private fun offState(enableRequested: Boolean): BridgeState = when {
-        enableRequested || isFirstRun -> BridgeState.Unavailable(
+        enableRequested -> BridgeState.Unavailable(
             "Wireless debugging is off and Q2I isn't allowed to switch it on. Run the setup on a PC once.",
         )
         else -> BridgeState.WirelessDebuggingOff(prefs.getInt(KEY_ENABLED_AT_BOOT, Int.MIN_VALUE) == bootCount())

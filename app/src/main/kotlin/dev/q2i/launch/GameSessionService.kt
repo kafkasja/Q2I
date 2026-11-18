@@ -30,27 +30,40 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Watches one game started from Q2I (UsageStats events, polled once a second) and puts the all-games settings back
  * when it ends. Runs only while a session is watched, so it costs nothing otherwise.
+ *
+ * Every start calls startForeground before anything else, and the service only ever stops itself (stopSelfResult
+ * with its own start id), so a newer session's start is never stopped by an older one.
  */
 class GameSessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Main thread only. */
     private var job: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // First, always: a service started with startForegroundService must call startForeground even when it is
+        // about to stop, or Android ends the whole app.
+        val foreground = startInForeground()
         val pkg = intent?.getStringExtra(EXTRA_PKG)?.takeIf(Commands::isValidPackage)
-        if (!startInForeground() || pkg == null) {
-            if (pkg != null) applicationContext.container.sessions.clear()
-            stopSelf()
+        val at = intent?.getLongExtra(EXTRA_AT, NONE) ?: NONE
+        if (!foreground || pkg == null || !isWanted(at)) {
+            // Not started, or the launcher stopped wanting this session before it got here.
+            if (at != NONE) {
+                applicationContext.container.sessions.clearIf(at)
+                wanted.compareAndSet(at, NONE)
+            }
+            stopSelfResult(startId)
             return START_NOT_STICKY
         }
         job?.cancel()
-        val at = intent.getLongExtra(EXTRA_AT, System.currentTimeMillis())
-        job = scope.launch { watch(pkg, at) }
+        job = scope.launch { watch(pkg, at, startId) }
         // Not sticky: if the process dies, perf.json `session` lets the next resume or launch restore.
         return START_NOT_STICKY
     }
@@ -60,50 +73,97 @@ class GameSessionService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun watch(pkg: String, launchedAtMs: Long) {
+    private suspend fun watch(pkg: String, launchedAtMs: Long, startId: Int) {
         val c = applicationContext.container
         val usm = getSystemService(UsageStatsManager::class.java)
         val power = getSystemService(PowerManager::class.java)
-        val tracker = SessionTracker(pkg, launchedAtMs)
-        var from = launchedAtMs - 2_000
+        var tracker = SessionTracker(pkg, launchedAtMs)
+        val window = EventWindow(launchedAtMs)
         c.sessions.update(launchedAtMs, pkg, tracker.phase)
         try {
             while (currentCoroutineContext().isActive) {
-                val now = System.currentTimeMillis()
-                val events = usm.queryEvents(from, now)
-                from = now
-                val e = UsageEvents.Event()
-                while (events.hasNextEvent()) {
-                    events.getNextEvent(e)
-                    val type = when (e.eventType) {
-                        UsageEvents.Event.ACTIVITY_RESUMED -> SessionEventType.RESUMED
-                        UsageEvents.Event.ACTIVITY_PAUSED -> SessionEventType.PAUSED
-                        UsageEvents.Event.ACTIVITY_STOPPED -> SessionEventType.STOPPED
-                        else -> null
-                    } ?: continue
-                    if (e.packageName == pkg) Log.d(TAG, "${type.name} ${e.className} at ${e.timeStamp}")
-                    tracker.onEvent(SessionEvent(type, e.packageName, e.className.orEmpty(), e.timeStamp))
+                if (!isWanted(launchedAtMs)) {
+                    // The launch failed or a newer one replaced it; the launcher already put the settings back.
+                    Log.i(TAG, "Session $pkg: no longer watched")
+                    return
                 }
+                val now = System.currentTimeMillis()
+                for (e in query(usm, window.fromMs, now)) {
+                    if (!window.firstTime(e)) continue
+                    if (e.pkg == pkg) Log.d(TAG, "${e.type.name} ${e.className} at ${e.atMs}")
+                    tracker.onEvent(e)
+                }
+                window.advance(now)
+                var ended = false
                 for (s in tracker.tick(now, power.isInteractive)) {
                     Log.i(TAG, "Session $pkg: $s")
                     when (s) {
                         SessionSignal.STARTED -> c.sessions.report(null)
                         SessionSignal.BLOCKED -> c.sessions.report(LaunchProblem(pkg, ProblemKind.BLOCKED_BY_SYSTEM_MESSAGE))
-                        SessionSignal.ENDED, SessionSignal.GAVE_UP -> {
-                            // GAVE_UP keeps the BLOCKED banner: the game never started and the user should know why.
-                            withContext(NonCancellable) { c.launcher.endSession(pkg) }
-                            c.sessions.clearIf(launchedAtMs)
-                            stopSelf()
-                            return
+                        SessionSignal.GAVE_UP -> {
+                            // The game may be in front after all (an event the polls missed): check the whole session.
+                            val cls = resumedActivity(query(usm, launchedAtMs - EventWindow.OVERLAP_MS, now), pkg)
+                            if (cls != null) {
+                                Log.i(TAG, "Session $pkg: $cls is in front after all; still watching")
+                                tracker = SessionTracker(pkg, launchedAtMs).apply { onEvent(SessionEvent(SessionEventType.RESUMED, pkg, cls, now)) }
+                                tracker.tick(now, power.isInteractive)
+                                c.sessions.report(null)
+                            } else {
+                                ended = true // keeps the BLOCKED banner: the game never started and the user should know why
+                            }
                         }
+                        SessionSignal.ENDED -> ended = true
                     }
+                }
+                if (ended) {
+                    // Cleared first: while the watcher retries, Q2I coming to the front may restore too (serialized).
+                    c.sessions.clearIf(launchedAtMs)
+                    restore(pkg, launchedAtMs)
+                    return
                 }
                 c.sessions.update(launchedAtMs, pkg, tracker.phase)
                 delay(POLL_MS)
             }
         } finally {
             c.sessions.clearIf(launchedAtMs)
+            wanted.compareAndSet(launchedAtMs, NONE)
+            // Only stops the service when no newer start arrived since this one.
+            stopSelfResult(startId)
         }
+    }
+
+    /**
+     * Puts the all-games settings back; while the connection is down, retries for a few minutes (the service stays
+     * in the foreground meanwhile). Each try runs to its end even if the watcher is cancelled.
+     */
+    private suspend fun restore(pkg: String, id: Long) {
+        val launcher = applicationContext.container.launcher
+        var retry = 0
+        while (true) {
+            val wait = RestoreRetry.delayBefore(retry)
+            val result = withContext(NonCancellable) { launcher.endSession(pkg, id, lastTry = wait == null) }
+            if (result != EndResult.FAILED || wait == null || !isWanted(id)) return
+            Log.i(TAG, "Session $pkg: settings not back yet; trying again in ${wait / 1000} s")
+            delay(wait)
+            retry++
+        }
+    }
+
+    private fun query(usm: UsageStatsManager, fromMs: Long, toMs: Long): List<SessionEvent> {
+        val out = ArrayList<SessionEvent>()
+        val events = usm.queryEvents(fromMs, toMs) ?: return out
+        val e = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            val type = when (e.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> SessionEventType.RESUMED
+                UsageEvents.Event.ACTIVITY_PAUSED -> SessionEventType.PAUSED
+                UsageEvents.Event.ACTIVITY_STOPPED -> SessionEventType.STOPPED
+                else -> null
+            } ?: continue
+            out += SessionEvent(type, e.packageName, e.className.orEmpty(), e.timeStamp)
+        }
+        return out
     }
 
     /** False when Android refused the foreground start; the onResume restore path still works then. */
@@ -126,13 +186,24 @@ class GameSessionService : Service() {
         private const val NOTIFICATION_ID = 2
         private const val EXTRA_PKG = "pkg"
         private const val EXTRA_AT = "at"
+        private const val NONE = Long.MIN_VALUE
+
+        /** The session the launcher wants watched (process-wide; the service runs in the app's process). */
+        private val wanted = AtomicLong(NONE)
+
+        private fun isWanted(id: Long) = id != NONE && wanted.get() == id
 
         fun start(context: Context, pkg: String, atMs: Long) {
+            wanted.set(atMs)
             context.startForegroundService(Intent(context, GameSessionService::class.java).putExtra(EXTRA_PKG, pkg).putExtra(EXTRA_AT, atMs))
         }
 
-        fun stop(context: Context) {
-            context.stopService(Intent(context, GameSessionService::class.java))
+        /**
+         * Stops watching session [atMs] without stopping the service from outside: the watcher (or the pending
+         * start) sees it within a second and stops itself after startForeground ran.
+         */
+        fun stop(atMs: Long) {
+            wanted.compareAndSet(atMs, NONE)
         }
     }
 }

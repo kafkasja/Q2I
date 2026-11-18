@@ -174,6 +174,7 @@ class HealthRepository(
             engine.refusal(Change(pkg, pkg, ChangeKind.SLEEP, "", Risk.LOW, userApp = userApp))
         },
         foreground = apps.filter { !it.foreground7d.isZero }.map { it.pkg }.toSet(),
+        overridden = engine.overriddenPackages(),
     )
 
     /** Thermal status from PowerManager (no per-sensor temperatures without a shell). */

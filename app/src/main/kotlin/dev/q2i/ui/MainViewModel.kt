@@ -18,6 +18,9 @@ import dev.q2i.core.ActionKind
 import dev.q2i.core.AppInfo
 import dev.q2i.core.AppState
 import dev.q2i.core.Applied
+import dev.q2i.core.StateFileDamaged
+import dev.q2i.core.UpdateStore
+import dev.q2i.data.StateRepair
 import dev.q2i.core.ApplyResult
 import dev.q2i.core.Catalog
 import dev.q2i.core.ChangeKind
@@ -159,8 +162,10 @@ data class UiState(
     /** Set while a profile plan is being applied, for "Applying 7 of 23…". */
     val applying: ApplyProgress? = null,
     val messages: List<UserMessage> = emptyList(),
+    /** State files that can't be read, even from their backup: Q2I changes nothing until they are set aside. */
+    val damagedFiles: List<String> = emptyList(),
 ) {
-    val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null
+    val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null && damagedFiles.isEmpty()
 
     // Shortcuts to [data], so screens can keep reading state.apps etc.
     val apps: List<AppInfo> get() = data.apps
@@ -222,8 +227,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        // Opening Q2I never switches wireless debugging on (except during first-run setup).
-        reconnect(enableWireless = false)
+        // Opening Q2I never switches wireless debugging on, except before Q2I has ever connected (first-run setup).
+        reconnect(enableWireless = c.bridge.isFirstRun)
     }
 
     override fun onCleared() {
@@ -269,11 +274,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val d = load(wantSlow, wantDrift)
                     d to planBefore?.let { replan(it, d) }
                 }
+                val damaged = withContext(Dispatchers.IO) { damagedFiles() }
                 landedGen = upTo
                 _state.update { s ->
                     val data = if (profilesVersion == profilesAt) d else d.withProfiles(s.data.customProfiles)
                     s.copy(
                         loading = false,
+                        damagedFiles = damaged,
                         data = data,
                         plan = if (s.plan === planBefore) replanned else s.plan?.let { replan(it, data) },
                     )
@@ -283,7 +290,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 landedGen = upTo
                 Log.e(PERF, "Refresh failed", e)
-                _state.update { it.copy(loading = false) }
+                val damaged = withContext(Dispatchers.IO) { damagedFiles() }
+                _state.update { it.copy(loading = false, damagedFiles = damaged) }
                 message("Could not read the headset's state: ${e.message ?: e::class.simpleName}")
             }
         }
@@ -291,7 +299,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun load(slow: Boolean, forceDrift: Boolean): DeviceData {
         val t0 = SystemClock.elapsedRealtime()
-        val applied = c.store.readApplied()
+        // A damaged applied.json shows as nothing applied; the damaged-file notice says why and changes stay paused.
+        val applied = readAppliedOrEmpty()
         val connected = c.bridge.isConnected
         val driftDue = forceDrift || t0 - lastDriftAt > DRIFT_MS || lastDriftAt == 0L
         var bridgeMs = 0L
@@ -321,7 +330,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val (drift, processes) = bridgeRead
         val running = processes.orEmpty().map(Parsers::processPackage).toSet()
         // checkDrift may have dropped kept-on packages from applied.json.
-        val appliedNow = if (connected && driftDue) c.store.readApplied() else applied
+        val appliedNow = if (connected && driftDue) readAppliedOrEmpty() else applied
         val apps = appsRead.map { a ->
             val asleep = a.state == AppState.SLEEPING && a.pkg !in appliedNow.sleeping
             if (a.pkg !in running && !asleep) a
@@ -430,18 +439,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restoreAll() = run("Restoring everything…") {
-        val results = c.engine.restoreAll()
+        val results = c.engine.restoreAll(c.perf)
         val updates = c.updates.restoreAll()
         UpdatePause.sync(getApplication()).onFailure { message("Could not stop the update pause: ${it.message}") }
         val failed = results.count { !it.ok }
+        // Game settings that couldn't be cleared stay listed in applied.json.
+        val propsLeft = readAppliedOrEmpty().props.keys
+        val props = if (propsLeft.isEmpty()) "" else " ${propsLeft.size} game ${if (propsLeft.size == 1) "setting" else "settings"} couldn't be cleared; they reset at the next restart."
         message(
             when {
-                failed > 0 -> "$failed packages could not be restored. See Activity."
-                !updates.ok -> "Packages are back. Update settings: ${updates.message}"
+                failed > 0 -> "$failed packages could not be restored.$props See Activity."
+                !updates.ok -> "Packages are back.$props Update settings: ${updates.message}"
+                propsLeft.isNotEmpty() -> "Packages are back.$props"
                 else -> "Everything is back to how it was before Q2I"
             },
         )
     }
+
+    /**
+     * "Set aside and start fresh": renames a damaged state file (and its backup) to *.damaged-<time>; never deletes.
+     * Q2I then starts that file from empty and changes are possible again.
+     */
+    fun setAsideDamaged(name: String) = run("Setting the damaged file aside…") {
+        val dir = if (name == UpdateStore.CONFIG) c.updateStore.dir else c.store.dir
+        val moved = StateRepair.setAside(dir, name, c.clock.instant())
+        runCatching {
+            c.engine.log(LogKind.info, null, "Set aside damaged $name as ${moved.joinToString { it.name }}", LogBy.user, true)
+        }
+        message("$name was set aside as ${moved.firstOrNull()?.name ?: name}. Q2I starts it fresh.")
+    }
+
+    private fun readAppliedOrEmpty(): Applied = try {
+        c.store.readApplied()
+    } catch (e: StateFileDamaged) {
+        Applied()
+    }
+
+    /** Never throws: an unreadable file counts as damaged, not as an error. */
+    private fun damagedFiles(): List<String> = runCatching {
+        c.store.damagedFiles() + listOfNotNull(UpdateStore.CONFIG.takeIf { c.updateStore.readConfigOrNull() == null })
+    }.getOrDefault(emptyList())
 
     fun reapply(pkg: String?) {
         val items = _state.value.data.drift.filter { pkg == null || it.pkg == pkg }

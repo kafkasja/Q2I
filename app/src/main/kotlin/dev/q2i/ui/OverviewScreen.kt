@@ -98,6 +98,7 @@ fun OverviewScreen(
                 }
             }
             ReadOnlyNotice(state.readOnly()) { vm.reconnect(enableWireless = it) }
+            DamagedFilesNotice(state.damagedFiles, enabled = state.busy == null) { vm.setAsideDamaged(it) }
             if (!state.usageAccess) {
                 Banner(
                     Icons.Filled.Warning,

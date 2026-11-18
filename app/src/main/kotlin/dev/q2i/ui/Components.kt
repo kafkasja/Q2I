@@ -31,6 +31,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
@@ -430,6 +431,26 @@ fun ReadOnlyNotice(reason: ReadOnly?, onAction: (enableWireless: Boolean) -> Uni
     Box(Modifier.padding(bottom = Space.l)) {
         Banner(Icons.Filled.Lock, reason.text, Q2IColors.caution) {
             reason.actionLabel?.let { label -> SecondaryButton(label) { onAction(reason.enablesWireless) } }
+        }
+    }
+}
+
+/**
+ * A Q2I state file can't be read, even from its backup: changes are paused. "Set aside and start fresh" renames the
+ * file (never deletes it) so Q2I can start it from empty.
+ */
+@Composable
+fun DamagedFilesNotice(files: List<String>, enabled: Boolean, onSetAside: (String) -> Unit) {
+    if (files.isEmpty()) return
+    Column(Modifier.padding(bottom = Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        for (name in files) {
+            Banner(
+                Icons.Filled.Warning,
+                "A Q2I state file is damaged ($name); changes are paused. Setting it aside keeps a copy and lets Q2I start that file fresh.",
+                Q2IColors.caution,
+            ) {
+                SecondaryButton("Set aside and start fresh", enabled = enabled) { onSetAside(name) }
+            }
         }
     }
 }

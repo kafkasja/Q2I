@@ -3,6 +3,7 @@ package dev.q2i.updates
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
@@ -16,7 +17,6 @@ import dev.q2i.core.BlackholeKind
 import dev.q2i.core.PauseServiceState
 import dev.q2i.core.PauseStatus
 import dev.q2i.core.UpdateCommands
-import dev.q2i.core.UpdatePolicy
 import java.io.FileDescriptor
 import java.io.IOException
 import java.time.Instant
@@ -43,10 +43,14 @@ class UpdatePauseService : VpnService() {
     @Volatile private var lastBlockedAt: String? = null
     @Volatile private var since: String? = null
 
+    /** The newest start id received; stops use it so a start that arrived meanwhile is never dropped. */
+    @Volatile private var lastStartId = 0
+
     private class Tunnel(val pfd: ParcelFileDescriptor, val wakeRead: FileDescriptor, val wakeWrite: FileDescriptor, val thread: Thread)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        post(::sync)
+        lastStartId = startId
+        post { sync(startId) }
         // Sticky: if Android kills this process while the pause should run, it restarts the service and sync()
         // decides again from updates.json (and stops the service when nothing should be paused).
         return START_STICKY
@@ -55,7 +59,7 @@ class UpdatePauseService : VpnService() {
     override fun onRevoke() {
         post {
             stopTunnel(status(PauseServiceState.REVOKED, error = "Another VPN app took over, or the permission was removed"))
-            stopSelf()
+            stopSelfResult(lastStartId)
         }
     }
 
@@ -65,20 +69,24 @@ class UpdatePauseService : VpnService() {
         super.onDestroy()
     }
 
-    /** Matches the tunnel to updates.json. Runs on [control]. Always writes a fresh status so callers can wait for it. */
-    private fun sync() {
+    /**
+     * Matches the tunnel to updates.json. Runs on [control]. Always writes a fresh status so callers can wait for it.
+     * Stops only with [startId], so a newer start (queued behind this one) still gets its own sync.
+     */
+    private fun sync(startId: Int) {
         try {
             val config = store.readConfigOrNull()
             when {
                 config == null -> {
                     stopTunnel(PauseStatus(PauseServiceState.ERROR, now(), error = "Update settings could not be read", at = now()))
-                    stopSelf()
+                    stopSelfResult(startId)
                 }
-                !UpdatePolicy.blocks(config) -> {
+                // An Update now window that is over counts as paused, even before the main process records it.
+                !PauseRules.shouldBlock(config, Instant.now(), Build.FINGERPRINT) -> {
                     stopTunnel(PauseStatus(PauseServiceState.STOPPED, now(), at = now()))
-                    stopSelf()
+                    stopSelfResult(startId)
                 }
-                tunnel == null -> startTunnel()
+                tunnel == null -> startTunnel(startId)
                 else -> write(status(PauseServiceState.RUNNING))
             }
         } catch (e: Exception) {
@@ -87,16 +95,16 @@ class UpdatePauseService : VpnService() {
         }
     }
 
-    private fun startTunnel() {
+    private fun startTunnel(startId: Int) {
         if (prepare(this) != null) {
             write(PauseStatus(PauseServiceState.NEEDS_PERMISSION, now(), error = "Q2I needs your OK to pause updates", at = now()))
-            stopSelf()
+            stopSelfResult(startId)
             return
         }
         val refusal = updaterRefusal()
         if (refusal != null) {
             write(PauseStatus(PauseServiceState.ERROR, now(), error = refusal, at = now()))
-            stopSelf()
+            stopSelfResult(startId)
             return
         }
         val pfd = try {
@@ -115,12 +123,12 @@ class UpdatePauseService : VpnService() {
                 .establish()
         } catch (e: Exception) { // NameNotFound, IllegalArgument, IllegalState, Security
             write(PauseStatus(PauseServiceState.ERROR, now(), error = "Could not start the pause: ${e.message}", at = now()))
-            stopSelf()
+            stopSelfResult(startId)
             return
         }
         if (pfd == null) {
             write(PauseStatus(PauseServiceState.NEEDS_PERMISSION, now(), error = "Q2I needs your OK to pause updates", at = now()))
-            stopSelf()
+            stopSelfResult(startId)
             return
         }
         val wake = try {
@@ -128,7 +136,7 @@ class UpdatePauseService : VpnService() {
         } catch (e: ErrnoException) {
             pfd.close()
             write(PauseStatus(PauseServiceState.ERROR, now(), error = "Could not start the pause: ${e.message}", at = now()))
-            stopSelf()
+            stopSelfResult(startId)
             return
         }
         since = now()
@@ -210,7 +218,7 @@ class UpdatePauseService : VpnService() {
                 Log.e(TAG, "Update pause stopped", e)
                 post {
                     stopTunnel(status(PauseServiceState.ERROR, error = "The pause stopped: ${e.message}"))
-                    stopSelf()
+                    stopSelfResult(lastStartId)
                 }
             }
         }

@@ -21,6 +21,7 @@ import dev.q2i.core.LogBy
 import dev.q2i.core.LogEntry
 import dev.q2i.core.LogKind
 import dev.q2i.core.PerfEngine
+import dev.q2i.core.PerfProfile
 import dev.q2i.core.PropResult
 import dev.q2i.core.SessionPhase
 import dev.q2i.core.StateStore
@@ -78,6 +79,11 @@ class GameLauncher(
 ) {
     private val mutex = Mutex()
 
+    private data class Launch(val id: Long, val pkg: String)
+
+    /** The most recent prepare (set under [mutex]). Its id is the session id the watcher reports back with. */
+    @Volatile private var latest: Launch? = null
+
     private val connected: Boolean get() = bridge.state.value is BridgeState.Connected
 
     /** Everything up to (not including) startActivity, which needs the Activity. */
@@ -86,6 +92,11 @@ class GameLauncher(
             mutex.withLock {
                 val intent = repo.launchIntent(pkg) ?: throw LaunchException(ProblemKind.CANNOT_START, "Q2I can't start this app.")
                 val notes = mutableListOf<String>()
+                // Strictly increasing, so an older watcher can always tell it was replaced.
+                val at = maxOf(clock.millis(), (latest?.id ?: 0L) + 1)
+                // This launch puts the previous game's settings back itself: its watcher has nothing left to do.
+                latest?.let { GameSessionService.stop(it.id); sessions.clearIf(it.id) }
+                latest = Launch(at, pkg)
                 sessions.report(null)
                 // An earlier game's props must not leak into this one.
                 if (perf.hasPendingRestore()) {
@@ -97,10 +108,13 @@ class GameLauncher(
                 try {
                     if (vr && repo.hasUsageAccess()) {
                         // Before the clean launch: a foreground service keeps Q2I out of `am kill-all`.
-                        val at = clock.millis()
                         sessions.update(at, pkg, SessionPhase.WAITING)
                         watched = runCatching { GameSessionService.start(context, pkg, at) }
-                            .onFailure { Log.w("Q2I", "Session watcher not started", it); sessions.clearIf(at) }.isSuccess
+                            .onFailure {
+                                Log.w("Q2I", "Session watcher not started", it)
+                                GameSessionService.stop(at)
+                                sessions.clearIf(at)
+                            }.isSuccess
                     }
                     val cleanResult = if (options.cleanLaunch && vr) cleanLaunch(pkg, notes, onStage) else null
                     var props = emptyList<PropResult>()
@@ -120,7 +134,7 @@ class GameLauncher(
                     onStage(LaunchStage.STARTING)
                     PreparedLaunch(pkg, intent, props, cleanResult, notes)
                 } catch (e: Throwable) {
-                    if (watched || perf.hasPendingRestore()) withContext(NonCancellable) { failedLocked() }
+                    if (watched || perf.hasPendingRestore()) withContext(NonCancellable) { failedLocked(at) }
                     throw e
                 }
             }
@@ -163,15 +177,26 @@ class GameLauncher(
         ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem
     }.getOrNull()
 
-    /** startActivity failed in the Activity: undo the props and stop watching. */
+    /** startActivity failed in the Activity: undo the props and stop watching (unless another app was prepared since). */
     suspend fun launchFailed(pkg: String) = withContext(Dispatchers.IO) {
-        Log.i("Q2I", "Start of $pkg failed; putting the all-games settings back")
-        mutex.withLock { failedLocked() }
+        mutex.withLock {
+            val l = latest
+            if (l == null || l.pkg != pkg) {
+                Log.i("Q2I", "Start of $pkg failed after a newer launch; nothing to undo")
+                return@withLock
+            }
+            Log.i("Q2I", "Start of $pkg failed; putting the all-games settings back")
+            failedLocked(l.id)
+        }
     }
 
-    private suspend fun failedLocked() {
-        GameSessionService.stop(context)
-        sessions.clear()
+    /**
+     * Never stops the watcher service directly: a service started with startForegroundService must reach
+     * startForeground first. The watcher sees it is no longer wanted and stops itself.
+     */
+    private suspend fun failedLocked(id: Long) {
+        GameSessionService.stop(id)
+        sessions.clearIf(id)
         runCatching { perf.restoreGlobal() }.onFailure(::rethrowCancellation)
     }
 
@@ -182,18 +207,52 @@ class GameLauncher(
         }
     }
 
-    /** GameSessionService: the game ended or never started; puts the all-games settings back. */
-    suspend fun endSession(pkg: String): List<PropResult> = withContext(Dispatchers.IO) {
+    /**
+     * GameSessionService: session [id] of [pkg] ended or never started; puts the all-games settings back. A no-op
+     * when another app was prepared since: that launch put this game's settings back itself and may have set its own.
+     * [lastTry]: the watcher stops retrying after this call, so a failure is logged.
+     */
+    suspend fun endSession(pkg: String, id: Long, lastTry: Boolean): EndResult = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (latest?.id != id) {
+                Log.i("Q2I", "Session $id of $pkg ended after a newer launch; leaving the settings alone")
+                return@withLock EndResult.SUPERSEDED
+            }
             val results = runCatching { perf.restoreGlobal() }.onFailure(::rethrowCancellation).getOrNull()
-            if (results == null || results.any { !it.ok }) {
+            if (results != null && results.all { it.ok }) return@withLock EndResult.DONE
+            if (lastTry) {
                 // The perf.json record stays: the next resume or launch retries.
                 store.log.append(
                     LogEntry(clock.instant().toString(), LogKind.info, pkg, "Couldn't put the all-games settings back after ${repo.label(pkg)}", LogBy.user, false),
                 )
             }
-            results.orEmpty()
+            EndResult.FAILED
         }
+    }
+
+    /** Health > Performance: a new all-games profile. Serialized with launches and restores. */
+    suspend fun applyGlobal(profile: PerfProfile): List<PropResult> = withContext(Dispatchers.IO) {
+        mutex.withLock { replaceGlobal { perf.applyGlobal(profile, LogBy.user) } }
+    }
+
+    /** Health > Performance: back to the headset's own settings. Serialized with launches and restores. */
+    suspend fun clearGlobal(): List<PropResult> = withContext(Dispatchers.IO) {
+        mutex.withLock { replaceGlobal { perf.clearGlobal(LogBy.user) } }
+    }
+
+    /**
+     * A game's props may still be set on top of the global profile, and changing the global profile forgets that
+     * record: put the game's props back first. If that fails, the record is kept so a later restore still covers them.
+     */
+    private suspend fun replaceGlobal(change: suspend () -> List<PropResult>): List<PropResult> {
+        val record = health.readPerf().session
+        val restoreFailed = perf.hasPendingRestore() &&
+            runCatching { perf.restoreGlobal() }.onFailure(::rethrowCancellation).getOrNull()?.all { it.ok } != true
+        val results = change()
+        if (restoreFailed && record != null && health.readPerf().session == null) {
+            health.updatePerf { it.copy(session = record) }
+        }
+        return results
     }
 
     private fun rethrowCancellation(e: Throwable) {

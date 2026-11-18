@@ -13,6 +13,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.util.Log
+import dev.q2i.core.AppKind
 import dev.q2i.core.AppClassifier
 import dev.q2i.core.Catalog
 import dev.q2i.core.Commands
@@ -84,6 +85,10 @@ class LibraryRepository(
     fun label(pkg: String): String = synchronized(this) { cache[pkg]?.label } ?: runCatching {
         pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0)).loadLabel(pm).toString()
     }.getOrDefault(pkg)
+
+    /** VR or 2D for a Library app: from the cache, or after one load. Null when [pkg] isn't in the Library. Not on main. */
+    fun kindOf(pkg: String): AppKind? =
+        synchronized(this) { cache[pkg]?.kind } ?: load().firstOrNull { it.pkg == pkg }?.kind
 
     @Synchronized
     fun load(slow: Boolean = false): List<LibraryApp> {
