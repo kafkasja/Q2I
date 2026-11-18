@@ -20,6 +20,8 @@
         with the permission flags they had before.
       * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
         switched it on for a game (only when it is still on as Q2I set it).
+      * dns.json (if present): puts Private DNS (the ad or family filter) back exactly as it
+        was before Q2I changed it; a setting that wasn't there is deleted again.
       * Shell mode: if it is on, switches it off (disables Q2I's starter component), so Horizon
         Home is the headset's home again. Q2I notices and shows that it was switched off from a PC.
 
@@ -47,7 +49,7 @@
     uninstall Q2I, only show what would be undone, quit). Q2I-Restore.cmd passes it. The
     "Go ahead?" question still comes before anything changes.
 .PARAMETER StateFrom
-    Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json saved earlier (every run saves a copy and
+    Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json / dns.json saved earlier (every run saves a copy and
     prints where). Use it when Q2I's files on the headset are gone.
 
 .NOTES
@@ -128,7 +130,8 @@ $optimizations = $null
 $updates = $null
 $quiet = $null
 $notifications = $null
-$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json', 'quiet.json', 'notifications.json')
+$dns = $null
+$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json', 'quiet.json', 'notifications.json', 'dns.json')
 if ($StateFrom) {
     Write-Step "Reading saved state from $StateFrom"
     if (-not (Test-Path -LiteralPath $StateFrom -PathType Container)) { Exit-WithError "Folder not found: $StateFrom" }
@@ -145,6 +148,7 @@ if ($StateFrom) {
             'updates.json' { $updates = $j }
             'quiet.json' { $quiet = $j }
             'notifications.json' { $notifications = $j }
+            'dns.json' { $dns = $j }
         }
     }
 } else {
@@ -171,6 +175,7 @@ if ($StateFrom) {
             'updates.json' { $updates = $j }
             'quiet.json' { $quiet = $j }
             'notifications.json' { $notifications = $j }
+            'dns.json' { $dns = $j }
         }
     }
 }
@@ -347,6 +352,25 @@ if ($null -ne $quiet -and (Test-Has $quiet 'journal') -and $quiet.journal -is [S
         } else {
             $quietNote = 'Do not disturb was changed after Q2I switched it on, so it is left as it is.'
         }
+    }
+}
+
+# ---- dns.json: Private DNS filter (Settings > Internet)
+# Only the three Android modes and a checked server name reach the shell; a missing (null)
+# original means the setting wasn't there, so it is deleted.
+if ($null -ne $dns -and (Test-Has $dns 'original') -and $dns.original -is [System.Management.Automation.PSCustomObject]) {
+    $o = $dns.original
+    $dnsMode = if ((Test-Has $o 'mode') -and $null -ne $o.mode) { [string]$o.mode } else { $null }
+    $dnsSpec = if ((Test-Has $o 'specifier') -and $null -ne $o.specifier) { [string]$o.specifier } else { $null }
+    $dnsOk = ($null -eq $dnsMode -or @('off', 'opportunistic', 'hostname') -ccontains $dnsMode) -and
+        ($null -eq $dnsSpec -or ($dnsSpec.Length -le 253 -and $dnsSpec -cmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'))
+    if (-not $dnsOk) {
+        Write-Warn 'Ignoring an unknown Private DNS setting in dns.json'
+    } else {
+        if ($null -eq $dnsSpec) { Add-Action 'android' 'Private DNS: server back to not set' 'settings delete global private_dns_specifier' }
+        else { Add-Action 'android' "Private DNS: server back to $dnsSpec" "settings put global private_dns_specifier $dnsSpec" }
+        if ($null -eq $dnsMode) { Add-Action 'android' 'Private DNS: back to automatic (not set)' 'settings delete global private_dns_mode' }
+        else { Add-Action 'android' "Private DNS: back to $dnsMode" "settings put global private_dns_mode $dnsMode" }
     }
 }
 

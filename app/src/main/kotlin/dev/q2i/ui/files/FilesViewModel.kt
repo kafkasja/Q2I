@@ -47,6 +47,8 @@ sealed interface Place {
     data object Captures : Place
     data object Storage : Place
     data object Trash : Place
+    /** Q2I's game save backups (SavesView). */
+    data object Saves : Place
     // Parts 6 and 7 add Saves and Mods.
 }
 
@@ -240,6 +242,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 Place.Captures -> loadCaptures()
                 Place.Storage -> loadStorage()
+                Place.Saves -> Unit // SavesViewModel reads its own list.
             }
         }
     }
@@ -763,7 +766,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
                     StorageCategory("Downloads", FilePaths.DOWNLOAD, sum("Download")),
                     StorageCategory("APKs in Download", FilePaths.DOWNLOAD, shared["Download"].orEmpty().filter { it.path.endsWith(".apk", true) }.sumOf { it.bytes }),
                     StorageCategory("QuestAppVersionSwitcher backups", "$r/QuestAppVersionSwitcher/Backups", sum("QuestAppVersionSwitcher/Backups")),
-                    StorageCategory("Q2I save backups", FilePaths.BACKUP_DIR, dev.q2i.core.LocalFileOps.treeSize(File(FilePaths.BACKUP_DIR))),
+                    StorageCategory("Q2I save backups", FilePaths.SAVES_DIR, dev.q2i.core.LocalFileOps.treeSize(File(FilePaths.SAVES_DIR))),
                     StorageCategory("Q2I trash", FilePaths.TRASH_DIR, dev.q2i.core.LocalFileOps.treeSize(File(FilePaths.TRASH_DIR))),
                 )
                 val pkgs = repo.userApps()

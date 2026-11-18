@@ -120,6 +120,7 @@ fun FilesScreen(
                     Place.Trash -> TrashPane(s, vm)
                     Place.Captures -> CapturesPane(s, vm, health, healthVm, openCleanup, readOnly, onReconnect)
                     Place.Storage -> StoragePane(s, vm, health, healthVm, openCleanup)
+                    Place.Saves -> SavesPane(s, vm)
                 }
             }
             s.viewer?.let { ViewerOverlay(it, s, vm) }

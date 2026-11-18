@@ -176,8 +176,8 @@ setup showed. The report contains no network names, serial numbers or account na
 
 **In the headset (easiest):** open Q2I, go to **Settings**, then **Undo everything Q2I did**, and press
 **Restore everything**. This switches every app back on, puts back sleep, performance, Do not disturb and
-notification settings, stops the update pause, turns Meta's automatic app updates back on and switches
-Shell mode off. Then you can uninstall Q2I like any app: App Library, Unknown Sources, the three dots next to
+notification settings, stops the update pause, turns Meta's automatic app updates back on, turns the internet
+filter off and switches Shell mode off. Then you can uninstall Q2I like any app: App Library, Unknown Sources, the three dots next to
 Q2I, **Uninstall**.
 
 **From a computer** (if the headset's screen is hard to use, or Q2I won't open): plug the headset in and use
@@ -393,6 +393,23 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
 - Access to `Android/data` and `Android/obb` through the bridge, since Android 14 blocks apps from reading
   them directly.
 
+### Saved games
+- When you uninstall a game, Q2I can keep a copy of its saves first ("Keep a copy of my saves", ticked when it
+  finds some). The copy goes to `Q2I/Saves` on the headset; caches, logs and downloaded game content are left
+  out, so it stays small. If the copy fails, Q2I asks before it uninstalls anything.
+- After you reinstall the game, open it once, then go to **Library > Files > Saved games** and press
+  **Restore**. This overwrites the game's current saves, so Q2I keeps a copy of those first and offers Undo.
+- Games that use Meta's cloud backup may also have their saves online. Q2I can't see those, and some games keep
+  saves where no other app can reach them.
+
+### Internet filter
+- **Settings > Internet** can block ads and trackers, or adult websites too ("Family filter"), on the whole
+  headset, using AdGuard's free DNS servers. You can also type the name of your own DNS server (NextDNS,
+  Control D and similar).
+- After every switch Q2I checks that Meta's servers still answer, and switches back by itself if they don't.
+- Ads in some free games may stop loading and a few links may not open: turn it off if something stops working.
+  Off puts back exactly what the headset had before, and so do Undo everything and the restore script.
+
 ### Shell mode (optional)
 - Q2I can open by itself after you unlock the headset and after you quit a game, so it works like your home
   screen. If Q2I fails to open 3 times in 2 minutes, Shell mode switches itself off. You can switch it off in
@@ -474,9 +491,9 @@ choice 3 in Q2I-Setup) once Q2I shows "Connected".
   ask), `-StateFrom <folder>` / `--state-from <folder>` (use state files saved by an earlier run; every run
   saves a copy and prints where), `-Address`, `-Serial`, `-AdbPath` / `--adb`, `-Guided` / `--guided`.
   It reads Q2I's state files from the headset (snapshot, applied changes, optimizations, update pause, quiet
-  mode, notification blocking) and runs only fixed commands with checked values: it re-enables packages,
+  mode, notification blocking, internet filter) and runs only fixed commands with checked values: it re-enables packages,
   puts back standby buckets and background-run settings, allows system updates and Meta's automatic app
-  updates again, lets blocked apps notify again, puts Do not disturb back, and switches Shell mode off. It
+  updates again, lets blocked apps notify again, puts Do not disturb and Private DNS back, and switches Shell mode off. It
   never reboots the headset and never touches packages that the snapshot, the applied list or the catalog
   don't mention. Exit codes: 0 ok, 1 error, 2 not a Quest, 3 cancelled, 4 some commands failed.
 - After uninstalling, Q2I's connection key stays authorized until you revoke USB debugging authorizations in

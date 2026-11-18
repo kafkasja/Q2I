@@ -75,6 +75,9 @@ fun SettingsScreen(
         PowerPanel()
         QuietModeRow()
 
+        SectionHeader("Internet", "Block ads, trackers or adult websites on the whole headset.", Modifier.padding(top = Space.s))
+        PrivateDnsPanel(vm)
+
         SectionHeader("Shell mode", "Make Q2I the headset's home instead of Horizon Home.", Modifier.padding(top = Space.s))
         ShellModePanel(state, onSwitch = { on -> if (on) confirmShell = true else vm.setShellEnabled(false) })
 

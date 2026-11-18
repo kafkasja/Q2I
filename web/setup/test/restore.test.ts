@@ -159,6 +159,21 @@ describe("other records", () => {
         expect(mk("off; reboot", "1").warnings.some((w) => w.includes("unknown Do not disturb level"))).toBe(true);
         expect(mk(null, "1").actions).toEqual([]);
     });
+    it("Private DNS back to the original, deleting what wasn't set, and only checked values", () => {
+        const mk = (original: unknown) => buildRestorePlan({ applied: {}, dns: { original } }, dev(), CATS);
+        expect(mk({}).actions.map((a) => a.command)).toEqual([
+            "settings delete global private_dns_specifier",
+            "settings delete global private_dns_mode",
+        ]);
+        expect(mk({ mode: "hostname", specifier: "dns.example.com" }).actions.map((a) => a.command)).toEqual([
+            "settings put global private_dns_specifier dns.example.com",
+            "settings put global private_dns_mode hostname",
+        ]);
+        expect(mk({ mode: "hostname; reboot" }).actions).toEqual([]);
+        expect(mk({ specifier: "x.com; reboot" }).warnings.some((w) => w.includes("unknown Private DNS"))).toBe(true);
+        expect(buildRestorePlan({ applied: {}, dns: { schema: 1 } }, dev(), CATS).actions).toEqual([]);
+        expect(mk({}).actions.every((a) => describeAction(a).includes("Private DNS") || describeAction(a).includes("filter"))).toBe(true);
+    });
     it("shell mode: off only when on (or unknown), and only if Q2I is installed", () => {
         const on = buildRestorePlan({ applied: {} }, dev({ installed: ["dev.q2i"], shellReceivers: "dev.q2i/.shell.ShellStarterReceiver" }), CATS);
         expect(on.actions.map((a) => a.kind)).toEqual(["shell"]);

@@ -150,8 +150,8 @@ data class ApplyProgress(val title: String, val step: Int, val total: Int) {
 
 /** Uninstalling [step] of [total] ([label]); step 0 = about to start. [system]: through Android's own dialog, one app at a time. */
 @Immutable
-data class UninstallProgress(val step: Int, val total: Int, val label: String, val system: Boolean = false) {
-    val text: String get() = if (step <= 0) "Starting…" else "Uninstalling $step of $total…"
+data class UninstallProgress(val step: Int, val total: Int, val label: String, val system: Boolean = false, val action: String = "Uninstalling") {
+    val text: String get() = if (step <= 0) "Starting…" else "$action $step of $total…"
 }
 
 /**
@@ -204,6 +204,10 @@ data class UiState(
     val uninstallAsk: List<String>? = null,
     val uninstalling: UninstallProgress? = null,
     val uninstallReview: UninstallReview? = null,
+    /** Save backup choice in the uninstall confirm dialog. */
+    val uninstallSaves: UninstallSaves? = null,
+    /** A save backup failed: uninstall anyway? */
+    val saveProblem: SaveBackupProblem? = null,
 ) {
     val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null && damagedFiles.isEmpty()
 
@@ -487,6 +491,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val updates = c.updates.restoreAll()
         val notifs = c.notifications.restoreAll()
+        // Private DNS filter: back to exactly what the headset had (including "not set").
+        val dns = c.privateDns.restore()
         UpdatePause.sync(getApplication()).onFailure { message("Could not stop the update pause: ${it.message}") }
         // Shell mode: Horizon Home is the headset's home again.
         val shellLeftOn = runCatching { if (c.shell.read().enabled) ShellStarter.setEnabled(getApplication(), false) }.isFailure
@@ -506,6 +512,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 failed > 0 -> "$failed apps could not be restored.$props See Settings > Activity."
                 shellLeftOn -> "Apps are back.$props Shell mode couldn't be switched off; switch it off in Settings."
+                dns.outcome == dev.q2i.core.DnsOutcome.FAILED -> "Apps are back.$props Private DNS: ${dns.message}"
                 notifs.any { !it.ok } -> "Apps are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Settings > Activity."
                 !updates.ok -> "Apps are back.$props Update settings: ${updates.message}"
                 doze?.ok == false -> "Apps are back.$props Meta's installer: ${doze.message}"
@@ -788,35 +795,104 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _state.update { it.copy(uninstallAsk = ok) }
+        scanSaves(ok)
     }
 
-    fun cancelUninstall() = _state.update { it.copy(uninstallAsk = null) }
+    fun cancelUninstall() = _state.update { it.copy(uninstallAsk = null, uninstallSaves = null) }
+
+    /** Looks for each app's saves while the confirm dialog is open (needs Q2I's connection). */
+    private fun scanSaves(pkgs: List<String>) {
+        if (_state.value.bridge !is BridgeState.Connected) {
+            _state.update { it.copy(uninstallSaves = UninstallSaves(scanning = false, unavailable = true)) }
+            return
+        }
+        _state.update { it.copy(uninstallSaves = UninstallSaves()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val plans = pkgs.mapNotNull { p -> runCatching { c.saves.scan(p) }.getOrNull()?.let { p to it } }.toMap()
+            _state.update { s ->
+                if (s.uninstallAsk != pkgs) s
+                else s.copy(uninstallSaves = UninstallSaves(scanning = false, plans = plans, keep = plans.values.any { it.hasSaves }, unavailable = plans.size < pkgs.size))
+            }
+        }
+    }
+
+    fun setKeepSaves(on: Boolean) = _state.update { s -> s.copy(uninstallSaves = s.uninstallSaves?.copy(keep = on)) }
 
     /** The user said yes: through Q2I's connection one by one, else Android's dialog per app. */
     fun confirmUninstall() {
         val pkgs = _state.value.uninstallAsk ?: return
-        _state.update { it.copy(uninstallAsk = null) }
-        if (_state.value.bridge is BridgeState.Connected) uninstallViaBridge(pkgs)
-        else _events.tryEmit(MainEvent.SystemUninstall(pkgs))
+        val saves = _state.value.uninstallSaves
+        _state.update { it.copy(uninstallAsk = null, uninstallSaves = null) }
+        if (_state.value.bridge !is BridgeState.Connected) {
+            _events.tryEmit(MainEvent.SystemUninstall(pkgs))
+            return
+        }
+        val toBackUp = if (saves?.keep == true) pkgs.mapNotNull { p -> saves.plans[p]?.takeIf { it.hasSaves } } else emptyList()
+        if (toBackUp.isEmpty()) run("Uninstalling…") { uninstallNow(pkgs, emptyMap()) }
+        else run("Backing up saves…") { backupThenUninstall(pkgs, toBackUp) }
     }
 
-    private fun uninstallViaBridge(pkgs: List<String>) {
+    /** Backs up saves first; if any backup isn't complete, asks before uninstalling anything. */
+    private suspend fun backupThenUninstall(pkgs: List<String>, plans: List<dev.q2i.core.SavePlan>) {
+        val d = _state.value.data
+        val backups = mutableMapOf<String, dev.q2i.core.SaveResult>()
+        try {
+            plans.forEachIndexed { i, plan ->
+                val p = UninstallProgress(i + 1, plans.size, d.label(plan.pkg), action = "Backing up saves")
+                _state.update { it.copy(busy = p.text, uninstalling = p) }
+                backups[plan.pkg] = c.saves.backup(d.label(plan.pkg), plan)
+            }
+        } finally {
+            _state.update { it.copy(uninstalling = null) }
+        }
+        val problems = backups.filterValues { !it.ok }
+        if (problems.isEmpty()) return uninstallNow(pkgs, backups)
+        _state.update {
+            it.copy(
+                saveProblem = SaveBackupProblem(
+                    pkgs, backups, problems.map { (p, r) -> d.label(p) to r.message }, problems.values.any { r -> r.noSpace },
+                ),
+            )
+        }
+    }
+
+    /** "Uninstall anyway" after a save backup problem. */
+    fun continueAfterSaveProblem() {
+        val p = _state.value.saveProblem ?: return
+        _state.update { it.copy(saveProblem = null) }
+        run("Uninstalling…") { uninstallNow(p.pkgs, p.backups) }
+    }
+
+    /** "Keep the apps" after a save backup problem: nothing is uninstalled; backups that were made stay. */
+    fun cancelAfterSaveProblem() {
+        val p = _state.value.saveProblem ?: return
+        _state.update { it.copy(saveProblem = null) }
+        val made = p.backups.values.count { it.path != null }
+        message("Nothing was uninstalled." + if (made > 0) " The backups Q2I made are in Library > Files > Saved games." else "")
+    }
+
+    private suspend fun uninstallNow(pkgs: List<String>, backups: Map<String, dev.q2i.core.SaveResult>) {
         val d = _state.value.data
         val apps = pkgs.mapNotNull { d.byPkg[it] }
-        run("Uninstalling…") {
-            val results = mutableListOf<dev.q2i.core.UninstallOutcome>()
-            try {
-                apps.forEachIndexed { i, app ->
-                    val p = UninstallProgress(i + 1, apps.size, app.label)
-                    _state.update { it.copy(busy = p.text, uninstalling = p) }
-                    results += c.uninstaller.uninstall(app.pkg, app.label, c.catalog, app.isUserApp)
-                }
-            } finally {
-                _state.update { it.copy(busy = "Looking for leftovers…", uninstalling = null) }
-                packagesRemoved(results.filter { it.ok }.map { it.pkg })
+        val results = mutableListOf<dev.q2i.core.UninstallOutcome>()
+        try {
+            apps.forEachIndexed { i, app ->
+                val p = UninstallProgress(i + 1, apps.size, app.label)
+                _state.update { it.copy(busy = p.text, uninstalling = p) }
+                results += c.uninstaller.uninstall(app.pkg, app.label, c.catalog, app.isUserApp)
             }
-            finishUninstall(results, apps)
+        } finally {
+            _state.update { it.copy(busy = "Looking for leftovers…", uninstalling = null) }
+            packagesRemoved(results.filter { it.ok }.map { it.pkg })
         }
+        val withSaves = results.map { o -> savesNote(backups[o.pkg])?.let { o.copy(message = "${o.message} $it") } ?: o }
+        finishUninstall(withSaves, apps, backups.values.filter { it.path != null }.sumOf { it.bytes })
+    }
+
+    private fun savesNote(r: dev.q2i.core.SaveResult?): String? = when (r?.outcome) {
+        dev.q2i.core.SaveOutcome.DONE -> "Saves backed up (${dev.q2i.core.formatBytes(r.bytes)})."
+        dev.q2i.core.SaveOutcome.PARTIAL -> "Saves partly backed up (${dev.q2i.core.formatBytes(r.bytes)})."
+        else -> null
     }
 
     /** Android's dialog ran for [pkgs]: what's gone now counts as uninstalled (the dialog's answer isn't reliable). */
@@ -847,7 +923,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Leftovers for the apps that are gone, then one result: a message when all is clear, else the review dialog. */
-    private fun finishUninstall(results: List<dev.q2i.core.UninstallOutcome>, apps: List<AppInfo>) {
+    private fun finishUninstall(results: List<dev.q2i.core.UninstallOutcome>, apps: List<AppInfo>, savedBytes: Long = 0) {
         val gone = results.filter { it.ok }
         val freed = apps.filter { a -> gone.any { it.pkg == a.pkg } }.sumOf { it.totalBytes }
         val others = _state.value.data.apps.filter { a -> gone.none { it.pkg == a.pkg } }.map { it.label }
@@ -863,6 +939,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message(
                 (if (gone.size == 1) "Uninstalled ${gone[0].label}" else "Uninstalled ${gone.size} apps") +
                     (if (freed > 0) ", ${dev.q2i.core.formatBytes(freed)} freed." else ".") +
+                    (if (savedBytes > 0) " Saves backed up (${dev.q2i.core.formatBytes(savedBytes)}) in Library > Files > Saved games." else "") +
                     (if (noAccess) " Allow file access in Files to also find what they left behind." else ""),
             )
             return

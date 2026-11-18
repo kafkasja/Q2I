@@ -187,24 +187,8 @@ fun UnusedAppsDialog(state: UiState, vm: MainViewModel, onDismiss: () -> Unit) {
 /** The confirm, progress and result dialogs of every uninstall, wherever it started. Shown once, by the activity. */
 @Composable
 fun UninstallHost(state: UiState, vm: MainViewModel) {
-    state.uninstallAsk?.let { pkgs ->
-        val apps = pkgs.mapNotNull { state.data.byPkg[it] }
-        val bytes = apps.sumOf { it.totalBytes }
-        val viaSystem = !state.canWrite
-        ConfirmDialog(
-            title = if (apps.size == 1) "Uninstall ${apps[0].label}?" else "Uninstall ${apps.size} apps?",
-            summary = listOfNotNull(
-                if (bytes > 0) "Frees about ${formatBytes(bytes)}." else null,
-                "Game saves and progress stored on the headset are deleted; cloud saves and purchases are kept. You can reinstall from your library.",
-                if (viaSystem) "Without Q2I's connection, Android asks you to confirm each app." else null,
-            ).joinToString(" "),
-            lines = apps.map { a -> if (a.totalBytes > 0) "${a.label} · ${formatBytes(a.totalBytes)}" else a.label },
-            confirmLabel = if (apps.size == 1) "Uninstall" else "Uninstall ${apps.size} apps",
-            danger = true,
-            onConfirm = vm::confirmUninstall,
-            onDismiss = vm::cancelUninstall,
-        )
-    }
+    state.uninstallAsk?.let { pkgs -> UninstallConfirmDialog(pkgs, state, vm) }
+    state.saveProblem?.let { p -> SaveProblemDialog(p, vm) }
     state.uninstalling?.let { p -> UninstallProgressDialog(p) }
     state.uninstallReview?.let { r -> UninstallReviewDialog(r, state, vm) }
 }

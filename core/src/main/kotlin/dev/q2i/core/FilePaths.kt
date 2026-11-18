@@ -19,6 +19,8 @@ object FilePaths {
     const val TRASH_DIR = "$Q2I_DIR/.Trash"
     const val STAGING_DIR = "$Q2I_DIR/.Staging"
     const val BACKUP_DIR = "$Q2I_DIR/Backups"
+    /** Game save backups (see SaveRules). */
+    const val SAVES_DIR = "$Q2I_DIR/Saves"
     const val DISABLED_MODS_DIR = "$Q2I_DIR/DisabledMods"
     private const val MAX_NAME_BYTES = 255
 
@@ -76,6 +78,7 @@ object FilePaths {
     /** Folders that are never renamed, moved or trashed themselves (their contents may be). */
     private val fixedRoots = setOf(
         ROOT, ANDROID, ANDROID_DATA, ANDROID_OBB, ANDROID_MEDIA, Q2I_DIR, TRASH_DIR, STAGING_DIR, BACKUP_DIR, DISABLED_MODS_DIR,
+        SAVES_DIR,
     )
 
     private fun isOtherAndroid(p: String) = p.startsWith("$ANDROID/") && !isUnder(p, ANDROID_DATA) && !isUnder(p, ANDROID_OBB)
