@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -320,10 +319,10 @@ private fun GameCard(
                     modifier = Modifier.align(Alignment.TopStart).padding(Space.s).background(Q2IColors.bg.copy(alpha = 0.6f), CircleShape).padding(6.dp).size(20.dp),
                 )
             }
-            IconButton(
-                onClick = onMore,
-                modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs).size(SmallTarget).background(Q2IColors.bg.copy(alpha = 0.6f), CircleShape),
-            ) { Icon(Icons.Filled.MoreVert, "More for ${app.label}", tint = Q2IColors.text) }
+            IconAction(
+                Icons.Filled.MoreVert, "More for ${app.label}",
+                Modifier.align(Alignment.TopEnd).padding(Space.xs), background = Q2IColors.bg.copy(alpha = 0.6f), onClick = onMore,
+            )
             if (hero && launching == null) {
                 Row(
                     Modifier.align(Alignment.BottomStart).padding(Space.l).background(Q2IColors.action, RoundedCornerShape(12.dp))
@@ -391,7 +390,8 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
     val changes = vr && (saved != null || clean)
     AlertDialog(
         onDismissRequest = vm::dismissDialog,
-        modifier = Modifier.width(900.dp),
+        modifier = WideDialog,
+        properties = WideDialogProperties,
         containerColor = Q2IColors.surfaceRaised,
         title = {
             Column {
@@ -484,10 +484,11 @@ private fun dialogSubtitle(app: LibraryApp, prefs: LibraryAppPrefs, now: Instant
 @Composable
 private fun LaunchOptionsDialog(s: LibraryUiState, vm: LibraryViewModel, readOnly: ReadOnly?, onReconnect: (Boolean) -> Unit) {
     val cl = s.file.cleanLaunch
-    val others = s.apps.filter { it.source != AppSource.META }.sortedBy { it.label.lowercase() }
+    val others = remember(s.apps) { s.apps.filter { it.source != AppSource.META }.sortedBy { it.label.lowercase() } }
     AlertDialog(
         onDismissRequest = vm::dismissDialog,
-        modifier = Modifier.width(900.dp),
+        modifier = WideDialog,
+        properties = WideDialogProperties,
         containerColor = Q2IColors.surfaceRaised,
         title = { Text("Launch options", style = MaterialTheme.typography.titleLarge) },
         text = {

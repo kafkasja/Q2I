@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -93,16 +92,14 @@ fun OverviewScreen(
                     Text(busy, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
                 }
                 ConnectionChip(state.bridge)
-                IconButton(onClick = { vm.reconnect(enableWireless = false) }, modifier = Modifier.size(TouchTarget)) {
-                    Icon(Icons.Filled.Refresh, "Refresh", tint = Q2IColors.text)
-                }
+                IconAction(Icons.Filled.Refresh, "Refresh", size = TouchTarget) { vm.reconnect(enableWireless = false) }
             }
             ReadOnlyNotice(state.readOnly()) { vm.reconnect(enableWireless = it) }
             DamagedFilesNotice(state.damagedFiles, enabled = state.busy == null) { vm.setAsideDamaged(it) }
             if (!state.usageAccess) {
                 Banner(
                     Icons.Filled.Warning,
-                    "Usage access is missing, so Q2I can't tell which apps you use. Run q2i-setup on a PC once to allow it.",
+                    "Usage access is missing, so Q2I can't tell which apps you use. Run the Q2I setup on a PC once to allow it.",
                     Q2IColors.caution,
                 )
             }

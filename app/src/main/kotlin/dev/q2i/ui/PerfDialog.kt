@@ -33,7 +33,8 @@ fun PerfDialog(ui: PerfUi, vm: HealthViewModel, busy: String?) {
     val idle = busy == null
     AlertDialog(
         onDismissRequest = vm::dismissPerf,
-        modifier = Modifier.width(900.dp),
+        modifier = WideDialog,
+        properties = WideDialogProperties,
         title = { Text("Game settings", style = MaterialTheme.typography.titleLarge) },
         text = {
             LazyColumn(Modifier.heightIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(Space.l)) {

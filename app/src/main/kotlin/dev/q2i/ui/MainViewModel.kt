@@ -463,12 +463,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _notifications.value = emptyMap()
         message(
             when {
-                failed > 0 -> "$failed packages could not be restored.$props See Activity."
-                notifs.any { !it.ok } -> "Packages are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Activity."
-                !updates.ok -> "Packages are back.$props Update settings: ${updates.message}"
-                doze?.ok == false -> "Packages are back.$props Meta's installer: ${doze.message}"
-                quietLeft -> "Packages are back.$props Do not disturb is still on; switch it off in the headset's quick settings."
-                propsLeft.isNotEmpty() -> "Packages are back.$props"
+                failed > 0 -> "$failed apps could not be restored.$props See Activity."
+                notifs.any { !it.ok } -> "Apps are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Activity."
+                !updates.ok -> "Apps are back.$props Update settings: ${updates.message}"
+                doze?.ok == false -> "Apps are back.$props Meta's installer: ${doze.message}"
+                quietLeft -> "Apps are back.$props Do not disturb is still on; switch it off in the headset's quick settings."
+                propsLeft.isNotEmpty() -> "Apps are back.$props"
                 else -> "Everything is back to how it was before Q2I"
             },
         )

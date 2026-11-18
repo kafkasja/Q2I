@@ -18,7 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -68,7 +68,10 @@ fun FinalUpdatePanel(s: UpdatesUiState, vm: UpdatesActions) {
             SupportTimelineBar(LocalDate.now())
             Text(installedLine(s), style = MaterialTheme.typography.bodyLarge)
 
-            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.panel)).background(Q2IColors.bg).padding(Space.xs + 2.dp).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
                 PlanOption(
                     "Stay on this version", plan == UpdatePlan.STAY, idle,
                     "System updates stay paused. Q2I reminds you every 3 months, when Meta's security fixes are due. " +
@@ -129,23 +132,10 @@ private fun whenSupportedText(s: UpdatesUiState): String {
     return base + status
 }
 
+/** The plan choices use the same radio rows as Apps, so a choice looks the same everywhere. */
 @Composable
-private fun PlanOption(title: String, selected: Boolean, enabled: Boolean, body: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .selectableSurface(selected, RoundedCornerShape(Radius.row), if (selected) Q2IColors.surfaceRaised else Q2IColors.bg, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(Space.l),
-        horizontalArrangement = Arrangement.spacedBy(Space.l),
-    ) {
-        Box(Modifier.padding(top = 6.dp)) {
-            StateDot(if (selected) Q2IColors.action else Q2IColors.outline, 14.dp)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = if (enabled || selected) Q2IColors.text else Q2IColors.textDim)
-            Text(body, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
-        }
-    }
-}
+private fun PlanOption(title: String, selected: Boolean, enabled: Boolean, body: String, onClick: () -> Unit) =
+    ChoiceRow(title, body, selected = selected, enabled = enabled, color = Q2IColors.action, onClick = onClick)
 
 /** Three phases on one track, sized by their length in days, with a marker for today. */
 @Composable
@@ -184,8 +174,9 @@ private fun SupportTimelineBar(today: LocalDate) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             phases.forEach { (label, days, color) ->
-                Column(Modifier.weight(days)) {
-                    Text(label, style = MaterialTheme.typography.labelMedium, color = if (color == Q2IColors.outline) Q2IColors.textDim else color, maxLines = 2)
+                Row(Modifier.weight(days), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Box(Modifier.padding(top = 5.dp)) { StateDot(color, 10.dp) }
+                    Text(label, style = MaterialTheme.typography.labelMedium, color = Q2IColors.textDim, maxLines = 2)
                 }
             }
         }
@@ -220,7 +211,7 @@ fun MetaChangesPanel(s: UpdatesUiState, vm: UpdatesActions) {
             ChangeGroup("Switched back on", c.reEnabled, s, Q2IColors.caution) { pkg ->
                 if (pkg in s.q2iTurnedOff) "Q2I had turned this off. Overview offers to turn it off again." else null
             }
-            ChangeGroup("Added", c.added, s, Q2IColors.action) { null }
+            ChangeGroup("Added", c.added, s, Q2IColors.textDim) { null }
             ChangeGroup("Removed", c.removed, s, Q2IColors.textDim) { null }
             ChangeGroup("Switched off by Meta", c.turnedOff, s, Q2IColors.textDim) { null }
         }
@@ -238,7 +229,8 @@ private fun ChangeGroup(title: String, pkgs: List<String>, s: UpdatesUiState, co
         pkgs.take(MAX_SHOWN).forEach { p ->
             val label = s.labels[p] ?: p
             Column(Modifier.padding(start = Space.s)) {
-                Text(if (label == p) p else "$label ($p)", style = MaterialTheme.typography.bodyLarge)
+                // The name people know; the package id only when the app has no name on this headset.
+                Text(label, style = MaterialTheme.typography.bodyLarge)
                 note(p)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution) }
             }
         }

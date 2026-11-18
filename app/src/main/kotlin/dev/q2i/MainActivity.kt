@@ -7,6 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,15 +94,19 @@ import java.io.File
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
-enum class Tab(val title: String, val icon: ImageVector) {
-    LIBRARY("Library", Q2IIcons.Grid),
-    FILES("Files", Q2IIcons.Folder),
-    OVERVIEW("Overview", Icons.Filled.Home),
-    HEALTH("Health", Icons.Filled.Favorite),
-    APPS("Apps", Icons.Filled.List),
-    PROFILES("Profiles", Q2IIcons.Tune),
-    ACTIVITY("Activity", Q2IIcons.History),
-    SETTINGS("Settings", Icons.Filled.Settings),
+/**
+ * Rail tabs in three groups, separated by a rule: what you use the headset for (Library, Files), what Q2I tunes
+ * (Overview, Health, Apps, Profiles), and Q2I itself (Activity, Settings). [group] decides where the rules go.
+ */
+enum class Tab(val title: String, val icon: ImageVector, val group: Int) {
+    LIBRARY("Library", Q2IIcons.Grid, 0),
+    FILES("Files", Q2IIcons.Folder, 0),
+    OVERVIEW("Overview", Icons.Filled.Home, 1),
+    HEALTH("Health", Icons.Filled.Favorite, 1),
+    APPS("Apps", Icons.Filled.List, 1),
+    PROFILES("Profiles", Q2IIcons.Tune, 1),
+    ACTIVITY("Activity", Q2IIcons.History, 2),
+    SETTINGS("Settings", Icons.Filled.Settings, 2),
 }
 
 class MainActivity : ComponentActivity() {
@@ -365,24 +373,31 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Navigation rail: wide enough for 16 sp labels, one focus stop per tab, same focus ring as everything else. */
+/**
+ * Navigation rail: wide enough for 16 sp labels, one focus stop per tab, same focus ring as everything else.
+ * Groups are split by a thin rule; the rail scrolls if the panel is resized shorter than the eight tabs.
+ */
 @Composable
 private fun Rail(current: Tab, select: (Tab) -> Unit) {
     Column(
-        Modifier.width(112.dp).fillMaxHeight().background(Q2IColors.surface).padding(vertical = Space.xl, horizontal = Space.s).selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(Space.s),
+        Modifier.width(112.dp).fillMaxHeight().background(Q2IColors.surface).verticalScroll(rememberScrollState())
+            .padding(vertical = Space.l, horizontal = Space.s).selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
-        Tab.entries.forEach { t ->
+        Tab.entries.forEachIndexed { i, t ->
+            if (i > 0 && Tab.entries[i - 1].group != t.group) {
+                Box(Modifier.padding(horizontal = Space.l, vertical = Space.s).fillMaxWidth().height(1.dp).background(Q2IColors.outline))
+            }
             val on = t == current
             Column(
-                Modifier.fillMaxWidth().heightIn(min = 76.dp)
-                    .selectableSurface(on, RoundedCornerShape(16.dp), onClick = { select(t) })
+                Modifier.fillMaxWidth().heightIn(min = 72.dp)
+                    .selectableSurface(on, RoundedCornerShape(16.dp), role = Role.Tab, onClick = { select(t) })
                     .padding(vertical = Space.s),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
                 Box(
-                    Modifier.width(60.dp).height(34.dp).background(if (on) Q2IColors.action else Q2IColors.surface, RoundedCornerShape(17.dp)),
+                    Modifier.width(60.dp).height(32.dp).background(if (on) Q2IColors.action else Color.Transparent, RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center,
                 ) { Icon(t.icon, null, tint = if (on) Q2IColors.onAction else Q2IColors.textDim) }
                 Text(t.title, style = MaterialTheme.typography.labelMedium, color = if (on) Q2IColors.text else Q2IColors.textDim, maxLines = 1)

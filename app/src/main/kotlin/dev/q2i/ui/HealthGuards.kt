@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -158,7 +159,8 @@ fun ControllersSection(state: HealthUiState) {
                         val (title, body) = ControllerAnalyzer.text(a)
                         Banner(Icons.Filled.Warning, "$title. $body", if (a.kind == ControllerAlertKind.LOW) Q2IColors.caution else Q2IColors.caution)
                     }
-                    val now = Instant.now().epochSecond
+                    // Fixed per history so the 5-second live updates on this screen don't redraw the chart.
+                    val now = remember(g.controllerHistory) { Instant.now().epochSecond }
                     if (table) {
                         ChartTable(
                             listOf("Time", "Controller", "Level", "Status"),

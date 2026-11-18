@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,11 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.q2i.core.FileEntry
 import dev.q2i.core.FilePaths
@@ -91,23 +87,26 @@ private fun ImageViewer(v: ViewerTarget.Image, vm: FilesViewModel) {
     val decoded by produceState<Decoded?>(null, file) { value = withContext(Dispatchers.IO) { decode(file) } }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ vm.showViewer(v.copy(index = v.index - 1)) }, enabled = v.index > 0) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous picture", tint = if (v.index > 0) Q2IColors.text else Q2IColors.outline)
+            dev.q2i.ui.IconAction(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous picture", enabled = v.index > 0, size = dev.q2i.ui.TouchTarget) {
+                vm.showViewer(v.copy(index = v.index - 1))
             }
             Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
                 val d = decoded
                 if (d == null) LoadingState("Opening…") else Image(d.bitmap, FilePaths.name(file), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
-            IconButton({ vm.showViewer(v.copy(index = v.index + 1)) }, enabled = v.index < v.paths.lastIndex) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next picture", tint = if (v.index < v.paths.lastIndex) Q2IColors.text else Q2IColors.outline)
+            dev.q2i.ui.IconAction(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next picture", enabled = v.index < v.paths.lastIndex, size = dev.q2i.ui.TouchTarget) {
+                vm.showViewer(v.copy(index = v.index + 1))
             }
         }
-        val f = File(file)
+        // Size and date are file-system reads: done on IO, not during composition.
+        val stat by produceState<Pair<Long, Long>?>(null, file) {
+            value = withContext(Dispatchers.IO) { File(file).let { it.length() to it.lastModified() / 1000 } }
+        }
         Text(
             listOfNotNull(
                 decoded?.let { "${it.width}×${it.height}" },
-                formatBytes(f.length()),
-                shortDate(f.lastModified() / 1000),
+                stat?.let { formatBytes(it.first) },
+                stat?.let { shortDate(it.second) },
                 if (v.paths.size > 1) "${v.index + 1} of ${v.paths.size}" else null,
             ).joinToString(" · "),
             style = Q2IType.numberSmall, color = Q2IColors.textDim, modifier = Modifier.padding(start = Space.l),
@@ -194,7 +193,7 @@ private fun TextViewer(file: String) {
                 Modifier.weight(1f).fillMaxWidth().background(Q2IColors.surface, RoundedCornerShape(14.dp))
                     .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(Space.l),
             ) {
-                Text(c.text, style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 16.sp, lineHeight = 22.sp), color = Q2IColors.text)
+                Text(c.text, style = dev.q2i.ui.Q2IType.mono, color = Q2IColors.text)
             }
         }
     }

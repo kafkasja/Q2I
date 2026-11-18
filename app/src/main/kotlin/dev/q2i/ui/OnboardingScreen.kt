@@ -190,7 +190,7 @@ private fun Access(state: UiState, vm: MainViewModel) {
             BridgeState.Connecting -> Check.WAIT to "Connecting…"
             BridgeState.WaitingForAllow -> Check.WAIT to "Waiting for \"Allow\". Tick \"Always allow from this computer\" in the prompt in the headset and choose Allow."
             is BridgeState.WirelessDebuggingOff -> Check.MISSING to "Wireless debugging is off. Turn it on to let Q2I make changes."
-            is BridgeState.Unavailable -> Check.MISSING to "Not available. Make sure Wi-Fi is on and press Reconnect. If that fails, run q2i-setup on a PC once."
+            is BridgeState.Unavailable -> Check.MISSING to "Not available. Make sure Wi-Fi is on and press Reconnect. If that fails, run the Q2I setup on a PC once."
         }
         CheckRow(bridgeCheck, "System connection", bridgeText) {
             when (b) {
@@ -209,7 +209,7 @@ private fun Access(state: UiState, vm: MainViewModel) {
             when {
                 state.loading -> "Checking…"
                 state.usageAccess -> "Allowed. Q2I can tell which apps you use."
-                else -> "Not allowed. Run q2i-setup on a PC to allow it. Q2I works without it, but can't tell which apps you use."
+                else -> "Not allowed. Run the Q2I setup on a PC to allow it. Q2I works without it, but can't tell which apps you use."
             },
         )
         CheckRow(

@@ -74,7 +74,7 @@ fun SettingsScreen(
                     )
                     is BridgeState.Unavailable -> Text(
                         "Not connected: ${b.reason}\nMake sure Wi-Fi is on, then press Reconnect. If that still fails, connect the " +
-                            "headset to a PC and run q2i-setup once more. Anything you already changed stays in place.",
+                            "headset to a PC and run the Q2I setup once more. Anything you already changed stays in place.",
                         style = MaterialTheme.typography.bodyLarge, color = Q2IColors.caution,
                     )
                     is BridgeState.Connected -> Text(
@@ -111,6 +111,7 @@ fun SettingsScreen(
         PowerPanel()
         QuietModeRow()
 
+        SectionHeader("What Q2I does by itself", "After restarts and updates, and how to undo it all.", Modifier.padding(top = Space.s))
         SwitchRow(
             "Reconnect automatically after restart",
             "After a restart, Q2I switches wireless debugging back on so it can reconnect without a PC. This keeps " +
@@ -127,6 +128,7 @@ fun SettingsScreen(
         val updatesChanged = updates.config.osMode != dev.q2i.core.OsUpdateMode.OFF || updates.config.components.isNotEmpty()
         UndoAllPanel(state, updatesChanged) { confirmRestore = true }
 
+        SectionHeader("More", modifier = Modifier.padding(top = Space.s))
         Panel {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Text("Meta settings", style = MaterialTheme.typography.titleLarge)
@@ -137,7 +139,7 @@ fun SettingsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                     PrimaryButton("Open Meta settings shortcuts") { metaPage = true }
-                    SecondaryButton("Apps") { openSettings(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS) }
+                    SecondaryButton("Android app settings") { openSettings(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS) }
                     SecondaryButton("Developer options") { openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
                 }
             }
@@ -158,7 +160,7 @@ fun SettingsScreen(
                 )
                 Text(
                     "Unofficial and not affiliated with Meta. Every change is reversible: Undo in Activity, " +
-                        "\"Undo everything Q2I did\" above, or the q2i-restore script on a PC. A factory reset also undoes everything.",
+                        "\"Undo everything Q2I did\" above, or the Q2I restore script on a PC. A factory reset also undoes everything.",
                     style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
                 )
             }

@@ -14,6 +14,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,20 +76,25 @@ fun openFirst(context: Context, actions: List<String>): Boolean =
 @Composable
 fun MetaSettingsPage(onBack: () -> Unit) {
     val context = LocalContext.current
-    val available = remember { META_SHORTCUTS.filter { s -> s.actions.any { resolves(context, it) } } }
+    // Up to 12 package-manager lookups: done on IO so opening the page never blocks a frame. null = still checking.
+    val available by produceState<List<MetaShortcut>?>(null) {
+        value = withContext(Dispatchers.IO) { META_SHORTCUTS.filter { s -> s.actions.any { resolves(context, it) } } }
+    }
     var problem by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         ScreenTitle("Meta settings", "Shortcuts to the headset's own settings, for things Q2I doesn't change.") {
             SecondaryButton("Back to Settings", onClick = onBack)
         }
         problem?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.caution) }
-        if (available.isEmpty()) {
+        val shown = available
+        if (shown == null) LoadingState("Looking for Meta's settings pages…")
+        else if (shown.isEmpty()) {
             Text(
                 "This headset doesn't offer any of these pages to other apps. Open Settings from the Meta menu instead.",
                 style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
             )
         }
-        available.forEach { s ->
+        shown?.forEach { s ->
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                     Column(Modifier.weight(1f)) {

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -183,7 +182,7 @@ internal fun SearchField(query: String, placeholder: String = "Search apps", onC
         placeholder = { Text(placeholder, style = MaterialTheme.typography.bodyLarge) },
         leadingIcon = { Icon(Icons.Filled.Search, null, tint = Q2IColors.textDim) },
         trailingIcon = {
-            if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear search", tint = Q2IColors.textDim) }
+            if (query.isNotEmpty()) IconAction(Icons.Filled.Close, "Clear search", tint = Q2IColors.textDim) { onChange("") }
         },
         shape = RoundedCornerShape(Radius.row),
         colors = OutlinedTextFieldDefaults.colors(
@@ -365,12 +364,16 @@ private fun NotificationsControl(app: AppInfo, state: UiState, vm: MainViewModel
     Text("Notifications", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = Space.s))
     val note: String? = when {
         status == null && !connected -> "Q2I needs the system connection to see this app's notifications."
-        status == null -> "Checking…"
+        status == null -> null
         status.state == NotificationState.NOT_USED -> "This app doesn't show notifications."
         status.state == NotificationState.FIXED -> "Allowed. The headset keeps notifications on for this app."
         status.state == NotificationState.BLOCKED -> "Blocked. They were switched off in the headset's settings, or the app was never allowed to show them."
         status.state == NotificationState.ALLOWED && !status.mayChange -> "Allowed. Q2I leaves this app's notifications alone because the headset needs it."
         else -> null
+    }
+    if (status == null && connected) {
+        LoadingState("Checking notifications…")
+        return
     }
     if (note != null || status == null) {
         Text(note.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)

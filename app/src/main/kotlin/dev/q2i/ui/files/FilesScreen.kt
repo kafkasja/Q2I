@@ -387,7 +387,9 @@ private fun ColumnScope.CapturesPane(s: FilesUiState, vm: FilesViewModel, health
             is Section.Ready -> CapturesView(c.value, s, vm, grid)
         }
     }
-    val visible = (s.captures as? Section.Ready)?.value.orEmpty().filter { s.captureFilter.matches(it) }.map { it.entry }
+    val visible = remember(s.captures, s.captureFilter) {
+        (s.captures as? Section.Ready)?.value.orEmpty().filter { s.captureFilter.matches(it) }.map { it.entry }
+    }
     SelectionBar(s, vm, visible)
 }
 

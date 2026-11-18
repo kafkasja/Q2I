@@ -73,8 +73,8 @@ private fun ApkBody(a: ApkInfo, bridge: Boolean) {
             icon?.let { Image(it, null, Modifier.size(64.dp)) }
                 ?: Box(Modifier.size(64.dp).background(Q2IColors.surface, RoundedCornerShape(14.dp)))
             Column {
-                Text("${a.pkg} · version ${a.versionName ?: "?"} (${a.versionCode})", style = MaterialTheme.typography.bodyLarge)
-                Text(formatBytes(a.bytes), style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+                Text("Version ${a.versionName ?: "?"} (${a.versionCode}), ${formatBytes(a.bytes)}", style = MaterialTheme.typography.bodyLarge)
+                Text(a.pkg, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
             }
         }
         Text(status(a), style = MaterialTheme.typography.bodyLarge)

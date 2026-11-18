@@ -105,6 +105,8 @@ object Q2IType {
     val chartAxis = TextStyle(fontSize = 16.sp, lineHeight = 20.sp, fontFeatureSettings = "tnum")
     val chartTip = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontFeatureSettings = "tnum")
     val chartLabel = TextStyle(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+    /** Contents of text files in the Files viewer. */
+    val mono = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 16.sp, lineHeight = 22.sp)
 }
 
 @Composable

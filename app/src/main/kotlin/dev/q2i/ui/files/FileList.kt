@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -64,6 +63,7 @@ import dev.q2i.core.formatBytes
 import dev.q2i.ui.AppIcon
 import dev.q2i.ui.DangerButton
 import dev.q2i.ui.PrimaryButton
+import dev.q2i.ui.SecondaryButton
 import dev.q2i.ui.Q2IColors
 import dev.q2i.ui.Q2IIcons
 import dev.q2i.ui.Q2IType
@@ -201,7 +201,7 @@ fun SelectMark(selected: Boolean) {
 fun RowMenu(e: FileEntry, s: FilesUiState, vm: FilesViewModel) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton({ open = true }, Modifier.size(48.dp)) { Icon(Icons.Filled.MoreVert, "More for ${e.name}", tint = Q2IColors.textDim) }
+        dev.q2i.ui.IconAction(Icons.Filled.MoreVert, "More for ${e.name}", tint = Q2IColors.textDim) { open = true }
         DropdownMenu(open, { open = false }, containerColor = Q2IColors.surfaceRaised) {
             val modify = FilePaths.modifyRefusal(e.path)
             val parent = FilePaths.parent(e.path)
@@ -264,7 +264,7 @@ fun TrashList(items: List<TrashEntry>, vm: FilesViewModel, busy: Boolean) {
                         style = Q2IType.numberSmall, color = Q2IColors.textDim,
                     )
                 }
-                PrimaryButton("Restore", enabled = !busy) { vm.restore(listOf(t.id)) }
+                SecondaryButton("Restore", enabled = !busy) { vm.restore(listOf(t.id)) }
                 QuietButton("Delete forever", enabled = !busy, color = Q2IColors.danger) { vm.askDeleteForever(listOf(t.id)) }
             }
         }

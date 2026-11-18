@@ -3,21 +3,16 @@ package dev.q2i.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import dev.q2i.core.EffectState
 import dev.q2i.core.Metric
 import dev.q2i.core.OptId
@@ -112,18 +107,8 @@ fun OptimizationCardRow(
 }
 
 @Composable
-private fun ExperimentalSwitch(on: Boolean, set: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = TouchTarget)
-            .toggleableSurface(on, RoundedCornerShape(Radius.row), role = Role.Switch, onValueChange = set)
-            .padding(horizontal = Space.m, vertical = Space.s),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("Show experimental optimizations", style = MaterialTheme.typography.bodyLarge)
-            Text("Changes that are not fully tested on Quest 2 yet. Each one can be undone.", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
-        }
-        Switch(on, onCheckedChange = null)
-    }
-}
+private fun ExperimentalSwitch(on: Boolean, set: (Boolean) -> Unit) = SwitchRow(
+    "Show experimental optimizations",
+    "Changes that are not fully tested on Quest 2 yet. Each one can be undone.",
+    on, set,
+)

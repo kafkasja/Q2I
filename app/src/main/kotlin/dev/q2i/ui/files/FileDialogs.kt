@@ -111,7 +111,7 @@ fun FilesDialogHost(s: FilesUiState, vm: FilesViewModel) {
             title = "Move to trash?",
             summary = "Move ${FilesViewModel.items(d.paths.size)}" + (d.bytes?.takeIf { it > 0 }?.let { " (${formatBytes(it)})" } ?: "") +
                 " to the trash? You can restore them for 7 days." + (d.appDataWarning?.let { "\n\n$it" } ?: ""),
-            confirmLabel = "Move to trash",
+            confirmLabel = "Move ${FilesViewModel.items(d.paths.size)} to trash",
             onConfirm = vm::confirmTrash,
             onDismiss = vm::dismissDialog,
             lines = d.paths.map { FilePaths.relative(it) },
@@ -119,7 +119,7 @@ fun FilesDialogHost(s: FilesUiState, vm: FilesViewModel) {
         is FilesDialog.ConfirmDeleteForever -> ConfirmDialog(
             title = if (d.all) "Empty the trash?" else "Delete forever?",
             summary = "Delete ${FilesViewModel.items(d.ids.size)} (${formatBytes(d.bytes)}) for good? This can't be undone.",
-            confirmLabel = if (d.all) "Empty trash" else "Delete forever",
+            confirmLabel = if (d.all) "Empty trash" else "Delete ${FilesViewModel.items(d.ids.size)} forever",
             onConfirm = vm::confirmDeleteForever,
             onDismiss = vm::dismissDialog,
             danger = true,

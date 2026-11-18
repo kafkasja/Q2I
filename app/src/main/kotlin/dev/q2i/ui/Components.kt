@@ -293,6 +293,29 @@ fun QuietButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = 
     ) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
 }
 
+/**
+ * An icon-only action (More, Clear, Previous, Refresh). Same hover layer and focus ring as every other surface;
+ * [description] is what a screen reader says and must name the action ("More for Beat Saber").
+ */
+@Composable
+fun IconAction(
+    icon: ImageVector,
+    description: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: Dp = SmallTarget,
+    tint: Color = Q2IColors.text,
+    background: Color = Color.Transparent,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier.size(size).clickableSurface(CircleShape, background, enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = if (enabled) tint else Q2IColors.textDim.copy(alpha = 0.5f))
+    }
+}
+
 // ---- Chips and choices ----
 
 /** A small selectable chip (filters, ranges, options). Selected = filled with the action colour. */
@@ -446,13 +469,23 @@ fun DamagedFilesNotice(files: List<String>, enabled: Boolean, onSetAside: (Strin
         for (name in files) {
             Banner(
                 Icons.Filled.Warning,
-                "A Q2I state file is damaged ($name); changes are paused. Setting it aside keeps a copy and lets Q2I start that file fresh.",
+                "Q2I can't read ${stateFileText(name)}, so changes are paused. Setting it aside keeps a copy and lets Q2I start that list fresh.",
                 Q2IColors.caution,
             ) {
                 SecondaryButton("Set aside and start fresh", enabled = enabled) { onSetAside(name) }
             }
         }
     }
+}
+
+/** What a Q2I state file holds, in words (the file name stays out of the headline). */
+fun stateFileText(name: String): String = when (name) {
+    dev.q2i.core.StateStore.SNAPSHOT -> "its record of how your apps were before Q2I"
+    dev.q2i.core.StateStore.APPLIED -> "its list of the changes it made"
+    dev.q2i.core.StateStore.OVERRIDES -> "your per-app choices"
+    dev.q2i.core.StateStore.PROFILES -> "your custom profiles"
+    dev.q2i.core.UpdateStore.CONFIG -> "its update settings"
+    else -> "one of its files ($name)"
 }
 
 @Composable
@@ -507,6 +540,10 @@ fun EmptyState(
         action?.invoke()
     }
 }
+
+/** Wide dialogs (an app's options, game settings): as wide as the content needs up to 880 dp, never wider than the panel. */
+val WideDialog: Modifier = Modifier.widthIn(max = 880.dp).padding(horizontal = Space.xl)
+val WideDialogProperties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
 
 /**
  * Confirmation that lists exactly what changes. The confirm button carries the verb and count

@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -203,9 +204,10 @@ private fun HistorySection(vm: HealthViewModel, state: HealthUiState) {
                     ActionChip(if (table) "Show chart" else "Show as table") { table = !table }
                 }
             }
-            val now = Instant.now().epochSecond
+            // The screen recomposes every 5 s with the live current; the filtered history only changes with its inputs.
+            val now = remember(state.history, state.historyRange) { Instant.now().epochSecond }
             val from = now - state.historyRange.days * 86_400
-            val pts = state.history.filter { it.epochS >= from }
+            val pts = remember(state.history, from) { state.history.filter { it.epochS >= from } }
             when {
                 pts.size < 2 -> Text(
                     "Q2I is collecting battery history. New points arrive every 15 minutes and whenever the level changes.",
@@ -301,7 +303,7 @@ private fun BackgroundSection(vm: HealthViewModel, state: HealthUiState, reconne
                     return@SectionBody
                 }
                 val rows = shown.map { o ->
-                    val name = o.packages.firstOrNull()?.let { vm.labelOf(it) } ?: "uid ${o.uid}"
+                    val name = o.packages.firstOrNull()?.let { vm.labelOf(it) } ?: "System process ${o.uid}"
                     BarRow(
                         o.uid.toString(),
                         if (o.packages.size > 1) "$name and ${o.packages.size - 1} more" else name,

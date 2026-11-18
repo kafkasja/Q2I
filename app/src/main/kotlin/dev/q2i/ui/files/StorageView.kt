@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,7 +69,7 @@ fun StorageView(u: StorageUi, s: FilesUiState, vm: FilesViewModel, list: LazyLis
             UsageRow(a.label, caption, a.total, largest, pkg = a.pkg) {
                 var open by remember { mutableStateOf(false) }
                 Box {
-                    IconButton({ open = true }, Modifier.size(48.dp)) { Icon(Icons.Filled.MoreVert, "More for ${a.label}", tint = Q2IColors.textDim) }
+                    dev.q2i.ui.IconAction(Icons.Filled.MoreVert, "More for ${a.label}", tint = Q2IColors.textDim) { open = true }
                     DropdownMenu(open, { open = false }, containerColor = Q2IColors.surfaceRaised) {
                         DropdownMenuItem({ Text("Open data folder", style = MaterialTheme.typography.bodyLarge) }, {
                             open = false; vm.openFolder(FilePaths.appRoot(AndroidRoot.DATA, a.pkg))

@@ -116,7 +116,7 @@ fun UpdatesPanel(s: UpdatesUiState, vm: UpdatesActions) {
 private fun StateChip(s: UpdatesUiState) = when {
     !s.configReadable || s.problem -> Badge("Not paused", Q2IColors.caution)
     s.config.osMode == OsUpdateMode.PAUSED -> Badge("Paused", Q2IColors.stateOn)
-    s.config.osMode == OsUpdateMode.UPDATING -> Badge("Updating", Q2IColors.action)
+    s.config.osMode == OsUpdateMode.UPDATING -> Badge("Updating", Q2IColors.caution)
     else -> Badge("Allowed", Q2IColors.textDim, outlined = true)
 }
 
@@ -241,13 +241,13 @@ fun UpdatesBanner(s: UpdatesUiState, vm: UpdatesActions) {
         UpdatesBannerCase.CHANGED -> Banner(
             Icons.Filled.Info,
             s.changes?.let { changesSummary(it) + " Details in Settings > Updates." }.orEmpty(),
-            Q2IColors.action,
+            Q2IColors.textDim,
         ) { QuietButton("OK", enabled = idle) { vm.dismissChanges() } }
         UpdatesBannerCase.REMINDER -> Banner(
             Icons.Filled.Refresh,
             "System updates have been paused for ${UpdatePolicy.pausedDays(s.config, Instant.now()) ?: 30} days. They include " +
                 "security fixes, and some apps need a newer system.",
-            Q2IColors.action,
+            Q2IColors.textDim,
         ) {
             SecondaryButton("Update now", enabled = idle) { vm.updateNow() }
             QuietButton("Remind me in 30 days", enabled = idle) { vm.snoozeReminder() }
@@ -255,12 +255,12 @@ fun UpdatesBanner(s: UpdatesUiState, vm: UpdatesActions) {
         UpdatesBannerCase.UPDATING -> Banner(
             Icons.Filled.Refresh,
             dayTime(UpdatePolicy.windowEndsAt(s.config))?.let { "System updates are allowed until $it." } ?: "System updates are allowed for now.",
-            Q2IColors.action,
+            Q2IColors.textDim,
         ) { QuietButton("Pause now", enabled = idle) { vm.pauseNow() } }
         UpdatesBannerCase.ASK -> Banner(
             Icons.Filled.Info,
             "Pause system updates? Meta installs them by itself, sometimes during a restart.",
-            Q2IColors.action,
+            Q2IColors.textDim,
         ) {
             PrimaryButton("Pause updates", enabled = idle) { vm.setOsPaused(true) }
             QuietButton("Not now", enabled = idle) { vm.dismissAsk() }

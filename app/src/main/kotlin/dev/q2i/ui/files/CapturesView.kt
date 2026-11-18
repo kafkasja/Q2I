@@ -47,10 +47,12 @@ fun CapturesView(all: List<Capture>, s: FilesUiState, vm: FilesViewModel, grid: 
     val months = remember(shown) { Captures.byMonth(shown, zone) }
     val entries = remember(months) { months.flatMap { m -> m.second.map { it.entry } } }
     Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-        val videos = all.filter { it.video }
-        val photos = all.filterNot { it.video }
+        val summary = remember(all) {
+            val (videos, photos) = all.partition { it.video }
+            "${videos.size} videos, ${formatBytes(videos.sumOf { it.entry.bytes })}. ${photos.size} photos, ${formatBytes(photos.sumOf { it.entry.bytes })}."
+        }
         Text(
-            "${videos.size} videos · ${formatBytes(videos.sumOf { it.entry.bytes })}, ${photos.size} photos · ${formatBytes(photos.sumOf { it.entry.bytes })}",
+            summary,
             style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
