@@ -281,14 +281,83 @@ class PowerGuardsTest {
     }
 
     @Test
-    fun `a radio that didn't switch off isn't recorded`() = runBlocking {
+    fun `a sent radio command stays recorded even when the radio doesn't read off, and wake leaves it alone`() = runBlocking {
         store.update { it.copy(config = PowerGuardConfig(wifiOff = true, bluetoothOff = true)) }
         dev.refuse += RadioCommands.BLUETOOTH_OFF
         val g = SleepGuard(dev, store, dev, log, clock, verifyDelayMs = 1)
         val r = g.applySleep(1, 1, ctx())
         assertFalse(r.bluetoothOff)
         assertTrue(r.wifiOff)
-        assertFalse(store.read().sleep!!.bluetoothOffByQ2i)
+        assertTrue(store.read().sleep!!.bluetoothOffByQ2i, "sent, so recorded")
+        assertTrue(g.wake().ok)
+        // Bluetooth still reads on: nothing to switch back on.
+        assertFalse(dev.commands.contains(RadioCommands.BLUETOOTH_ON))
+        assertNull(store.read().sleep)
+    }
+
+    @Test
+    fun `a headset that wakes up before a radio command keeps that radio and leaves no journal`() = runBlocking {
+        store.update { it.copy(config = PowerGuardConfig(wifiOff = true, bluetoothOff = true)) }
+        val g = SleepGuard(dev, store, dev, log, clock, verifyDelayMs = 1)
+        // Asleep for the first check only: woke up before Bluetooth's command.
+        var checks = 0
+        val r = g.applySleep(1, 1, ctx(), stillAsleep = { checks++ == 0 })
+        assertFalse(r.bluetoothOff || r.wifiOff)
+        assertFalse(dev.commands.contains(RadioCommands.BLUETOOTH_OFF))
+        assertFalse(dev.commands.contains(RadioCommands.WIFI_OFF))
+        assertNull(store.read().sleep)
+        // Asleep through Bluetooth, awake before Wi-Fi: only Bluetooth is recorded.
+        checks = 0
+        g.applySleep(2, 1, ctx(), stillAsleep = { checks++ < 2 })
+        val j = assertNotNull(store.read().sleep)
+        assertTrue(j.bluetoothOffByQ2i)
+        assertFalse(j.wifiOffByQ2i)
+        assertFalse(dev.commands.contains(RadioCommands.WIFI_OFF))
+    }
+
+    @Test
+    fun `an unknown download count counts as downloading`() {
+        assertTrue(SleepGuardPolicy.downloading(null))
+        assertTrue(SleepGuardPolicy.downloading(2))
+        assertFalse(SleepGuardPolicy.downloading(0))
+    }
+
+    @Test
+    fun `a failed keep awake start keeps its journal when the undo isn't confirmed`() = runBlocking {
+        dev.refuse += KeepAwakeCommands.ON
+        dev.refuse += KeepAwakeCommands.OFF
+        assertFalse(KeepAwake(dev, store, log, clock).start(KeepAwakeBy.USER, 1))
+        assertNotNull(store.read().keepAwake)
+        Unit
+    }
+
+    @Test
+    fun `reconcile reads the real state before sending anything`() = runBlocking {
+        val ka = KeepAwake(dev, store, log, clock)
+        assertEquals(KeepAwakeState.NONE, ka.reconcile())
+        ka.start(KeepAwakeBy.USER, 1)
+        assertEquals(KeepAwakeState.ON, ka.reconcile())
+        assertNotNull(store.read().keepAwake)
+        // A restart (or anything else) already put it back: cleared without a command.
+        dev.proximity = "DISABLED"
+        val before = dev.commands.size
+        assertEquals(KeepAwakeState.CLEARED, ka.reconcile())
+        assertNull(store.read().keepAwake)
+        assertFalse(dev.commands.drop(before).contains(KeepAwakeCommands.OFF))
+        ka.start(KeepAwakeBy.USER, 1)
+        dev.connected = false
+        assertEquals(KeepAwakeState.UNKNOWN, ka.reconcile())
+        assertNotNull(store.read().keepAwake)
+        Unit
+    }
+
+    @Test
+    fun `failed undo retries back off and are bounded`() {
+        assertEquals(2 * 60_000L, KeepAwakeRetry.delayMs(1))
+        assertEquals(4 * 60_000L, KeepAwakeRetry.delayMs(2))
+        assertEquals(15 * 60_000L, KeepAwakeRetry.delayMs(KeepAwakeRetry.MAX_ATTEMPTS))
+        assertNull(KeepAwakeRetry.delayMs(KeepAwakeRetry.MAX_ATTEMPTS + 1))
+        assertNull(KeepAwakeRetry.delayMs(0))
     }
 
     @Test

@@ -184,9 +184,20 @@ describe("other records", () => {
         expect(off.notes).toContain("Shell mode is already off.");
         expect(buildRestorePlan({ applied: {} }, dev({ shellReceivers: null }), CATS).actions).toEqual([]);
     });
-    it("performance properties note", () => {
-        const p = buildRestorePlan({ applied: { props: { "debug.b": 1, "debug.a": 2 } } }, dev(), CATS);
-        expect(p.notes).toContain("Performance properties set by Q2I (debug.a, debug.b) reset at the next headset restart.");
+    it("performance and recording properties are cleared, unknown names skipped", () => {
+        const p = buildRestorePlan(
+            { applied: { props: { "debug.oculus.gpuLevel": "1", "debug.oculus.capture.bitrate": "20000000", "debug.b; reboot": "1" } } },
+            dev(),
+            CATS,
+        );
+        expect(p.actions.map((a) => a.command)).toEqual([
+            "setprop debug.oculus.capture.bitrate ''",
+            "setprop debug.oculus.gpuLevel ''",
+        ]);
+        expect(p.warnings).toContain("Skipping an unknown property name in applied.json");
+        expect(p.notes).toContain(
+            "Performance and recording-quality properties set by Q2I (debug.oculus.capture.bitrate, debug.oculus.gpuLevel) are cleared; any that can't be cleared reset at the next headset restart.",
+        );
     });
     it("every action has a plain description", () => {
         const p = buildRestorePlan(

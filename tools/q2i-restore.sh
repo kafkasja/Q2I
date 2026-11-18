@@ -432,8 +432,8 @@ EOF_POWER
     [ "$p_bt" = 1 ] && add_action android "Bluetooth: back on" "cmd bluetooth_manager enable"
     [ "$p_wifi" = 1 ] && add_action android "Wi-Fi: back on" "cmd wifi set-wifi-enabled enabled"
     if [ "$p_saver" = 1 ]; then
-        adb_shell 30 "settings get global low_power"
-        if [ "$(printf '%s' "$ADB_OUT" | tr -d '\r\n ')" != 1 ]; then
+        # Only when the read worked: an unreadable setting is left alone.
+        if adb_shell 30 "settings get global low_power" && [ "$(printf '%s' "$ADB_OUT" | tr -d '\r\n ')" != 1 ]; then
             add_action android "battery saver: back on" "cmd power set-mode 1"
         fi
     fi
@@ -454,6 +454,20 @@ if in_file "$PKG" "$W/installed.txt"; then
     fi
 fi
 
+# ---- applied.json props: performance and recording-quality properties Q2I set (debug.oculus.*)
+# Cleared now instead of waiting for a restart. Only debug.oculus.* names with plain characters reach the shell.
+PROPS=""
+if [ -n "$APPLIED" ]; then
+    json_query props "$APPLIED" | awk 'NF' | LC_ALL=C sort >"$W/props.txt"
+    while IFS= read -r k; do
+        if ! printf '%s' "$k" | LC_ALL=C grep -Eq '^debug\.oculus\.[A-Za-z0-9_.]+$' || [ "${#k}" -gt 91 ]; then
+            warn "Skipping an unknown property name in applied.json"; continue
+        fi
+        PROPS="${PROPS:+$PROPS, }$k"
+        add_action android "property: clear $k" "setprop $k ''"
+    done <"$W/props.txt"
+fi
+
 # ---- plan
 step "Plan ($MODE)"
 COUNT=$(awk 'END { print NR }' "$PLAN")
@@ -462,10 +476,7 @@ if [ "$COUNT" -eq 0 ]; then
 else
     awk -F'\t' '{ printf "         %-48s %s\n", $1, $2 }' "$PLAN"
 fi
-if [ -n "$APPLIED" ]; then
-    PROPS=$(json_query props "$APPLIED" | awk 'NF' | paste -sd, - | sed 's/,/, /g')
-    [ -n "$PROPS" ] && info "Performance and recording-quality properties set by Q2I ($PROPS) reset at the next headset restart."
-fi
+[ -n "$PROPS" ] && info "Performance and recording-quality properties set by Q2I ($PROPS) are cleared; any that can't be cleared reset at the next headset restart."
 [ -n "$AUTO_SLEEP_NOTE" ] && info "$AUTO_SLEEP_NOTE"
 [ -n "$QUIET_NOTE" ] && info "$QUIET_NOTE"
 [ -n "$SHELL_NOTE" ] && info "$SHELL_NOTE"

@@ -129,7 +129,7 @@ const FULL: Scenario = {
         applied: {
             disabled: ["com.a", "com.g"],
             sleeping: ["com.c", "com.h", "com.f"],
-            props: { "debug.oculus.cpuLevel": "1", "debug.oculus.gpuLevel": "1" },
+            props: { "debug.oculus.cpuLevel": "1", "debug.oculus.gpuLevel": "1", "debug.oculus.capture.bitrate": "20000000", "debug.evil; reboot": "1" },
         },
         optimizations: {
             records: [
@@ -188,6 +188,8 @@ describe.skipIf(!canRun)("same plan as tools/q2i-restore.sh", () => {
         expect(web.commands).toContain("settings put global private_dns_mode opportunistic");
         expect(web.commands).toContain("pm set-permission-flags --user 0 com.good android.permission.POST_NOTIFICATIONS user-set review-required");
         expect(web.commands).toContain("pm disable dev.q2i/dev.q2i.shell.ShellStarterReceiver");
+        expect(web.commands).toContain("setprop debug.oculus.capture.bitrate ''");
+        expect(web.commands).toContain("setprop debug.oculus.cpuLevel ''");
         expect(web.commands.join("\n")).not.toMatch(/reboot|evil|EVIL/);
         expect(web.notes).toContain("Auto sleep was 15 minutes before; set it back in Settings > System > Power if you want.");
     }, 180000);

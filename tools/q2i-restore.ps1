@@ -457,6 +457,17 @@ if ($installed.ContainsKey($Pkg)) {
     }
 }
 
+# ---- applied.json props: performance and recording-quality properties Q2I set (debug.oculus.*)
+# Cleared now instead of waiting for a restart. Only debug.oculus.* names with plain characters reach the shell.
+$propNames = @()
+if ($null -ne $applied -and (Test-Has $applied 'props') -and $applied.props -is [System.Management.Automation.PSCustomObject]) {
+    foreach ($k in @($applied.props.PSObject.Properties | ForEach-Object { [string]$_.Name } | Sort-Object)) {
+        if ($k -cnotmatch '^debug\.oculus\.[A-Za-z0-9_.]+$' -or $k.Length -gt 91) { Write-Warn 'Skipping an unknown property name in applied.json'; continue }
+        $propNames += $k
+        Add-Action 'android' "property: clear $k" "setprop $k ''"
+    }
+}
+
 # ---- plan
 Write-Step "Plan ($mode)"
 if ($plan.Count -eq 0) {
@@ -464,11 +475,8 @@ if ($plan.Count -eq 0) {
 } else {
     foreach ($a in $plan) { Write-Info ("{0,-48} {1}" -f $a.Package, $a.What) }
 }
-if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.props) {
-    $props = @($applied.props.PSObject.Properties | ForEach-Object { $_.Name })
-    if ($props.Count -gt 0) {
-        Write-Info "Performance and recording-quality properties set by Q2I ($($props -join ', ')) reset at the next headset restart."
-    }
+if ($propNames.Count -gt 0) {
+    Write-Info "Performance and recording-quality properties set by Q2I ($($propNames -join ', ')) are cleared; any that can't be cleared reset at the next headset restart."
 }
 if ($autoSleepNote) { Write-Info $autoSleepNote }
 if ($quietNote) { Write-Info $quietNote }
