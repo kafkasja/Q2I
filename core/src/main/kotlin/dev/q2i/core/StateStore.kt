@@ -1,5 +1,6 @@
 package dev.q2i.core
 
+import kotlinx.serialization.KSerializer
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -9,8 +10,9 @@ import java.io.RandomAccessFile
  * On the headset [dir] is app-private (`files/state/`) and is the only copy Q2I reads: these files
  * drive privileged actions, so nothing outside the app may change them. After every write the file
  * is copied to [mirrorDir] (`/sdcard/Android/data/dev.q2i/files/state/`), where the PC scripts
- * read it. The mirror is never read back. Writes go through a temp file so a crash never leaves
- * half a file behind.
+ * read it. The mirror is never read back. Writes go through a temp file (flushed to disk before the
+ * rename) so a crash never leaves half a file behind, and each JSON file keeps a `.bak` copy of its last
+ * good version that reads fall back to. A file that can't be read even from its backup is never overwritten.
  */
 class StateStore(val dir: File, private val mirrorDir: File? = null) {
     private val snapshotFile = File(dir, SNAPSHOT)
@@ -24,42 +26,74 @@ class StateStore(val dir: File, private val mirrorDir: File? = null) {
     var lastMirrorError: String? = null
         private set
 
-    fun readSnapshot(): Snapshot? = read(snapshotFile)?.let { Json.decodeFromString(Snapshot.serializer(), it) }
+    /** Throws [StateFileDamaged] when snapshot.json and its backup are both unreadable. */
+    fun readSnapshot(): Snapshot? = when (val r = readStored(snapshotFile, Snapshot.serializer())) {
+        Stored.Missing -> null
+        is Stored.Good -> r.value
+        Stored.Damaged -> throw StateFileDamaged(snapshotFile)
+    }
 
-    fun writeSnapshot(snapshot: Snapshot) = write(snapshotFile, Json.encodeToString(Snapshot.serializer(), snapshot))
+    fun writeSnapshot(snapshot: Snapshot) = write(snapshotFile, Json.encodeToString(Snapshot.serializer(), snapshot), Snapshot.serializer())
 
-    fun readApplied(): Applied = read(appliedFile)?.let { Json.decodeFromString(Applied.serializer(), it) } ?: Applied()
+    /** Read, change and write snapshot.json as one step (no other write in between). */
+    @Synchronized
+    fun updateSnapshot(change: (Snapshot?) -> Snapshot): Snapshot = change(readSnapshot()).also(::writeSnapshot)
 
-    fun writeApplied(applied: Applied) = write(appliedFile, Json.encodeToString(Applied.serializer(), applied))
+    /** Throws [StateFileDamaged] when applied.json and its backup are both unreadable. */
+    fun readApplied(): Applied = when (val r = readStored(appliedFile, Applied.serializer())) {
+        Stored.Missing -> Applied()
+        is Stored.Good -> r.value
+        Stored.Damaged -> throw StateFileDamaged(appliedFile)
+    }
+
+    fun writeApplied(applied: Applied) = write(appliedFile, Json.encodeToString(Applied.serializer(), applied), Applied.serializer())
 
     @Synchronized
     fun updateApplied(change: (Applied) -> Applied): Applied = change(readApplied()).also(::writeApplied)
 
-    /** The user's per-package overrides. Unreadable files count as none (everything follows the profile). */
-    fun readOverrides(): Map<String, Override> = read(overridesFile)
-        ?.let { runCatching { Json.decodeFromString(OverridesFile.serializer(), it).overrides }.getOrNull() }
-        .orEmpty()
-        .filterValues { it != Override.FOLLOW_PROFILE }
+    /**
+     * The user's per-package overrides. An unreadable file (and backup) counts as none here, so screens still
+     * open; [damagedFiles] reports it, and every write is refused until it is dealt with.
+     */
+    fun readOverrides(): Map<String, Override> =
+        (readStored(overridesFile, OverridesFile.serializer()) as? Stored.Good)?.value?.overrides
+            .orEmpty()
+            .filterValues { it != Override.FOLLOW_PROFILE }
 
     fun writeOverrides(overrides: Map<String, Override>) = write(
         overridesFile,
         Json.encodeToString(OverridesFile.serializer(), OverridesFile(overrides = overrides.filterValues { it != Override.FOLLOW_PROFILE }.toSortedMap())),
+        OverridesFile.serializer(),
     )
 
     @Synchronized
-    fun updateOverrides(change: (Map<String, Override>) -> Map<String, Override>): Map<String, Override> =
-        change(readOverrides()).also(::writeOverrides)
+    fun updateOverrides(change: (Map<String, Override>) -> Map<String, Override>): Map<String, Override> {
+        if (readStored(overridesFile, OverridesFile.serializer()) == Stored.Damaged) throw StateFileDamaged(overridesFile)
+        return change(readOverrides()).also(::writeOverrides)
+    }
 
-    fun readProfiles(): List<CustomProfile> = read(profilesFile)
-        ?.let { runCatching { Json.decodeFromString(ProfilesFile.serializer(), it).profiles }.getOrNull() }
-        .orEmpty()
+    fun readProfiles(): List<CustomProfile> =
+        (readStored(profilesFile, ProfilesFile.serializer()) as? Stored.Good)?.value?.profiles.orEmpty()
 
     fun writeProfiles(profiles: List<CustomProfile>) =
-        write(profilesFile, Json.encodeToString(ProfilesFile.serializer(), ProfilesFile(profiles = profiles)))
+        write(profilesFile, Json.encodeToString(ProfilesFile.serializer(), ProfilesFile(profiles = profiles)), ProfilesFile.serializer())
 
     @Synchronized
-    fun updateProfiles(change: (List<CustomProfile>) -> List<CustomProfile>): List<CustomProfile> =
-        change(readProfiles()).also(::writeProfiles)
+    fun updateProfiles(change: (List<CustomProfile>) -> List<CustomProfile>): List<CustomProfile> {
+        if (readStored(profilesFile, ProfilesFile.serializer()) == Stored.Damaged) throw StateFileDamaged(profilesFile)
+        return change(readProfiles()).also(::writeProfiles)
+    }
+
+    /**
+     * State files that exist but can't be read, even from their backup. Q2I must not change the headset while
+     * snapshot.json, applied.json or overrides.json is listed here: it could no longer undo or respect what it did.
+     */
+    fun damagedFiles(): List<String> = listOfNotNull(
+        SNAPSHOT.takeIf { readStored(snapshotFile, Snapshot.serializer()) == Stored.Damaged },
+        APPLIED.takeIf { readStored(appliedFile, Applied.serializer()) == Stored.Damaged },
+        OVERRIDES.takeIf { readStored(overridesFile, OverridesFile.serializer()) == Stored.Damaged },
+        PROFILES.takeIf { readStored(profilesFile, ProfilesFile.serializer()) == Stored.Damaged },
+    )
 
     /**
      * One-time move from the old shared-storage location: copies the state files from [old] when
@@ -86,29 +120,18 @@ class StateStore(val dir: File, private val mirrorDir: File? = null) {
         lastMirrorError = runCatching {
             FILES.forEach { name ->
                 val f = File(dir, name)
-                if (f.isFile) atomicWrite(m, File(m, name), f.readText())
+                if (f.isFile) writeAtomically(m, File(m, name), f.readText())
             }
         }.exceptionOrNull()?.let { "Could not copy Q2I's state for PC scripts: ${it.message}" }
     }
 
-    private fun read(file: File): String? = file.takeIf { it.isFile }?.readText()
-
+    /** Refuses ([StateFileDamaged]) to replace a file that can't be read and has no good backup. */
     @Synchronized
-    private fun write(file: File, text: String) {
-        atomicWrite(dir, file, text)
+    private fun <T> write(file: File, text: String, s: KSerializer<T>) {
+        writeStored(dir, file, text, s)
         val m = mirrorDir ?: return
-        lastMirrorError = runCatching { atomicWrite(m, File(m, file.name), text) }
+        lastMirrorError = runCatching { writeAtomically(m, File(m, file.name), text) }
             .exceptionOrNull()?.let { "Could not copy ${file.name} for PC scripts: ${it.message}" }
-    }
-
-    private fun atomicWrite(dir: File, file: File, text: String) {
-        dir.mkdirs()
-        val tmp = File(dir, file.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            check(tmp.renameTo(file)) { "Could not write $file" }
-        }
     }
 
     companion object {
@@ -222,15 +245,7 @@ class ActionLog(
     }
 
     /** Writes through a temp file so a crash never leaves half a log behind. */
-    private fun replace(target: File, text: String) {
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, target.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            check(tmp.renameTo(target)) { "Could not write $target" }
-        }
-    }
+    private fun replace(target: File, text: String) = writeAtomically(target.absoluteFile.parentFile, target, text)
 
     companion object {
         const val MAX_LINES = 2_000

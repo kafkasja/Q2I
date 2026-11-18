@@ -173,10 +173,13 @@ class PerfEngine(
         Commands.requireValid(pkg)
         val game = health.readPerf().games[pkg]?.props().orEmpty()
         if (game.isEmpty()) return emptyList()
+        // A previous game's props that were not put back yet stay on the list, so restoreGlobal still undoes them.
+        val pending = gameProps ?: health.readPerf().session?.props?.mapNotNull { PerfProp.byKey(it) }?.toSet().orEmpty()
+        val touched = pending + game.keys
         // Recorded before the first setprop: a crash half-way still leaves a record of every prop that may have changed.
-        health.updatePerf { it.copy(session = GameSessionRecord(pkg, game.keys.map { p -> p.key }, clock.instant().toString())) }
+        health.updatePerf { it.copy(session = GameSessionRecord(pkg, touched.map { p -> p.key }, clock.instant().toString())) }
+        gameProps = touched
         val results = game.map { (p, v) -> set(p, v, null) }
-        gameProps = game.keys
         log("Game settings for $pkg: ${results.count { it.ok }} of ${results.size} set", LogBy.user, results.all { it.ok })
         return results
     }

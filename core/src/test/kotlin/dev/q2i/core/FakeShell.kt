@@ -9,6 +9,12 @@ class FakeShell(states: Map<String, PackageState> = emptyMap()) : Shell {
     var roundTrips = 0
     var processes = listOf<String>()
     val failOn = mutableSetOf<String>()
+    /** Commands (by prefix) that exit 0 but change nothing, as a package manager that ignores the request. */
+    val ignoreOn = mutableSetOf<String>()
+    /** Commands (by prefix) that take effect but then report a timeout (exit -1), as the bridge does. */
+    val timeoutAfter = mutableSetOf<String>()
+    /** pm prints "Package x new state: ..." after disable / enable, as on the headset. */
+    var pmPrintsState = true
 
     override suspend fun run(cmd: String): ShellResult {
         roundTrips++
@@ -33,14 +39,21 @@ class FakeShell(states: Map<String, PackageState> = emptyMap()) : Shell {
     private fun one(cmd: String): ShellResult {
         commands += cmd
         if (failOn.any { cmd.startsWith(it) }) return ShellResult(1, "", "Error: failed")
+        if (ignoreOn.any { cmd.startsWith(it) }) return ShellResult(0, "")
+        if (timeoutAfter.any { cmd.startsWith(it) }) {
+            timeoutAfter.removeAll { cmd.startsWith(it) }
+            one(cmd)
+            commands.removeAt(commands.lastIndex)
+            return ShellResult(-1, "", "The headset didn't answer in time")
+        }
         val a = cmd.split(" ")
         fun pkgState(p: String) = state[p]
         return when {
             cmd == Commands.LIST_DISABLED ->
                 ShellResult(0, state.filterValues { !it.enabled }.keys.sorted().joinToString("\n") { "package:$it" })
             cmd == Commands.LIST_PROCESSES -> ShellResult(0, (listOf("NAME") + processes).joinToString("\n"))
-            cmd.startsWith("pm disable-user") -> update(a.last()) { it.copy(enabled = false) }
-            cmd.startsWith("pm enable") -> update(a.last()) { it.copy(enabled = true) }
+            cmd.startsWith("pm disable-user") -> update(a.last()) { it.copy(enabled = false) }.withState(a.last(), "disabled-user")
+            cmd.startsWith("pm enable") -> update(a.last()) { it.copy(enabled = true) }.withState(a.last(), "enabled")
             cmd.startsWith("echo '") -> ShellResult(0, cmd.removePrefix("echo '").removeSuffix("'") + "\n")
             cmd == Commands.GET_ALL_BUCKETS ->
                 ShellResult(0, state.filterValues { it.bucket != null }.entries.joinToString("\n") { "${it.key}: ${it.value.bucket}" })
@@ -62,6 +75,9 @@ class FakeShell(states: Map<String, PackageState> = emptyMap()) : Shell {
         state[pkg] = f(s)
         return ShellResult(0, "")
     }
+
+    private fun ShellResult.withState(pkg: String, state: String) =
+        if (exitCode == 0 && pmPrintsState) copy(stdout = "Package $pkg new state: $state\n") else this
 
     private fun missing(pkg: String) =
         ShellResult(255, "\nException occurred while executing: Unknown package: $pkg\n")

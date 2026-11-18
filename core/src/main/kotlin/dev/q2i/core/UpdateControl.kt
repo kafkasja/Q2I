@@ -70,19 +70,27 @@ class UpdateStore(val dir: File, private val mirrorDir: File? = null) {
     var lastMirrorError: String? = null
         private set
 
-    /** Null when the file exists but can't be parsed (the caller decides; nothing is renamed). */
+    /** Null when the file and its `.bak` copy both exist-but-can't-be-parsed (the caller decides; nothing is renamed). */
     @Synchronized
-    fun readConfigOrNull(): UpdatesConfig? =
-        if (!configFile.isFile) UpdatesConfig() else parse(configFile, UpdatesConfig.serializer())
+    fun readConfigOrNull(): UpdatesConfig? = when (val r = readStored(configFile, UpdatesConfig.serializer())) {
+        Stored.Missing -> UpdatesConfig()
+        is Stored.Good -> r.value
+        Stored.Damaged -> null
+    }
 
     /** Unreadable counts as OFF: Q2I never blocks updates on a guess. */
     fun readConfig(): UpdatesConfig = readConfigOrNull() ?: UpdatesConfig()
 
+    /**
+     * Throws [StateFileDamaged] instead of writing when updates.json can't be read: overwriting it would lose
+     * the recorded original state of Meta's installer components.
+     */
     @Synchronized
     fun updateConfig(change: (UpdatesConfig) -> UpdatesConfig): UpdatesConfig {
-        val next = change(readConfig())
+        val current = readConfigOrNull() ?: throw StateFileDamaged(configFile)
+        val next = change(current)
         val text = Json.encodeToString(UpdatesConfig.serializer(), next)
-        writeAtomically(dir, configFile, text)
+        writeStored(dir, configFile, text, UpdatesConfig.serializer())
         mirrorDir?.let { m ->
             lastMirrorError = runCatching { writeAtomically(m, File(m, CONFIG), text) }
                 .exceptionOrNull()?.let { "Could not copy $CONFIG for PC scripts: ${it.message}" }
@@ -426,7 +434,11 @@ class UpdateControl(
         OptResult(ok, if (ok) "Automatic app updates are off" else detail, rec)
     }
 
-    /** Puts every recorded component back to its original state; forgets the ones that worked. */
+    /**
+     * Puts every recorded component back to its original state and forgets the ones that worked. App updates count
+     * as not paused afterwards even when some failed (that is what the user asked for, and drift must not switch the
+     * restored ones off again); the failed ones stay recorded so a later resume or Restore everything retries them.
+     */
     suspend fun resumeAppUpdates(by: LogBy = LogBy.user): OptResult = guarded("Turn app updates back on") {
         val recorded = store.readConfig().components
         val results = recorded.map { (comp, orig) ->
@@ -437,7 +449,7 @@ class UpdateControl(
         }
         val done = results.filter { it.second }.map { it.first }.toSet()
         val ok = done.size == results.size
-        store.updateConfig { c -> c.copy(appUpdatesPaused = !ok && c.appUpdatesPaused, components = c.components - done) }
+        store.updateConfig { c -> c.copy(appUpdatesPaused = false, components = c.components - done) }
         if (ok) {
             health.readOptimizations().current(OptId.AUTO_UPDATE_APPS)?.takeIf { it.status == RecordStatus.APPLIED }
                 ?.let { health.append(it.copy(status = RecordStatus.REVERTED, revertedAt = now().toString())) }
@@ -449,15 +461,22 @@ class UpdateControl(
         OptResult(ok, if (ok) "Automatic app updates are on" else "Some parts could not be turned back on. See Activity.", null)
     }
 
-    /** Components Meta switched back on while app updates are paused (empty when not paused or unreadable). */
+    /**
+     * Components Meta switched back on while app updates are paused (empty when not paused or unreadable). Only
+     * components with a recorded original state count: Q2I never disables one it could not put back.
+     */
     suspend fun appUpdateDrift(): List<String> {
-        if (!store.readConfig().appUpdatesPaused) return emptyList()
+        val c = store.readConfig()
+        if (!c.appUpdatesPaused) return emptyList()
         val s = readAppUpdates() ?: return emptyList()
-        return UpdateCommands.OCMS_AUTO_UPDATE.filter { s.components[it] != ComponentState.DISABLED }
+        return UpdateCommands.OCMS_AUTO_UPDATE.filter { it in c.components && s.components[it] != ComponentState.DISABLED }
     }
 
+    /** Disables [items] again; only components still recorded in updates.json (so undo can put them back). */
     suspend fun reapplyAppUpdates(items: List<String>, by: LogBy): OptResult = guarded("Re-apply app update pause") {
-        val failed = items.filter { runShell(UpdateCommands.disable(it))?.ok != true }
+        val c = store.readConfig()
+        if (!c.appUpdatesPaused) return@guarded OptResult(true, "App updates aren't paused", null)
+        val failed = items.filter { it in c.components }.filter { runShell(UpdateCommands.disable(it))?.ok != true }
         debloat.log(
             LogKind.drift, UpdateCommands.OCMS,
             "Meta switched automatic app updates back on; " + if (failed.isEmpty()) "turned them off again" else "could not turn them all off",

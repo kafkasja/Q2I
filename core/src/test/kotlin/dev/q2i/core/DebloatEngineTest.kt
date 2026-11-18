@@ -157,7 +157,7 @@ class DebloatEngineTest {
     @Test fun restoreAllReplaysSnapshot() = runBlocking {
         shell.state["com.oculus.store"] = PackageState(true, 20, "allow")
         engine.apply(engine.planProfile(Profile.MINIMAL, installed), LogBy.profile)
-        val results = engine.restoreAll()
+        val results = engine.restoreAll(null)
         assertTrue(results.all { it.ok })
         assertEquals(PackageState(true, 20, "allow"), shell.state["com.oculus.store"])
         assertEquals(PackageState(true, 40, "default"), shell.state["com.oculus.explore"])
@@ -255,7 +255,7 @@ class DebloatEngineTest {
             "com.oculus.vrshell" to PackageState(false, Buckets.RESTRICTED, "ignore"),
             "com.oculus.metrics" to PackageState(false, 40, "default"),
         )
-        val results = engine.restoreAll()
+        val results = engine.restoreAll(null)
         assertTrue(results.all { it.ok })
         assertTrue(shell.commands.none { it == "pm disable-user --user 0 com.oculus.vrshell" })
         assertTrue(shell.commands.none { it.startsWith("am set-standby-bucket com.oculus.vrshell restricted") })

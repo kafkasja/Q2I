@@ -623,6 +623,8 @@ class OptimizationEngine(
         if (changes.isEmpty()) {
             return@guarded OptResult(false, refused.ifEmpty { listOf("No apps selected") }.joinToString("; "), null)
         }
+        // Recording the sleep replaces the user's own choice for these apps; remembered so undo can put it back.
+        val choicesBefore = debloat.overrides()
         val result = debloat.apply(Plan(changes, recordOverrides = true), LogBy.user)
         if (result.error != null) return@guarded OptResult(false, result.error, null)
         val slept = result.steps.filter { it.ok }.map { it.change.pkg }
@@ -633,6 +635,8 @@ class OptimizationEngine(
             OptimizationRecord(
                 OptId.SLEEP_BACKGROUND, RecordStatus.APPLIED, prev?.appliedAt ?: now(),
                 packages = (prev?.packages.orEmpty() + slept).distinct(), before = prev?.before ?: baseline,
+                // The first recorded choice wins: a later run sees Q2I's own "sleep" choice, not the user's.
+                overridesBefore = choicesBefore.filterKeys { it in slept } + prev?.overridesBefore.orEmpty(),
             ),
         )
         val msg = "Put ${plural(slept.size, "app")} to sleep" + if (failed.isEmpty()) "" else ". Not changed: ${failed.joinToString("; ")}"
@@ -641,7 +645,8 @@ class OptimizationEngine(
 
     /**
      * Wakes every package of the current record (original bucket and background mode, DebloatEngine logic).
-     * Woken packages follow the profile again, as before the optimization; no "keep on" choice is recorded.
+     * Woken packages go back to the user's own choice from before the optimization, or else follow the profile
+     * again; no "keep on" choice is recorded.
      */
     suspend fun undoSleepBackground(): OptResult = guarded("Wake up") {
         val rec = health.readOptimizations().current(OptId.SLEEP_BACKGROUND)?.takeIf { it.status == RecordStatus.APPLIED }
@@ -653,9 +658,14 @@ class OptimizationEngine(
         val result = debloat.apply(Plan(changes, followProfileAfter = true), LogBy.user)
         if (result.error != null) return@guarded OptResult(false, result.error, null)
         val woken = result.steps.filter { it.ok }.map { it.change.pkg }.toSet()
+        for (pkg in woken) {
+            val o = rec.overridesBefore[pkg] ?: continue
+            val userApp = !DebloatEngine.isMetaPackage(pkg) && !Protection.isHardProtected(pkg)
+            debloat.setOverride(pkg, o, userApp)
+        }
         val remaining = rec.packages.filterNot { it in woken }
         val out = if (remaining.isEmpty()) health.append(rec.copy(status = RecordStatus.REVERTED, revertedAt = now()))
-        else health.append(rec.copy(packages = remaining))
+        else health.append(rec.copy(packages = remaining, overridesBefore = rec.overridesBefore.filterKeys { it in remaining }))
         val failed = result.steps.filterNot { it.ok }.map { "${it.change.label}: ${it.message}" }
         OptResult(remaining.isEmpty(), "Woke up ${plural(woken.size, "app")}" + if (failed.isEmpty()) "" else ". Not changed: ${failed.joinToString("; ")}", out)
     }

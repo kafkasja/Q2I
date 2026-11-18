@@ -1,5 +1,8 @@
 package dev.q2i.core
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Clock
 
 enum class ChangeKind { DISABLE, ENABLE, SLEEP, WAKE }
@@ -67,6 +70,12 @@ class DebloatEngine(
      */
     private val isUserApp: (String) -> Boolean = { false },
 ) {
+    /**
+     * One snapshot/apply/restore/drift action at a time: each reads snapshot.json and applied.json, runs shell
+     * commands and writes them back, so two at once could lose a recorded original state.
+     */
+    private val lock = Mutex()
+
     private fun label(pkg: String) = catalog?.get(pkg)?.label ?: pkg
 
     /** A user app that may be deep-slept without a catalog entry. */
@@ -246,7 +255,8 @@ class DebloatEngine(
     fun refusal(c: Change): String? {
         if (c.kind == ChangeKind.ENABLE || c.kind == ChangeKind.WAKE) return null
         if (Protection.isHardProtected(c.pkg)) return PROTECTED
-        if (c.kind == ChangeKind.SLEEP && sleepableUserApp(c.pkg)) return null
+        // A catalog entry always wins: the user-app allowance only covers apps the catalog doesn't list.
+        if (c.kind == ChangeKind.SLEEP && sleepableUserApp(c.pkg) && catalog?.get(c.pkg) == null) return null
         val cat = catalog ?: return NO_CATALOG
         return when {
             cat.isProtected(c.pkg) -> PROTECTED
@@ -262,15 +272,27 @@ class DebloatEngine(
      * Runs [plan] step by step. [progress] is called before each step with (1-based step number, total),
      * so a screen can show "Applying 7 of 23…".
      */
-    suspend fun apply(plan: Plan, by: LogBy, progress: (step: Int, total: Int) -> Unit = { _, _ -> }): ApplyResult {
+    suspend fun apply(plan: Plan, by: LogBy, progress: (step: Int, total: Int) -> Unit = { _, _ -> }): ApplyResult =
+        lock.withLock { applyLocked(plan, by, progress) }
+
+    private suspend fun applyLocked(plan: Plan, by: LogBy, progress: (step: Int, total: Int) -> Unit = { _, _ -> }): ApplyResult {
         if (plan.isEmpty) return ApplyResult(emptyList())
-        try {
-            ensureSnapshot(plan.changes.map { it.pkg }.toSet())
-        } catch (e: ShellFailure) {
+        // Nothing runs while Q2I couldn't record (or later undo, or respect) what it does.
+        val damaged = store.damagedFiles().filter { it in CRITICAL_FILES }
+        if (damaged.isNotEmpty()) {
+            val msg = "Nothing changed: ${damaged.joinToString()} could not be read"
+            log(LogKind.error, null, msg, by, false)
+            return ApplyResult(emptyList(), msg)
+        }
+        val snapshot = try {
+            ensureSnapshotLocked(plan.changes.map { it.pkg }.toSet())
+            store.readSnapshot()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             log(LogKind.error, null, "Nothing changed: could not take a snapshot first (${e.message})", by, false)
             return ApplyResult(emptyList(), "Could not take a snapshot first: ${e.message}")
         }
-        val snapshot = store.readSnapshot()
         // A profile or drift plan can be older than the user's latest choice for an app; it must never undo that choice.
         val overrides = if (plan.recordOverrides || plan.followProfileAfter) emptyMap() else store.readOverrides()
         val total = plan.changes.size
@@ -313,6 +335,13 @@ class DebloatEngine(
         if (store.readOverrides().containsKey(pkg)) store.updateOverrides { it - pkg }
     }
 
+    /**
+     * Runs one change and records it in applied.json. A change that turns something off is recorded before the
+     * command runs (so a crash right after it still leaves a record to undo); if recording fails, nothing runs.
+     * Afterwards the result is checked against the headset: pm's "new state:" line (or a fresh read) for
+     * disable/enable, and a fresh read whenever the command failed or timed out, so what is recorded is what
+     * actually happened.
+     */
     private suspend fun execute(c: Change, original: PackageState?, by: LogBy): StepResult {
         val cmds = when (c.kind) {
             ChangeKind.DISABLE -> listOf(Commands.disable(c.pkg))
@@ -323,18 +352,119 @@ class DebloatEngine(
             )
             ChangeKind.WAKE -> wakeCommands(c.pkg, original, by)
         }
-        // One round trip per step; `&&` stops at the first failing command, as running them one by one did.
-        val r = shell.run(Commands.allOf(cmds))
-        if (!r.ok) return StepResult(c, false, r.message.ifBlank { "Command failed (exit ${r.exitCode})" })
-        store.updateApplied { a ->
-            when (c.kind) {
-                ChangeKind.DISABLE -> a.copy(disabled = (a.disabled + c.pkg).distinct())
-                ChangeKind.ENABLE -> a.copy(disabled = a.disabled - c.pkg)
-                ChangeKind.SLEEP -> a.copy(sleeping = (a.sleeping + c.pkg).distinct())
-                ChangeKind.WAKE -> a.copy(sleeping = a.sleeping - c.pkg)
+        val forward = c.kind == ChangeKind.DISABLE || c.kind == ChangeKind.SLEEP
+        if (forward) {
+            try {
+                record(c.pkg, c.kind, true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return StepResult(c, false, "Not changed: Q2I could not record it first (${e.message})")
             }
         }
-        return StepResult(c, true, "Done")
+        // One round trip per step; `&&` stops at the first failing command, as running them one by one did.
+        val r = runOrNull(Commands.allOf(cmds))
+        val outcome = when {
+            r != null && r.ok && (c.kind == ChangeKind.DISABLE || c.kind == ChangeKind.ENABLE) -> verifyEnabled(c, r.stdout)
+            r != null && r.ok -> Outcome.DONE
+            else -> outcomeAfterFailure(c)
+        }
+        val failure = when {
+            r == null -> "The connection to the headset was lost"
+            r.message.isNotBlank() -> r.message
+            else -> "Command failed (exit ${r.exitCode})"
+        }
+        return try {
+            when (outcome) {
+                Outcome.DONE -> {
+                    if (!forward) record(c.pkg, c.kind, true)
+                    StepResult(c, true, if (r?.ok == true) "Done" else "Done (confirmed on the headset after: $failure)")
+                }
+                // Forward change half done: it stays recorded, so Restore and Undo put it back.
+                Outcome.PARTLY -> StepResult(c, false, failure)
+                Outcome.NOT_DONE -> {
+                    if (forward) record(c.pkg, c.kind, false)
+                    StepResult(c, false, if (r?.ok == true) "The headset did not take the change" else failure)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            StepResult(c, false, "Changed on the headset, but Q2I could not record it: ${e.message}")
+        }
+    }
+
+    private enum class Outcome { DONE, PARTLY, NOT_DONE }
+
+    /** For [on], records that [kind] took effect on [pkg] in applied.json; otherwise takes that record back. */
+    private fun record(pkg: String, kind: ChangeKind, on: Boolean) {
+        val listOfDisabled = kind == ChangeKind.DISABLE || kind == ChangeKind.ENABLE
+        val add = on == (kind == ChangeKind.DISABLE || kind == ChangeKind.SLEEP)
+        store.updateApplied { a ->
+            if (listOfDisabled) a.copy(disabled = if (add) (a.disabled + pkg).distinct() else a.disabled - pkg)
+            else a.copy(sleeping = if (add) (a.sleeping + pkg).distinct() else a.sleeping - pkg)
+        }
+    }
+
+    /** Disable/enable exited 0: pm's "new state:" line decides; without one, the disabled list is read again. */
+    private suspend fun verifyEnabled(c: Change, stdout: String): Outcome {
+        val wantDisabled = c.kind == ChangeKind.DISABLE
+        val state = NEW_STATE.find(stdout)?.groupValues?.get(1)
+        // Exit 0 and nothing to check against: trust the exit code, as before.
+        val disabledNow = state?.startsWith("disabled") ?: isDisabledNow(c.pkg) ?: return Outcome.DONE
+        return if (disabledNow == wantDisabled) Outcome.DONE else Outcome.NOT_DONE
+    }
+
+    /** The command failed or timed out: reads the package again and reports what actually happened. */
+    private suspend fun outcomeAfterFailure(c: Change): Outcome = when (c.kind) {
+        ChangeKind.DISABLE, ChangeKind.ENABLE -> {
+            val disabledNow = isDisabledNow(c.pkg)
+            when {
+                // Unknown: a disable may have happened, so it stays recorded; an enable stays undone.
+                disabledNow == null -> if (c.kind == ChangeKind.DISABLE) Outcome.PARTLY else Outcome.NOT_DONE
+                disabledNow == (c.kind == ChangeKind.DISABLE) -> Outcome.DONE
+                else -> Outcome.NOT_DONE
+            }
+        }
+        ChangeKind.SLEEP, ChangeKind.WAKE -> {
+            val s = readStateOrNull(c.pkg)
+            val restricted = s?.bucket == Buckets.RESTRICTED
+            val ignored = s?.runAnyInBackground == "ignore"
+            when {
+                s == null -> if (c.kind == ChangeKind.SLEEP) Outcome.PARTLY else Outcome.NOT_DONE
+                c.kind == ChangeKind.SLEEP && restricted && ignored -> Outcome.DONE
+                c.kind == ChangeKind.SLEEP && (restricted || ignored) -> Outcome.PARTLY
+                c.kind == ChangeKind.SLEEP -> Outcome.NOT_DONE
+                !restricted && !ignored -> Outcome.DONE
+                else -> Outcome.NOT_DONE
+            }
+        }
+    }
+
+    /** Null when the shell could not answer. */
+    private suspend fun isDisabledNow(pkg: String): Boolean? = try {
+        pkg in disabledPackages()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    private suspend fun readStateOrNull(pkg: String): PackageState? = try {
+        readStates(listOf(pkg), emptySet())[pkg]
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Runs [cmd]; null when the shell threw (lost connection) instead of returning a result. */
+    private suspend fun runOrNull(cmd: String): ShellResult? = try {
+        shell.run(cmd)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** Wake = put back the original bucket and background mode. */
@@ -357,64 +487,114 @@ class DebloatEngine(
     /** True when Q2I must never turn [pkg] off ([kind] DISABLE) or put it to sleep ([kind] SLEEP). */
     private fun mustStayOn(pkg: String, kind: ChangeKind): Boolean = when {
         Protection.isHardProtected(pkg) -> true
-        kind == ChangeKind.SLEEP && sleepableUserApp(pkg) -> false
+        kind == ChangeKind.SLEEP && sleepableUserApp(pkg) && catalog?.get(pkg) == null -> false
         else -> catalog?.isProtected(pkg) != false
     }
 
     /** Records the original state of [pkgs] not in the snapshot yet. Existing entries are never overwritten. */
-    suspend fun ensureSnapshot(pkgs: Set<String>) {
+    suspend fun ensureSnapshot(pkgs: Set<String>) = lock.withLock { ensureSnapshotLocked(pkgs) }
+
+    private suspend fun ensureSnapshotLocked(pkgs: Set<String>) {
         val existing = store.readSnapshot()
         val missing = pkgs - existing?.packages?.keys.orEmpty()
         if (missing.isEmpty()) return
         val disabled = disabledPackages()
         val states = readStates(missing, disabled)
-        val base = existing ?: Snapshot(takenAt = clock.instant().toString(), osBuild = osBuild)
-        store.writeSnapshot(base.copy(packages = base.packages + states))
+        val applied = store.readApplied()
+        val originals = states.mapValues { (pkg, s) -> originalOf(pkg, s, applied) }
+        store.updateSnapshot { cur ->
+            val base = cur ?: Snapshot(takenAt = clock.instant().toString(), osBuild = osBuild)
+            base.copy(packages = originals + base.packages) // right side wins: existing entries stay
+        }
+    }
+
+    /**
+     * What to record as the original state of [pkg], which reads as [now]. A package Q2I already changed (in
+     * applied.json, but its snapshot entry was lost) is not in its original state, so that part is recorded as
+     * the safe default instead: on, with normal background settings.
+     */
+    private fun originalOf(pkg: String, now: PackageState, applied: Applied): PackageState {
+        var o = now
+        if (pkg in applied.disabled) o = o.copy(enabled = true)
+        if (pkg in applied.sleeping) o = o.copy(bucket = null, runAnyInBackground = "default")
+        return o
     }
 
     // ---- Restoring ----
 
     /** Puts one package back exactly as the snapshot recorded it. */
-    suspend fun restoreOne(pkg: String, by: LogBy = LogBy.restore): StepResult {
-        val original = store.readSnapshot()?.packages?.get(pkg)
-        val kind = if (original?.enabled == false) ChangeKind.DISABLE else ChangeKind.ENABLE
+    suspend fun restoreOne(pkg: String, by: LogBy = LogBy.restore): StepResult = lock.withLock { restoreOneLocked(pkg, by) }
+
+    private suspend fun restoreOneLocked(pkg: String, by: LogBy): StepResult {
+        val applied = store.readApplied()
+        val changedByQ2I = pkg in applied.disabled || pkg in applied.sleeping
+        val recorded = store.readSnapshot()?.packages?.get(pkg)
+        val kind = if (recorded?.enabled == false) ChangeKind.DISABLE else ChangeKind.ENABLE
         val change = Change(pkg, label(pkg), kind, "Restored to original state", Risk.SAFE)
-        if (original == null) {
-            store.updateApplied { it.copy(disabled = it.disabled - pkg, sleeping = it.sleeping - pkg) }
+        if (recorded == null && !changedByQ2I) {
             log(LogKind.info, pkg, "Nothing to restore: Q2I never changed this package", by, true)
             return StepResult(change, true, "Q2I never changed this package")
         }
+        // Q2I changed it but its original state was lost: back on, with normal background settings.
+        val original = recorded ?: PackageState(enabled = true, bucket = null, runAnyInBackground = "default")
         // Protection is re-checked here as in apply(): an edited snapshot must not turn off the shell.
         val leaveOn = !original.enabled && mustStayOn(pkg, ChangeKind.DISABLE)
         val noSleep = mustStayOn(pkg, ChangeKind.SLEEP)
         val mode = safeMode(pkg, original.runAnyInBackground, by).let { if (noSleep && it == "ignore") "default" else it }
+        val bucket = original.bucket?.takeIf { Buckets.isSettable(it) && !(noSleep && it == Buckets.RESTRICTED) }
+            // No usable bucket recorded: a package Q2I put to sleep (or one still restricted) wakes as wakeCommands does.
+            ?: Buckets.ACTIVE.takeIf { pkg in applied.sleeping || currentBucket(pkg) == Buckets.RESTRICTED }
         val cmds = buildList {
             add(if (original.enabled || leaveOn) Commands.enable(pkg) else Commands.disable(pkg))
-            original.bucket?.takeIf { Buckets.isSettable(it) && !(noSleep && it == Buckets.RESTRICTED) }
-                ?.let { add(Commands.setBucket(pkg, it)) }
+            bucket?.let { add(Commands.setBucket(pkg, it)) }
             add(Commands.setRunAnyInBackground(pkg, mode))
         }
-        val failures = cmds.map { shell.run(it) }.filterNot { it.ok }
-        val ok = failures.isEmpty()
+        val results = cmds.map { runOrNull(it) }
+        val failure = results.firstOrNull { it?.ok != true }
+        val ok = failure == null && results.all { it != null }
         if (ok) store.updateApplied { it.copy(disabled = it.disabled - pkg, sleeping = it.sleeping - pkg) }
         val msg = when {
-            !ok -> failures.first().message
+            !ok -> failure?.message?.ifBlank { null } ?: "The connection to the headset was lost"
             leaveOn -> "Left on: protected, so Q2I never turns it off"
+            recorded == null -> "Turned back on with normal background settings (its original state was not recorded)"
             else -> "Restored to original state"
         }
         log(LogKind.restore, pkg, msg, by, ok)
         return StepResult(change, ok, msg)
     }
 
-    /** Restores every package in the snapshot and everything Q2I has applied. */
-    suspend fun restoreAll(by: LogBy = LogBy.restore): List<StepResult> {
+    private suspend fun currentBucket(pkg: String): Int? =
+        runOrNull(Commands.getBucket(pkg))?.takeIf { it.ok }?.let { Parsers.standbyBucket(it.stdout) }
+
+    /**
+     * Restores every package in the snapshot and everything Q2I has applied, then (with [perf]) the game settings:
+     * a game's settings still set on top are put back and the all-games settings are cleared. applied.json keeps
+     * the `props` that could not be cleared, so they are never forgotten while still set.
+     */
+    suspend fun restoreAll(perf: PerfEngine?, by: LogBy = LogBy.restore): List<StepResult> = lock.withLock {
         val applied = store.readApplied()
         val pkgs = (store.readSnapshot()?.packages?.keys.orEmpty() + applied.disabled + applied.sleeping).sorted()
-        val results = pkgs.map { restoreOne(it, by) }
+        val results = pkgs.map { restoreOneLocked(it, by) }
         val ok = results.all { it.ok }
-        if (ok) store.writeApplied(Applied())
+        if (ok) store.updateApplied { Applied(props = it.props) }
         log(LogKind.restore, null, "Restore everything: ${results.count { it.ok }} of ${results.size} packages restored", by, ok)
-        return results
+        if (perf != null) restoreProps(perf, by)
+        results
+    }
+
+    private suspend fun restoreProps(perf: PerfEngine, by: LogBy) {
+        try {
+            perf.restoreGlobal()
+            val cleared = perf.clearGlobal(by)
+            if (cleared.isNotEmpty()) {
+                val good = cleared.count { it.ok }
+                log(LogKind.restore, null, "Game settings: $good of ${cleared.size} back to the headset's own", by, good == cleared.size)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(LogKind.error, null, "Could not put game settings back: ${e.message}", by, false)
+        }
     }
 
     // ---- Drift ----
@@ -424,7 +604,9 @@ class DebloatEngine(
      * Packages the user chose to keep on are never reported: they are dropped from applied.json
      * instead, so nothing ever turns them off again.
      */
-    suspend fun checkDrift(): List<DriftItem> {
+    suspend fun checkDrift(): List<DriftItem> = lock.withLock { checkDriftLocked() }
+
+    private suspend fun checkDriftLocked(): List<DriftItem> {
         val applied = store.readApplied()
         val overrides = store.readOverrides()
         val disabled = disabledPackages()
@@ -451,15 +633,28 @@ class DebloatEngine(
     }
 
     /** Re-applies drifted changes, except for packages the user chose to keep on. */
-    suspend fun reapply(items: List<DriftItem>, by: LogBy = LogBy.drift): ApplyResult {
+    suspend fun reapply(items: List<DriftItem>, by: LogBy = LogBy.drift): ApplyResult = lock.withLock {
         val overrides = store.readOverrides()
         val wanted = items.filter { overrides[it.pkg] != Override.KEEP_ON }
         wanted.forEach { log(LogKind.drift, it.pkg, "${it.label} was ${it.actual}; re-applying", by, true) }
         val changes = wanted.map {
             Change(it.pkg, it.label, it.expected, "Re-applied after it was changed back", catalog?.get(it.pkg)?.risk ?: Risk.LOW, userApp = isUserApp(it.pkg))
         }
-        return apply(Plan(changes), by)
+        applyLocked(Plan(changes), by)
     }
+
+    /**
+     * False when drift found at boot should only be reported, not re-applied: without a catalog, or when the
+     * catalog was verified on a different Horizon OS version than [vrosBuild] (an update may have changed what
+     * these packages do, so the user decides).
+     */
+    fun mayAutoReapply(vrosBuild: Int?): Boolean = catalog != null && !catalog.verifiedOnOtherVersion(vrosBuild)
+
+    /** The user's own choices (anything but "follow the profile"). */
+    fun overrides(): Map<String, Override> = store.readOverrides()
+
+    /** Packages the user set a choice for themselves; BackgroundRanker never offers them for deep sleep. */
+    fun overriddenPackages(): Set<String> = overrides().keys
 
     fun log(kind: LogKind, pkg: String?, detail: String, by: LogBy, ok: Boolean) =
         store.log.append(LogEntry(clock.instant().toString(), kind, pkg, detail, by, ok))
@@ -468,6 +663,12 @@ class DebloatEngine(
         const val NO_CATALOG = "No catalog for this OS build, so Q2I will not change anything"
         const val PROTECTED = "Protected: Q2I never changes this package"
         const val STALE_PLAN = "Skipped: you changed this app since the preview"
+
+        /** State files Q2I must be able to read before it changes anything. */
+        private val CRITICAL_FILES = setOf(StateStore.SNAPSHOT, StateStore.APPLIED, StateStore.OVERRIDES)
+
+        /** pm's "Package x new state: disabled-user" line after disable / enable. */
+        private val NEW_STATE = Regex("new state: ([\\w-]+)")
 
         /** Packages per batched `cmd appops get` line (keeps the command line short). */
         const val BATCH = 40

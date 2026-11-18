@@ -18,19 +18,22 @@ data class Offender(
 object BackgroundRanker {
     const val EXEMPT_TEXT = "Meta keeps this running even in sleep, so deep sleep wouldn't help."
     const val SYSTEM_TEXT = "Part of the system."
+    const val USER_CHOICE_TEXT = "You chose a setting for this app yourself, so Q2I leaves it as you set it."
 
     /**
      * Ranks app uids (uid ≥ 10000) by CPU + keep-awake time per 24 h on battery. Uids < 10000 (system, root,
      * audioserver) are never actionable and are counted only by [systemShare]. [exempt] = idle-whitelist packages:
      * deep sleep has no effect on them. [sleepRefusal] is the caller's DebloatEngine.refusal(...) for a SLEEP change
      * (null = allowed). [foreground] = packages with foreground time in the window (the user's own games are not
-     * "background offenders"): they are excluded.
+     * "background offenders"): they are excluded. [overridden] = packages with a choice the user made in Apps:
+     * they are listed but never offered for deep sleep, so the optimization can't replace that choice.
      */
     fun rank(
         report: CheckinReport,
         exempt: Set<String>,
         sleepRefusal: (String) -> String?,
         foreground: Set<String>,
+        overridden: Set<String> = emptySet(),
         limit: Int = 8,
     ): List<Offender> {
         val hours = report.batteryHours
@@ -44,6 +47,7 @@ object BackgroundRanker {
                 pkgs.size != 1 -> null to SYSTEM_TEXT
                 pkgs[0] in exempt -> null to EXEMPT_TEXT
                 Protection.isHardProtected(pkgs[0]) -> null to SYSTEM_TEXT
+                pkgs[0] in overridden -> null to USER_CHOICE_TEXT
                 else -> sleepRefusal(pkgs[0])?.let { null to it } ?: (pkgs[0] to null)
             }
             Offender(

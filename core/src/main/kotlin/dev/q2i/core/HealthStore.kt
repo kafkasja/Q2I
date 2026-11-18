@@ -68,6 +68,8 @@ data class OptimizationRecord(
     /** Cleanups. */
     val freedBytes: Long? = null,
     val before: Baseline? = null,
+    /** SLEEP_BACKGROUND: the user's own choice for a package before Q2I slept it; undo puts it back. */
+    val overridesBefore: Map<String, Override> = emptyMap(),
 )
 
 @Serializable
