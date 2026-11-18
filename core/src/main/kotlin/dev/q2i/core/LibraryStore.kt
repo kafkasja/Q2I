@@ -28,3 +28,28 @@ class LibraryStore(val dir: File) {
     fun update(change: (LibraryFile) -> LibraryFile): LibraryFile =
         change(read()).also { writeAtomically(dir, file, Json.encodeToString(LibraryFile.serializer(), it)) }
 }
+
+/**
+ * library-cache.json in [dir]: a disposable cache, so anything wrong with it (missing, unreadable, another schema or
+ * key) just means "empty" and an unreadable file is deleted. Writes are atomic.
+ */
+class LibraryCacheStore(val dir: File) {
+    private val file = File(dir, "library-cache.json")
+
+    /** The cached entries when the file matches [key] and the current schema, else empty. */
+    @Synchronized
+    fun read(key: String): Map<String, LibraryCacheEntry> {
+        if (!file.isFile) return emptyMap()
+        val parsed = runCatching { Json.decodeFromString(LibraryCacheFile.serializer(), file.readText()) }.getOrNull()
+        if (parsed == null) {
+            file.delete()
+            return emptyMap()
+        }
+        return if (parsed.schema == LibraryCacheFile.SCHEMA && parsed.key == key) parsed.apps else emptyMap()
+    }
+
+    /** Never call from the main thread. */
+    @Synchronized
+    fun write(key: String, apps: Map<String, LibraryCacheEntry>) =
+        writeAtomically(dir, file, Json.encodeToString(LibraryCacheFile.serializer(), LibraryCacheFile(key = key, apps = apps)))
+}

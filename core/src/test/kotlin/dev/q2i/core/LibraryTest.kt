@@ -197,3 +197,83 @@ class LibraryStoreTest {
         assertEquals(LibrarySort.SIZE, f.sort)
     }
 }
+
+/** The Library visibility rule, checked against the real Quest 2 catalog. */
+class LibraryVisibilityTest {
+    private val catalog = Catalog.parse(File("../catalog/hollywood-UP1A.231005.007.A1-vros209.json").readText())
+
+    private fun listed(pkg: String) = LibraryVisibility.listed(pkg, catalog[pkg], DebloatEngine.isMetaPackage(pkg) || catalog[pkg] != null)
+
+    @Test fun setupEnvironmentAndSystemPanelsAreHidden() {
+        listOf(
+            "com.oculus.firsttimenux", "com.oculus.MiramarSetupRetail", "com.oculus.mobile_mrc_setup", "com.meta.handseducationmodule",
+            "com.oculus.nux.ota", "com.meta.environment.prod.theaterhome", "com.meta.shell.env.vista.calming", "com.meta.environment.prod.nuxd",
+            "com.oculus.panelapp.settings", "com.oculus.panelapp.library", "com.oculus.accountscenter", "com.oculus.vrprivacycheckup",
+            "com.oculus.guardiansetup", "com.android.settings",
+        ).forEach { assertFalse(listed(it), it) }
+    }
+
+    @Test fun userFacingMetaAppsStay() {
+        listOf(
+            "com.oculus.browser", "com.oculus.tv", "com.oculus.store", "com.facebook.horizon", "com.oculus.explore", "com.oculus.hzosgallery",
+            "com.oculus.horizonmediaplayer", "com.oculus.systemutilities", "com.oculus.metacam", "com.oculus.fitnesstracker",
+            "com.oculus.socialplatform", "com.oculus.remotedesktop",
+        ).forEach { assertTrue(listed(it), it) }
+    }
+
+    @Test fun everyHiddenCategoryEntryIsHiddenAndExtrasExist() {
+        catalog.entries.filter { it.category in LibraryVisibility.HIDDEN_CATEGORIES }.forEach { assertFalse(listed(it.id), it.id) }
+        // A typo in the extra list would silently stop hiding it.
+        LibraryVisibility.HIDDEN_PACKAGES.forEach { assertNotNull(catalog[it], "$it is not in the catalog") }
+    }
+
+    @Test fun uncataloguedPackages() {
+        // Games and other apps are always listed, whatever their name.
+        assertTrue(LibraryVisibility.listed("com.beatgames.beatsaber", null, false))
+        assertTrue(LibraryVisibility.listed("com.example.setupwizardgame", null, false))
+        // A Meta setup or environment package the catalog does not know yet.
+        assertFalse(LibraryVisibility.listed("com.oculus.newdevicesetup", null, true))
+        assertFalse(LibraryVisibility.listed("com.meta.shell.env.vista.sunset", null, true))
+        assertTrue(LibraryVisibility.listed("com.oculus.newmediaapp", null, true))
+    }
+}
+
+class LibraryCacheStoreTest {
+    private val dir = TestSupport.tempDir()
+    private val store = LibraryCacheStore(dir)
+    private val apps = mapOf(
+        "com.beatgames.beatsaber" to LibraryCacheEntry(1_700_000_000_000, "Beat Saber", AppKind.VR, AppSource.STORE),
+        "com.oculus.browser" to LibraryCacheEntry(5, "Browser", AppKind.PANEL, AppSource.META),
+    )
+
+    @Test fun roundTrip() {
+        store.write("v1/en-US", apps)
+        assertEquals(apps, LibraryCacheStore(dir).read("v1/en-US"))
+    }
+
+    @Test fun otherKeyOrSchemaIsEmpty() {
+        store.write("v1/en-US", apps)
+        assertEquals(emptyMap(), store.read("v2/en-US"))
+        assertEquals(emptyMap(), store.read("v1/de-DE"))
+        val f = File(dir, "library-cache.json")
+        f.writeText(f.readText().replace("\"schema\":${LibraryCacheFile.SCHEMA}", "\"schema\":${LibraryCacheFile.SCHEMA + 1}"))
+        assertEquals(emptyMap(), store.read("v1/en-US"))
+    }
+
+    @Test fun missingFileIsEmpty() = assertEquals(emptyMap(), store.read("k"))
+
+    @Test fun corruptFileIsEmptyAndDeleted() {
+        File(dir, "library-cache.json").writeText("{ \"apps\": { \"x\": { \"kind\": \"spaceship\"")
+        assertEquals(emptyMap(), store.read("k"))
+        assertFalse(File(dir, "library-cache.json").exists())
+        store.write("k", apps)
+        assertEquals(apps, store.read("k"))
+    }
+
+    @Test fun unknownKindIsCorruptNotCrash() {
+        File(dir, "library-cache.json").writeText(
+            """{"schema":${LibraryCacheFile.SCHEMA},"key":"k","apps":{"x.y":{"updatedAt":1,"label":"X","kind":"hologram","source":"meta"}}}""",
+        )
+        assertEquals(emptyMap(), store.read("k"))
+    }
+}

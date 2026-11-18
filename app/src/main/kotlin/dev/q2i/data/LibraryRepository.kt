@@ -14,11 +14,16 @@ import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.util.Log
 import dev.q2i.core.AppClassifier
-import dev.q2i.core.AppKind
-import dev.q2i.core.AppSource
+import dev.q2i.core.Catalog
 import dev.q2i.core.Commands
+import dev.q2i.core.DebloatEngine
 import dev.q2i.core.LibraryApp
+import dev.q2i.core.LibraryCacheEntry
+import dev.q2i.core.LibraryCacheStore
+import dev.q2i.core.LibraryVisibility
 import dev.q2i.core.Protection
+import dev.q2i.container
+import java.io.File
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -27,15 +32,22 @@ import java.time.Instant
  * The launchable apps for the Library, read from PackageManager (no shell needed).
  *
  * Fast part on every load: four binder calls (three activity queries and the package list). Label, kind and source
- * are cached per (package, lastUpdateTime); usage and sizes are re-read at most every [DeviceRepository.SLOW_MS]
- * unless a package changed.
+ * are cached per (package, lastUpdateTime), in memory and in library-cache.json so a cold start skips reading them;
+ * usage and sizes are re-read at most every [DeviceRepository.SLOW_MS] unless a package changed.
+ *
+ * Setup flows, environments and system panels are left out ([LibraryVisibility], using [catalog]).
  */
-class LibraryRepository(private val context: Context, private val clock: Clock) {
+class LibraryRepository(
+    private val context: Context,
+    private val clock: Clock,
+    private val catalog: () -> Catalog? = { context.container.catalog },
+    private val diskCache: LibraryCacheStore = LibraryCacheStore(File(context.cacheDir, "library")),
+) {
     private val pm = context.packageManager
 
-    private data class Static(val updatedAt: Long, val label: String, val kind: AppKind, val source: AppSource)
-
-    private val cache = HashMap<String, Static>()
+    private val cache = HashMap<String, LibraryCacheEntry>()
+    /** The key the in-memory cache was read from disk with; null until the first load. */
+    private var diskKey: String? = null
     private var lastUsed: Map<String, Instant> = emptyMap()
     private var sizes: Map<String, Long> = emptyMap()
     private var slowAt = 0L
@@ -86,12 +98,20 @@ class LibraryRepository(private val context: Context, private val clock: Clock) 
         val t1 = SystemClock.elapsedRealtime()
         if (readSlow) readSlow(hits.keys)
         val t2 = SystemClock.elapsedRealtime()
+        val fromDisk = loadDiskCache(installed[context.packageName]?.lastUpdateTime ?: 0L)
+        val t3 = SystemClock.elapsedRealtime()
+        val catalog = catalog()
         var fresh = 0
+        var left = 0
         val apps = hits.mapNotNull { (pkg, hit) ->
             val info = installed[pkg] ?: return@mapNotNull null
             val a = info.applicationInfo ?: hit.ri.activityInfo.applicationInfo
             val system = a.flags and ApplicationInfo.FLAG_SYSTEM != 0
             if (system && (hit.category == AppClassifier.CATEGORY_VR || Protection.isHardProtected(pkg))) return@mapNotNull null
+            if (!LibraryVisibility.listed(pkg, catalog?.get(pkg), system || DebloatEngine.isMetaPackage(pkg))) {
+                left++
+                return@mapNotNull null
+            }
             val known = cache[pkg]
             val s = if (known != null && known.updatedAt == info.lastUpdateTime) known else {
                 fresh++
@@ -109,10 +129,15 @@ class LibraryRepository(private val context: Context, private val clock: Clock) 
                 sizeBytes = sizes[pkg],
             )
         }
-        cache.keys.retainAll(hits.keys)
+        val listed = apps.mapTo(HashSet()) { it.pkg }
+        val dropped = cache.keys.retainAll(listed)
+        val t4 = SystemClock.elapsedRealtime()
+        if (fresh > 0 || dropped) saveDiskCache()
+        val t5 = SystemClock.elapsedRealtime()
         Log.d(
-            DeviceRepository.PERF, "library ${if (readSlow) "slow" else "fast"}: ${apps.size} apps, query ${tq - t0}+${t1 - tq} ms, " +
-                "usage+sizes ${t2 - t1} ms, labels+kinds ($fresh read) ${SystemClock.elapsedRealtime() - t2} ms",
+            DeviceRepository.PERF, "library ${if (readSlow) "slow" else "fast"}: ${apps.size} apps ($left left out), total ${t5 - t0} ms: " +
+                "query ${tq - t0}+${t1 - tq} ms, usage+sizes ${t2 - t1} ms, cache read ${t3 - t2} ms ($fromDisk from disk), " +
+                "labels+kinds ($fresh read) ${t4 - t3} ms, cache write ${t5 - t4} ms",
         )
         // Debug builds: which turned-off (pm disable-user) packages the activity queries still return.
         if (readSlow && isDebuggable()) {
@@ -120,6 +145,28 @@ class LibraryRepository(private val context: Context, private val clock: Clock) 
             Log.v(DeviceRepository.PERF, "library: ${apps.joinToString { "${it.pkg}=${it.kind}/${it.source}" }}")
         }
         return apps
+    }
+
+    /**
+     * Fills the in-memory cache from disk once per process. The key covers what labels and kinds depend on besides
+     * the package itself: Q2I's own build ([selfUpdatedAt], so a new classifier never reads old results) and the
+     * locale. Returns how many entries came from disk.
+     */
+    private fun loadDiskCache(selfUpdatedAt: Long): Int {
+        val key = "$selfUpdatedAt/${context.resources.configuration.locales.toLanguageTags()}"
+        if (diskKey == key) return 0
+        // Q2I updated in place or the locale changed: what is in memory was read under the old key.
+        if (diskKey != null) cache.clear()
+        diskKey = key
+        val read = runCatching { diskCache.read(key) }
+            .onFailure { Log.w(DeviceRepository.PERF, "Could not read the Library cache", it) }.getOrDefault(emptyMap())
+        read.forEach { (pkg, e) -> cache.putIfAbsent(pkg, e) }
+        return read.size
+    }
+
+    private fun saveDiskCache() {
+        val key = diskKey ?: return
+        runCatching { diskCache.write(key, HashMap(cache)) }.onFailure { Log.w(DeviceRepository.PERF, "Could not write the Library cache", it) }
     }
 
     private class Hit(val ri: ResolveInfo, val category: String)
@@ -143,7 +190,7 @@ class LibraryRepository(private val context: Context, private val clock: Clock) 
         return out
     }
 
-    private fun readStatic(pkg: String, a: ApplicationInfo, hit: Hit, system: Boolean, updatedAt: Long): Static {
+    private fun readStatic(pkg: String, a: ApplicationInfo, hit: Hit, system: Boolean, updatedAt: Long): LibraryCacheEntry {
         val label = runCatching { a.loadLabel(pm).toString().trim() }.getOrNull()
             ?.takeIf { it.isNotEmpty() && !Commands.isValidPackage(it) } ?: nameFromPackage(pkg)
         val categories = hit.ri.filter?.categoriesIterator()?.asSequence()?.toSet().orEmpty() + hit.category
@@ -160,7 +207,7 @@ class LibraryRepository(private val context: Context, private val clock: Clock) 
         } catch (e: PackageManager.NameNotFoundException) {
             null
         }
-        return Static(updatedAt, label, AppClassifier.kind(categories, vrMode, headTracking), AppClassifier.source(pkg, system, installer))
+        return LibraryCacheEntry(updatedAt, label, AppClassifier.kind(categories, vrMode, headTracking), AppClassifier.source(pkg, system, installer))
     }
 
     private fun readSlow(pkgs: Set<String>) {

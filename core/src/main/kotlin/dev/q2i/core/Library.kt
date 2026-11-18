@@ -7,9 +7,11 @@ import java.time.Duration
 import java.time.Instant
 
 /** VR = immersive app; PANEL = 2D app in a window. */
-enum class AppKind { VR, PANEL }
+@Serializable
+enum class AppKind { @SerialName("vr") VR, @SerialName("panel") PANEL }
 
-enum class AppSource { STORE, SIDELOADED, META }
+@Serializable
+enum class AppSource { @SerialName("store") STORE, @SerialName("sideloaded") SIDELOADED, @SerialName("meta") META }
 
 /** One launchable app as the Library shows it. Built in the app from PackageManager; pure data here. */
 data class LibraryApp(
@@ -127,6 +129,65 @@ object AppClassifier {
         isSystem || DebloatEngine.isMetaPackage(pkg) -> AppSource.META
         installer == STORE_INSTALLER -> AppSource.STORE
         else -> AppSource.SIDELOADED
+    }
+}
+
+/**
+ * Which launchable packages the Library lists. Setup flows, tutorials, home environments and system panels (Settings,
+ * Accounts Center, Meta's own library panel) have launch activities but are not something to play or open from a
+ * game library, so they are left out. User-facing Meta apps (Browser, TV, Store, Horizon Worlds, Explore, Gallery,
+ * Media Player, Files, Fitness, People) stay.
+ */
+object LibraryVisibility {
+    /** Catalog categories that never belong in the Library. */
+    val HIDDEN_CATEGORIES = setOf("setup", "environment", "system")
+
+    /** Catalog entries outside those categories that are still setup or internal tools. */
+    val HIDDEN_PACKAGES = setOf(
+        "com.oculus.MiramarSetupRetail",
+        "com.meta.environment.prod.nuxd",
+        "com.oculus.vrprivacycheckup",
+        "com.meta.automation.pauldron.vr",
+        "com.oculus.appautomation",
+        "com.oculus.cvp",
+        "com.oculus.mrds",
+        "com.meta.hpiassets",
+        "com.meta.linktabula.viewer",
+    )
+
+    /** Meta packages without a catalog entry whose name says they are setup, a tutorial or an environment. */
+    private val hiddenNameParts = listOf("setup", "nux", "tutorial", "education", ".env.", ".environment.")
+
+    /**
+     * True when [pkg] should be listed. [entry] is its catalog entry (null when the catalog lacks it or there is no
+     * catalog for this build); [meta] = the package is Meta's or part of the system image.
+     */
+    fun listed(pkg: String, entry: CatalogEntry?, meta: Boolean): Boolean = when {
+        pkg in HIDDEN_PACKAGES -> false
+        entry != null -> entry.category !in HIDDEN_CATEGORIES
+        meta -> pkg.lowercase().let { id -> hiddenNameParts.none { it in id } }
+        else -> true
+    }
+}
+
+/** One cached label + kind + source, valid while the package's lastUpdateTime is [updatedAt]. */
+@Serializable
+data class LibraryCacheEntry(val updatedAt: Long, val label: String, val kind: AppKind, val source: AppSource)
+
+/**
+ * library-cache.json: what PackageManager said about each launchable app, so a cold start does not read every label
+ * again. [key] names what the entries depend on besides the package (Q2I's own build and the locale); a different key
+ * or [schema] makes the whole file stale.
+ */
+@Serializable
+data class LibraryCacheFile(
+    val schema: Int = SCHEMA,
+    val key: String = "",
+    val apps: Map<String, LibraryCacheEntry> = emptyMap(),
+) {
+    companion object {
+        /** Bump when the cached fields or the rules that compute them change. */
+        const val SCHEMA = 1
     }
 }
 
