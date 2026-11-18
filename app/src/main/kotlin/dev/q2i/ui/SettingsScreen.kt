@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import dev.q2i.bridge.BridgeState
+import dev.q2i.core.LogBy
 import dev.q2i.core.LogKind
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
@@ -197,8 +198,11 @@ private fun changedApps(state: UiState): List<String> {
 
 @Composable
 private fun UndoAllPanel(state: UiState, updatesChanged: Boolean, onClick: () -> Unit) {
+    // Quiet mode, notification blocks and optimizations log as user-initiated info entries, so count those too.
     val changedSomething = updatesChanged || state.applied.disabled.isNotEmpty() || state.applied.sleeping.isNotEmpty() ||
-        state.log.any { it.ok && (it.kind == LogKind.disable || it.kind == LogKind.sleep) }
+        state.applied.props.isNotEmpty() ||
+        state.log.any { it.ok && (it.kind == LogKind.disable || it.kind == LogKind.sleep || it.kind == LogKind.prop ||
+            (it.kind == LogKind.info && it.by == LogBy.user)) }
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
             Column(Modifier.weight(1f)) {
