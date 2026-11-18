@@ -46,6 +46,8 @@ object PlaytimeData {
         "com.oculus.vrshell", "com.oculus.systemux", "com.android.systemui",
         "com.oculus.store", "com.oculus.avatareditor", "com.oculus.guidebook", "com.oculus.hzosgallery",
         "com.oculus.metacam", "com.oculus.systemutilities", "com.oculus.explore",
+        // Chats: Meta's messaging panel, often left open beside a game.
+        "com.oculus.socialplatform",
     )
 
     private fun countsAsPlay(pkg: String): Boolean = pkg !in NOT_PLAY && !pkg.startsWith("com.oculus.panelapp.")
@@ -84,7 +86,15 @@ object PlaytimeData {
         val events = events(context, fromDay.atStartOfDay(zone).toInstant().toEpochMilli(), now.toEpochMilli())
         val days = PlaytimeCalc.byDay(PlaytimeCalc.intervals(events, now.toEpochMilli()) { it in counted }, zone)
         // A goal check reads only today: it must not count as the daily save.
-        val merged = s.update { old -> old.merge(days, labels.filterKeys { k -> k in counted }, now, today).let { if (markSynced) it else it.copy(syncedAt = old.syncedAt) } }
+        val merged = s.update { old0 ->
+            // Apps that stopped counting as play (the list above grew) leave the history too.
+            val old = old0.copy(
+                days = old0.days.mapValues { (_, m) -> m.filterKeys(::countsAsPlay) }.filterValues { it.isNotEmpty() },
+                before = old0.before?.filterKeys(::countsAsPlay),
+                archived = old0.archived.filterKeys(::countsAsPlay),
+            )
+            old.merge(days, labels.filterKeys { k -> k in counted }, now, today).let { if (markSynced) it else it.copy(syncedAt = old.syncedAt) }
+        }
         if (!markSynced || merged.before != null) return merged
         // Once: what the headset's own records show from before Q2I's history, for the all-time totals.
         return runCatching { readBefore(context, s, counted, zone, today, now) }
