@@ -343,9 +343,12 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
 - Tip: to reach Q2I faster, open it once, then drag its icon from the app library onto the dock.
 - Quiet mode: turns on Do not disturb for games started from Q2I and puts it back afterwards. Meta's own
   pop-ups may ignore it.
-- Play time (Library > Play time): how long you played each game today, this week, per day for the last 7
-  days and per week for the last 4 weeks, and your most played games. Games started from Meta's menu count
-  too; time with the headset off your head doesn't. Each game's options show "Played 3 h 20 min this week".
+- Play time (Library > Play time): how long you played each game today, this week, in the last 2 weeks, this
+  month and in all time, your best day, per day for the last 7 days or 2 weeks, per week for the last 4 weeks,
+  and your most played games (this week, last 2 weeks, last 30 days, all time). All time also includes play
+  from before you installed Q2I, from the headset's own records (marked "about"). Games started from Meta's
+  menu count too; time with the headset off your head doesn't. Each game's options show "Played 3 h this week,
+  5 h in the last 2 weeks. 20 h in all".
   The headset only keeps the details for about a week, so Q2I saves daily totals and your history keeps
   growing. Optional daily goal with a gentle reminder (off unless you set one).
 

@@ -48,7 +48,7 @@ import java.util.Locale
 private val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 private val longFmt = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
-private enum class TopRange(val title: String) { WEEK("This week"), DAYS28("Last 4 weeks"), ALL("All saved") }
+private enum class TopRange(val title: String) { WEEK("This week"), DAYS14("Last 2 weeks"), DAYS30("Last 30 days"), ALL("All time") }
 
 /**
  * Library → Play time: how long each game was played, today, this week and over the last weeks. Counts every app in
@@ -85,7 +85,8 @@ fun PlaytimeScreen(onPlay: (String) -> Unit, onOpen: (String) -> Unit, vm: Playt
                     Text(
                         r.historyFrom?.let { "History saved since ${longFmt.format(it)}. " }.orEmpty() +
                             "The headset keeps detailed records for about a week; Q2I saves daily totals so your history keeps growing. " +
-                            "Time with the headset off your head isn't counted.",
+                            "Time with the headset off your head isn't counted." +
+                            (if (r.beforeS > 0) " Time from before Q2I comes from the headset's own app records, which can include time it sat unworn with a game open, so it is marked \"about\"." else ""),
                         style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
                     )
                 }
@@ -97,27 +98,55 @@ fun PlaytimeScreen(onPlay: (String) -> Unit, onOpen: (String) -> Unit, vm: Playt
 
 @Composable
 private fun Tiles(r: PlaytimeReport) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-        Tile(Playtime.format(r.todayS), "Today", Modifier.weight(1f))
-        Tile(Playtime.format(r.weekS), "This week (since ${dayFmt.format(r.weekStart)})", Modifier.weight(1f))
-        Tile(Playtime.format(r.avg7S), "A day on average, last 7 days", Modifier.weight(1f))
+    Column(verticalArrangement = Arrangement.spacedBy(Space.l)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+            Tile(Playtime.format(r.todayS), "Today", Modifier.weight(1f))
+            Tile(Playtime.format(r.weekS), "This week (since ${dayFmt.format(r.weekStart)})", Modifier.weight(1f))
+            Tile(Playtime.format(r.days14S), "Last 2 weeks", Modifier.weight(1f), caption = "About ${Playtime.format(r.avg14S)} a day")
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+            Tile(Playtime.format(r.monthS), "This month (since ${dayFmt.format(r.today.withDayOfMonth(1))})", Modifier.weight(1f))
+            Tile(
+                (if (r.beforeS > 0) "About " else "") + Playtime.format(r.allS), "All time", Modifier.weight(1f),
+                caption = when {
+                    r.beforeS > 0 && r.beforeFrom != null -> "Since ${longFmt.format(r.beforeFrom)}, ${Playtime.format(r.beforeS)} of it from before Q2I"
+                    r.beforeS > 0 -> "${Playtime.format(r.beforeS)} of it from before Q2I"
+                    r.historyFrom != null -> "Since ${longFmt.format(r.historyFrom)}"
+                    else -> null
+                },
+            )
+            val best = r.bestDay
+            Tile(
+                if (best != null) Playtime.format(best.totalS) else "-", "Most in one day", Modifier.weight(1f),
+                caption = best?.let { "${dayFmt.format(it.date)} · ${r.daysPlayed} ${if (r.daysPlayed == 1) "day" else "days"} played so far" },
+            )
+        }
     }
 }
 
 @Composable
 private fun DaysPanel(r: PlaytimeReport, s: PlaytimeUiState) {
     var table by rememberSaveable { mutableStateOf(false) }
+    var twoWeeks by rememberSaveable { mutableStateOf(false) }
+    val days = if (twoWeeks) r.last14 else r.last7
     Panel {
         Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
-            SectionHeader("Last 7 days", "Each bar is one day, split by game. Point at a day for details.") {
-                QuietButton(if (table) "Show as chart" else "Show as table") { table = !table }
+            SectionHeader(if (twoWeeks) "Last 2 weeks" else "Last 7 days", "Each bar is one day, split by game. Point at a day for details.") {
+                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    Choice("7 days", !twoWeeks) { twoWeeks = false }
+                    Choice("2 weeks", twoWeeks) { twoWeeks = true }
+                    QuietButton(if (table) "Show as chart" else "Show as table") { table = !table }
+                }
             }
-            val series = remember(r, s.labels) { playSeries(r.last7, s::label) }
+            val series = remember(days, s.labels) { playSeries(days, s::label) }
             when {
-                r.last7.all { it.totalS == 0L } -> Text("No play time in the last 7 days.", style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
+                days.all { it.totalS == 0L } -> Text(
+                    if (twoWeeks) "No play time in the last 2 weeks." else "No play time in the last 7 days.",
+                    style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
+                )
                 table -> ChartTable(
                     listOf("Day", "Total", "Most played"),
-                    r.last7.reversed().map { d ->
+                    days.reversed().map { d ->
                         listOf(
                             if (d.date == r.today) "Today" else dayFmt.format(d.date),
                             Playtime.format(d.totalS),
@@ -125,7 +154,7 @@ private fun DaysPanel(r: PlaytimeReport, s: PlaytimeUiState) {
                         )
                     },
                 )
-                else -> PlayDaysChart(r.last7, series, s::label)
+                else -> PlayDaysChart(days, series, s::label)
             }
         }
     }
@@ -150,7 +179,8 @@ private fun TopPanel(r: PlaytimeReport, s: PlaytimeUiState, onPlay: (String) -> 
     var range by rememberSaveable { mutableStateOf(TopRange.WEEK) }
     val list = when (range) {
         TopRange.WEEK -> r.topWeek
-        TopRange.DAYS28 -> r.top28
+        TopRange.DAYS14 -> r.top14
+        TopRange.DAYS30 -> r.top30
         TopRange.ALL -> r.topAll
     }
     Panel {
@@ -165,7 +195,12 @@ private fun TopPanel(r: PlaytimeReport, s: PlaytimeUiState, onPlay: (String) -> 
             } else {
                 val total = list.sumOf { it.second }.coerceAtLeast(1)
                 val rows = list.take(10).map { (p, sec) ->
-                    BarRow(p, s.label(p), sec / 3600.0, "${Playtime.format(sec)} · ${sec * 100 / total} % of your play time")
+                    val before = if (range == TopRange.ALL) r.beforeByPkg[p] ?: 0L else 0L
+                    BarRow(
+                        p, s.label(p), sec / 3600.0,
+                        (if (before > 0) "About " else "") + "${Playtime.format(sec)} · ${sec * 100 / total} % of your play time" +
+                            (if (before > 0) " · ${Playtime.format(before)} before Q2I" else ""),
+                    )
                 }
                 BarList(rows, "h") { row ->
                     if (row.id in s.installed) {
@@ -239,14 +274,16 @@ fun PlaytimeLine(pkg: String) {
                 val saved = PlaytimeData.store(context).read()
                 val f = PlaytimeData.sync(context, saved.labels + (pkg to (saved.labels[pkg] ?: context.container.libraryRepo.label(pkg))))
                 val today = LocalDate.now(ZoneId.systemDefault())
-                val week = Playtime.weekFor(f, pkg, today, PlaytimeViewModel.firstDayOfWeek())
-                val todayS = f.day(today)[pkg] ?: 0L
-                val all = f.days.values.sumOf { it[pkg] ?: 0L }
+                val g = Playtime.forGame(f, pkg, today, PlaytimeViewModel.firstDayOfWeek())
+                val all = (if (g.beforeS > 0) "about " else "") + Playtime.format(g.allS)
                 when {
                     f.syncedAt == null -> null
-                    all == 0L -> "Not played since Q2I started counting."
-                    else -> "Played ${Playtime.format(week)} this week" +
-                        (if (todayS > 0) ", ${Playtime.format(todayS)} today" else "") + ". ${Playtime.format(all)} in all."
+                    g.allS == 0L -> "Not played since Q2I started counting."
+                    g.days14S == 0L -> "Not played in the last 2 weeks" +
+                        (g.lastPlayed?.let { " (last on ${longFmt.format(it)})" }.orEmpty()) + ". $all in all."
+                    else -> "Played ${Playtime.format(g.weekS)} this week" +
+                        (if (g.todayS > 0) ", ${Playtime.format(g.todayS)} today" else "") +
+                        ", ${Playtime.format(g.days14S)} in the last 2 weeks. $all in all."
                 }
             }.getOrNull()
         }

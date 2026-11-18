@@ -84,7 +84,37 @@ object PlaytimeData {
         val events = events(context, fromDay.atStartOfDay(zone).toInstant().toEpochMilli(), now.toEpochMilli())
         val days = PlaytimeCalc.byDay(PlaytimeCalc.intervals(events, now.toEpochMilli()) { it in counted }, zone)
         // A goal check reads only today: it must not count as the daily save.
-        return s.update { old -> old.merge(days, labels.filterKeys { k -> k in counted }, now, today).let { if (markSynced) it else it.copy(syncedAt = old.syncedAt) } }
+        val merged = s.update { old -> old.merge(days, labels.filterKeys { k -> k in counted }, now, today).let { if (markSynced) it else it.copy(syncedAt = old.syncedAt) } }
+        if (!markSynced || merged.before != null) return merged
+        // Once: what the headset's own records show from before Q2I's history, for the all-time totals.
+        return runCatching { readBefore(context, s, counted, zone, today, now) }
+            .onFailure { Log.w("Q2I", "Play time from before Q2I not read", it) }
+            .getOrDefault(merged)
+    }
+
+    /**
+     * Android keeps yearly app totals (about two years) long after the detailed events are gone. The time each app was
+     * on screen in all yearly records, minus what the daily records show since Q2I's history starts, is the time from
+     * before. Daily records that started a little before that day are subtracted too, so the estimate errs low.
+     */
+    private fun readBefore(context: Context, s: PlaytimeStore, counted: Set<String>, zone: ZoneId, today: LocalDate, now: Instant): PlaytimeFile {
+        val usm = context.getSystemService(UsageStatsManager::class.java) ?: return s.read()
+        val since = s.read().historyFrom() ?: today
+        fun visible(interval: Int, fromMs: Long): Pair<Map<String, Long>, Long?> {
+            val out = mutableMapOf<String, Long>()
+            var first: Long? = null
+            usm.queryUsageStats(interval, fromMs, now.toEpochMilli()).orEmpty().forEach { u ->
+                if (u.packageName in counted && u.totalTimeVisible > 0) {
+                    out.merge(u.packageName, u.totalTimeVisible / 1000, Long::plus)
+                    first = minOf(first ?: u.firstTimeStamp, u.firstTimeStamp)
+                }
+            }
+            return out to first
+        }
+        val (all, first) = visible(UsageStatsManager.INTERVAL_YEARLY, 0L)
+        val (recent, _) = visible(UsageStatsManager.INTERVAL_DAILY, since.atStartOfDay(zone).toInstant().toEpochMilli())
+        val from = first?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        return s.update { it.withBefore(all, recent, counted, from) }
     }
 
     private fun events(context: Context, fromMs: Long, toMs: Long): List<PlayEvent> {

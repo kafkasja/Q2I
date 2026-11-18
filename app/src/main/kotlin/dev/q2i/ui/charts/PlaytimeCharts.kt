@@ -73,14 +73,14 @@ private fun DrawScope.segment(color: Color, x: Float, yTop: Float, w: Float, h: 
 }
 
 /**
- * Play time per day for the last 7 days, stacked by game ([series], legend above). y starts at 0 with gridlines every
+ * Play time per day (the last 7 or 14 days), stacked by game ([series], legend above). y starts at 0 with gridlines every
  * 15 min to 8 h depending on the tallest day; today's total is labelled directly; hover a day for its breakdown.
  */
 @Composable
 fun PlayDaysChart(days: List<DayPlay>, series: List<PlaySeries>, label: (String) -> String, modifier: Modifier = Modifier) {
     val tm = rememberTextMeasurer()
     var pointer by remember { mutableStateOf<Offset?>(null) }
-    val dayFmt = remember { DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH) }
+    val dayFmt = remember(days.size) { DateTimeFormatter.ofPattern(if (days.size > 7) "d/M" else "EEE", Locale.ENGLISH) }
     val tipFmt = remember { DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH) }
     val named = series.mapNotNull { it.pkg }.toSet()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

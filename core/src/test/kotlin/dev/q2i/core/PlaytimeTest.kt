@@ -159,4 +159,61 @@ class PlaytimeTest {
         s.update { it.copy(goalMinutes = 30) }
         assertEquals(30, s.read().goalMinutes)
     }
+
+    @Test fun prunedDaysStayInTheAllTimeTotal() {
+        val today = LocalDate.parse("2026-11-18")
+        val f = PlaytimeFile(days = mapOf("2025-01-01" to mapOf(game to 600L), "2026-11-17" to mapOf(game to 60L)), archived = mapOf(game to 40L))
+        val m = f.merge(emptyMap(), emptyMap(), Instant.parse("2026-11-18T12:00:00Z"), today)
+        assertFalse("2025-01-01" in m.days)
+        assertEquals(640L, m.archived[game])
+        assertEquals(700L, m.allTime()[game])
+    }
+
+    @Test fun estimateFromBeforeQ2I() {
+        val f = PlaytimeFile(days = mapOf("2026-11-15" to mapOf(game to 1000L, "com.other" to 500L)))
+        val b = f.withBefore(
+            recordedS = mapOf(game to 5000L, "com.other" to 520L, "com.notcounted" to 9000L, "com.third" to 300L),
+            recordedSinceS = mapOf(game to 1200L, "com.other" to 400L),
+            counted = setOf(game, "com.other", "com.third"),
+            from = LocalDate.parse("2026-06-22"),
+        )
+        // game: 5000 - max(1200, 1000); other: 520 - 500 = 20 s, under a minute, dropped; third: nothing since.
+        assertEquals(mapOf(game to 3800L, "com.third" to 300L), b.before)
+        assertEquals("2026-06-22", b.beforeFrom)
+        assertEquals(4800L, b.allTime()[game])
+        val none = f.withBefore(emptyMap(), emptyMap(), setOf(game), LocalDate.parse("2026-06-22"))
+        assertEquals(emptyMap(), none.before)
+        assertEquals(null, none.beforeFrom)
+    }
+
+    @Test fun twoWeeksMonthAllTimeAndBestDay() {
+        val today = LocalDate.parse("2026-11-18")
+        val f = PlaytimeFile(
+            days = mapOf(
+                "2026-11-18" to mapOf(game to 600L),
+                "2026-11-10" to mapOf(game to 1200L, "com.other" to 2400L),
+                "2026-11-04" to mapOf(game to 60L),
+                "2026-10-30" to mapOf("com.other" to 300L),
+            ),
+            before = mapOf(game to 10_000L),
+            beforeFrom = "2026-06-22",
+        )
+        val r = Playtime.report(f, today, DayOfWeek.MONDAY)
+        assertEquals(14, r.last14.size)
+        assertEquals(7, r.last7.size)
+        assertEquals(4200L, r.days14S)
+        assertEquals(300L, r.avg14S)
+        assertEquals(4260L, r.monthS)
+        assertEquals(14_560L, r.allS)
+        assertEquals(10_000L, r.beforeS)
+        assertEquals(LocalDate.parse("2026-06-22"), r.beforeFrom)
+        assertEquals(4, r.daysPlayed)
+        assertEquals(LocalDate.parse("2026-11-10"), r.bestDay?.date)
+        assertEquals(listOf("com.other" to 2400L, game to 1800L), r.top14)
+        assertEquals(listOf("com.other" to 2700L, game to 1860L), r.top30)
+        assertEquals(game to 11_860L, r.topAll.first())
+        val g = Playtime.forGame(f, game, today, DayOfWeek.MONDAY)
+        assertEquals(GamePlay(600L, 600L, 1800L, 11_860L, 10_000L, today), g)
+        assertEquals(LocalDate.parse("2026-11-10"), Playtime.forGame(f, "com.other", today, DayOfWeek.MONDAY).lastPlayed)
+    }
 }

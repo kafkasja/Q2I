@@ -109,8 +109,43 @@ data class PlaytimeFile(
     val goalMinutes: Int? = null,
     /** The day (yyyy-MM-dd) the goal reminder was last shown, so it shows once per day. */
     val remindedOn: String? = null,
+    /** Seconds per app of days older than the kept history, so the all-time total never shrinks. */
+    val archived: Map<String, Long> = emptyMap(),
+    /**
+     * Seconds per app from before Q2I started counting, from the headset's own yearly app records (read once; null =
+     * not read yet). An estimate: those records can include time with the headset off the head.
+     */
+    val before: Map<String, Long>? = null,
+    /** First day (yyyy-MM-dd) the headset's records in [before] go back to. */
+    val beforeFrom: String? = null,
 ) {
     fun day(d: LocalDate): Map<String, Long> = days[d.toString()].orEmpty()
+
+    /** Seconds per app over everything: saved days, archived days and the estimate from before Q2I. */
+    fun allTime(): Map<String, Long> {
+        val out = archived.toMutableMap()
+        days.values.forEach { m -> m.forEach { (p, s) -> out.merge(p, s, Long::plus) } }
+        before.orEmpty().forEach { (p, s) -> out.merge(p, s, Long::plus) }
+        return out.filterValues { it > 0 }
+    }
+
+    /** First saved day with play time (null = none yet). */
+    fun historyFrom(): LocalDate? = days.filterValues { it.values.any { s -> s > 0 } }.keys.minOrNull()?.let(LocalDate::parse)
+
+    /**
+     * Sets [before] once: for each app, the time the headset's records show ([recordedS], all yearly records) minus the
+     * time they show since Q2I's history starts ([recordedSinceS]) or, if larger, what Q2I counted itself. Never
+     * negative; under a minute is dropped. Only apps in [counted].
+     */
+    fun withBefore(recordedS: Map<String, Long>, recordedSinceS: Map<String, Long>, counted: Set<String>, from: LocalDate?): PlaytimeFile {
+        val mine = mutableMapOf<String, Long>()
+        days.values.forEach { m -> m.forEach { (p, s) -> mine.merge(p, s, Long::plus) } }
+        archived.forEach { (p, s) -> mine.merge(p, s, Long::plus) }
+        val est = recordedS.filterKeys { it in counted }.mapValues { (p, s) ->
+            s - maxOf(recordedSinceS[p] ?: 0L, mine[p] ?: 0L)
+        }.filterValues { it >= 60 }
+        return copy(before = est, beforeFrom = if (est.isEmpty()) null else from?.toString())
+    }
 
     /**
      * Adds freshly computed days. A day keeps the larger value per app: the first day of a read window is cut off at its
@@ -123,8 +158,11 @@ data class PlaytimeFile(
             m.forEach { (pkg, s) -> day[pkg] = maxOf(day[pkg] ?: 0L, s) }
         }
         val oldest = today.minusDays(keepDays).toString()
+        val archive = archived.toMutableMap()
+        out.filterKeys { it < oldest }.values.forEach { m -> m.forEach { (p, s) -> archive.merge(p, s, Long::plus) } }
         return copy(
             days = out.filterKeys { it >= oldest }.filterValues { it.isNotEmpty() }.toSortedMap(),
+            archived = archive,
             labels = this.labels + labels,
             syncedAt = syncedAt.toString(),
         )
@@ -159,24 +197,44 @@ data class DayPlay(val date: LocalDate, val byPkg: Map<String, Long>) {
 
 data class WeekPlay(val start: LocalDate, val totalS: Long)
 
+/** One game's totals for its options in the Library. */
+data class GamePlay(val todayS: Long, val weekS: Long, val days14S: Long, val allS: Long, val beforeS: Long, val lastPlayed: LocalDate?)
+
 data class PlaytimeReport(
     val today: LocalDate,
     val todayS: Long,
     /** Calendar week up to today, starting on the locale's first day. */
     val weekStart: LocalDate,
     val weekS: Long,
-    /** The last 7 days, oldest first, today last. */
-    val last7: List<DayPlay>,
+    /** The last 14 days, oldest first, today last. */
+    val last14: List<DayPlay>,
     /** The last 4 calendar weeks, oldest first, this week last. */
     val weeks: List<WeekPlay>,
-    /** Apps by time, most first: this calendar week, the last 28 days, and all saved history. */
+    /** Calendar month up to today. */
+    val monthS: Long,
+    /** Everything: Q2I's history, archived days and the estimate from before Q2I ([beforeS]). */
+    val allS: Long,
+    val beforeS: Long,
+    /** First day the headset's own records go back to (null = no estimate). */
+    val beforeFrom: LocalDate?,
+    /** Days with any play time in Q2I's history. */
+    val daysPlayed: Int,
+    /** The day with the most play time in Q2I's history (null = none). */
+    val bestDay: DayPlay?,
+    /** Apps by time, most first: this calendar week, the last 14 days, the last 30 days, and all time. */
     val topWeek: List<Pair<String, Long>>,
-    val top28: List<Pair<String, Long>>,
+    val top14: List<Pair<String, Long>>,
+    val top30: List<Pair<String, Long>>,
     val topAll: List<Pair<String, Long>>,
+    /** Seconds per app from before Q2I (part of [topAll]). */
+    val beforeByPkg: Map<String, Long>,
     /** First day with saved play time (null = none yet). */
     val historyFrom: LocalDate?,
 ) {
+    val last7: List<DayPlay> get() = last14.takeLast(7)
     val avg7S: Long get() = last7.sumOf { it.totalS } / 7
+    val days14S: Long get() = last14.sumOf { it.totalS }
+    val avg14S: Long get() = days14S / 14
 }
 
 object Playtime {
@@ -192,22 +250,44 @@ object Playtime {
             return out
         }
         fun ranked(m: Map<String, Long>) = m.filterValues { it > 0 }.toList().sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first })
-        val all = mutableMapOf<String, Long>()
-        file.days.values.forEach { m -> m.forEach { (p, s) -> all.merge(p, s, Long::plus) } }
+        val all = file.allTime()
         val week = range(weekStart, today)
+        val saved = file.days.map { (d, m) -> DayPlay(LocalDate.parse(d), m) }.filter { it.totalS > 0 }
         return PlaytimeReport(
             today = today,
             todayS = file.day(today).values.sum(),
             weekStart = weekStart,
             weekS = week.values.sum(),
-            last7 = (6 downTo 0).map { today.minusDays(it.toLong()) }.map { DayPlay(it, file.day(it)) },
+            last14 = (13 downTo 0).map { today.minusDays(it.toLong()) }.map { DayPlay(it, file.day(it)) },
             weeks = (3 downTo 0).map { weekStart.minusWeeks(it.toLong()) }.map { s ->
                 WeekPlay(s, range(s, minOf(s.plusDays(6), today)).values.sum())
             },
+            monthS = range(today.withDayOfMonth(1), today).values.sum(),
+            allS = all.values.sum(),
+            beforeS = file.before.orEmpty().values.sum(),
+            beforeFrom = file.beforeFrom?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+            daysPlayed = saved.size,
+            bestDay = saved.maxWithOrNull(compareBy<DayPlay> { it.totalS }.thenBy { it.date }),
             topWeek = ranked(week),
-            top28 = ranked(range(today.minusDays(27), today)),
+            top14 = ranked(range(today.minusDays(13), today)),
+            top30 = ranked(range(today.minusDays(29), today)),
             topAll = ranked(all),
-            historyFrom = file.days.filterValues { it.values.any { s -> s > 0 } }.keys.minOrNull()?.let(LocalDate::parse),
+            beforeByPkg = file.before.orEmpty(),
+            historyFrom = file.historyFrom(),
+        )
+    }
+
+    /** One game's totals: today, this calendar week, the last 14 days, all time, and the last day it was played. */
+    fun forGame(file: PlaytimeFile, pkg: String, today: LocalDate, firstDayOfWeek: DayOfWeek): GamePlay {
+        var d14 = 0L
+        for (i in 0L..13L) d14 += file.day(today.minusDays(i))[pkg] ?: 0L
+        return GamePlay(
+            todayS = file.day(today)[pkg] ?: 0L,
+            weekS = weekFor(file, pkg, today, firstDayOfWeek),
+            days14S = d14,
+            allS = file.allTime()[pkg] ?: 0L,
+            beforeS = file.before.orEmpty()[pkg] ?: 0L,
+            lastPlayed = file.days.filterValues { (it[pkg] ?: 0L) > 0 }.keys.maxOrNull()?.let(LocalDate::parse),
         )
     }
 
