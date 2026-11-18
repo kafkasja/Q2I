@@ -574,6 +574,12 @@ private fun materialIcon(name: String, pathData: String): ImageVector =
     }.build()
 
 object Q2IIcons {
+    val Grid: ImageVector by lazy {
+        materialIcon(
+            "Grid",
+            "M4,8h4L8,4L4,4v4zM10,20h4v-4h-4v4zM4,20h4v-4L4,16v4zM4,14h4v-4L4,10v4zM10,14h4v-4h-4v4zM16,4v4h4L20,4h-4zM10,8h4L14,4h-4v4zM16,14h4v-4h-4v4zM16,20h4v-4h-4v4z",
+        )
+    }
     val Tune: ImageVector by lazy {
         materialIcon(
             "Tune",

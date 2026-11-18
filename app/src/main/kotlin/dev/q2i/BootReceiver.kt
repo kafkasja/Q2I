@@ -3,6 +3,7 @@ package dev.q2i
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import dev.q2i.bridge.BridgeState
 import dev.q2i.core.LogBy
 import dev.q2i.core.LogKind
@@ -33,6 +34,9 @@ class BootReceiver : BroadcastReceiver() {
                 throw e
             }
             try {
+                // A game's props are gone after a restart (with or without the connection): a stale session record
+                // must not trigger a restore of nothing.
+                runCatching { c.perf.forgetSession() }.onFailure { Log.w("Q2I", "Could not clear the game session record", it) }
                 BatterySampler.record(context, SampleReason.BOOT)
                 BatterySampler.schedule(context)
                 withTimeoutOrNull(50_000) { check(c) }

@@ -51,6 +51,8 @@ class FakeShell(states: Map<String, PackageState> = emptyMap()) : Shell {
                 else ShellResult(0, "RUN_ANY_IN_BACKGROUND: ${it.runAnyInBackground}; time=+1m ago\n")
             } ?: missing(a[3])
             cmd.startsWith("cmd appops set") -> update(a[3]) { it.copy(runAnyInBackground = a[5]) }
+            cmd.startsWith("am force-stop ") -> ShellResult(0, "")
+            cmd == Commands.KILL_ALL -> ShellResult(0, "")
             else -> ShellResult(127, "", "unknown command")
         }
     }

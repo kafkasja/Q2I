@@ -60,8 +60,17 @@ data class PerfProfile(
     }
 }
 
+/** Props a game launch set on top of the global profile. */
 @Serializable
-data class PerfFile(val schema: Int = 1, val games: Map<String, PerfProfile> = emptyMap())
+data class GameSessionRecord(val pkg: String, val props: List<String>, val startedAt: String)
+
+@Serializable
+data class PerfFile(
+    val schema: Int = 1,
+    val games: Map<String, PerfProfile> = emptyMap(),
+    /** Props a game launch set on top of the global profile and not put back yet (survives a killed Q2I). */
+    val session: GameSessionRecord? = null,
+)
 
 object PerfCommands {
     fun set(prop: PerfProp, value: Int): String {
@@ -124,7 +133,7 @@ class PerfEngine(
             }
             a.copy(props = props)
         }
-        gameProps = null
+        forgetSession()
         return results
     }
 
@@ -144,7 +153,7 @@ class PerfEngine(
         }
         val failed = results.filterNot { it.ok }.map { it.prop.key }.toSet()
         store.updateApplied { a -> a.copy(props = a.props.filterKeys { it in failed }) }
-        gameProps = null
+        forgetSession()
         return results
     }
 
@@ -164,19 +173,36 @@ class PerfEngine(
         Commands.requireValid(pkg)
         val game = health.readPerf().games[pkg]?.props().orEmpty()
         if (game.isEmpty()) return emptyList()
+        // Recorded before the first setprop: a crash half-way still leaves a record of every prop that may have changed.
+        health.updatePerf { it.copy(session = GameSessionRecord(pkg, game.keys.map { p -> p.key }, clock.instant().toString())) }
         val results = game.map { (p, v) -> set(p, v, null) }
         gameProps = game.keys
         log("Game settings for $pkg: ${results.count { it.ok }} of ${results.size} set", LogBy.user, results.all { it.ok })
         return results
     }
 
-    /** When Q2I comes back to the front: puts the global profile back (undoes applyForGame). */
+    /**
+     * Puts the global profile back (undoes applyForGame). Uses the props of this process's last game launch, or the
+     * persisted perf.json `session` when Q2I was killed during a game. The record stays when a prop could not be set,
+     * so a later call retries.
+     */
     suspend fun restoreGlobal(): List<PropResult> {
-        val touched = gameProps ?: return emptyList()
+        val touched = gameProps
+            ?: health.readPerf().session?.props?.mapNotNull { PerfProp.byKey(it) }?.toSet()
+            ?: return emptyList()
         val global = globalProps()
         val results = touched.map { p -> global[p]?.let { set(p, it, null) } ?: clear(p, null) }
-        if (results.all { it.ok }) gameProps = null
+        if (results.all { it.ok }) forgetSession()
         return results
+    }
+
+    /** True when a game's props may still be set on top of the global profile. Reads perf.json: never on main. */
+    fun hasPendingRestore(): Boolean = gameProps != null || health.readPerf().session != null
+
+    /** Drops the game-session record without touching props (boot: props are already gone after a restart). */
+    fun forgetSession() {
+        gameProps = null
+        if (health.readPerf().session != null) health.updatePerf { it.copy(session = null) }
     }
 
     private suspend fun set(p: PerfProp, v: Int, by: LogBy?): PropResult {

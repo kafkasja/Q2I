@@ -19,6 +19,11 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Library: watches a game started from Q2I to put the all-games settings back when it ends -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Clean launch without the system connection: closes idle (cached) apps only -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <!-- Optional, granted by the setup script: read-only diagnostics without the system connection -->
     <uses-permission
         android:name="android.permission.DUMP"
@@ -74,6 +79,16 @@
             android:name=".health.SampleJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Runs only while a game started from Q2I is being watched -->
+        <service
+            android:name=".launch.GameSessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="game settings reset when a game ends" />
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

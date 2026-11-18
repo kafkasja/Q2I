@@ -169,13 +169,13 @@ fun AppsScreen(
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
+internal fun SearchField(query: String, placeholder: String = "Search apps", onChange: (String) -> Unit) {
     OutlinedTextField(
         query, onChange,
         modifier = Modifier.width(340.dp).heightIn(min = TouchTarget),
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge,
-        placeholder = { Text("Search apps", style = MaterialTheme.typography.bodyLarge) },
+        placeholder = { Text(placeholder, style = MaterialTheme.typography.bodyLarge) },
         leadingIcon = { Icon(Icons.Filled.Search, null, tint = Q2IColors.textDim) },
         trailingIcon = {
             if (query.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Close, "Clear search", tint = Q2IColors.textDim) }

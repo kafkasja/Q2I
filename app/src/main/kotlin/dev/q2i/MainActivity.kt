@@ -47,7 +47,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.result.contract.ActivityResultContracts
+import dev.q2i.core.ChangeKind
 import dev.q2i.core.LogEntry
+import dev.q2i.ui.LibraryEvent
+import dev.q2i.ui.LibraryScreen
+import dev.q2i.ui.LibraryViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.q2i.ui.ActivityScreen
 import dev.q2i.ui.AppFilter
 import dev.q2i.ui.AppSort
@@ -79,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
 enum class Tab(val title: String, val icon: ImageVector) {
+    LIBRARY("Library", Q2IIcons.Grid),
     OVERVIEW("Overview", Icons.Filled.Home),
     HEALTH("Health", Icons.Filled.Favorite),
     APPS("Apps", Icons.Filled.List),
@@ -90,6 +98,8 @@ enum class Tab(val title: String, val icon: ImageVector) {
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val healthVm: HealthViewModel by viewModels()
+    private val libraryVm: LibraryViewModel by viewModels()
+    private val pickCover = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> libraryVm.coverPicked(uri) }
     private val prefs by lazy { UiPrefs(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,12 +111,23 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalUiPrefs provides prefs) {
                     val state by vm.state.collectAsStateWithLifecycle()
                     val health by healthVm.state.collectAsStateWithLifecycle()
-                    var tab by rememberSaveable { mutableStateOf(Tab.OVERVIEW) }
+                    val libraryMsg by remember { libraryVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
+                    var tab by rememberSaveable { mutableStateOf(Tab.LIBRARY) }
                     var appsFilter by rememberSaveable { mutableStateOf(AppFilter.CAN_CHANGE) }
                     var appsSort by rememberSaveable { mutableStateOf(AppSort.NAME) }
                     val snackbar = remember { SnackbarHostState() }
 
                     LaunchedEffect(Unit) { healthVm.events.collect(::onHealthEvent) }
+                    LaunchedEffect(Unit) { libraryVm.events.collect(::onLibraryEvent) }
+                    LaunchedEffect(libraryMsg?.id) {
+                        val m = libraryMsg ?: return@LaunchedEffect
+                        val r = snackbar.showSnackbar(
+                            m.text, actionLabel = m.actionLabel,
+                            duration = if (m.action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                        )
+                        if (r == SnackbarResult.ActionPerformed) m.action?.invoke()
+                        libraryVm.clearMessage(m.id)
+                    }
                     LaunchedEffect(health.message) {
                         health.message?.let { snackbar.showSnackbar(it); healthVm.clearMessage() }
                     }
@@ -150,6 +171,11 @@ class MainActivity : ComponentActivity() {
                             Rail(tab) { tab = it }
                             Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = Space.xxl, vertical = Space.xl)) {
                                 when (tab) {
+                                    Tab.LIBRARY -> LibraryScreen(
+                                        libraryVm, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),
+                                        onTurnOn = { vm.toggle(it, ChangeKind.ENABLE) },
+                                        onReconnect = { vm.reconnect(enableWireless = it) },
+                                    )
                                     Tab.OVERVIEW -> OverviewScreen(
                                         state, vm, ::uninstall,
                                         openProfiles = { tab = Tab.PROFILES },
@@ -179,7 +205,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         vm.refresh()
         healthVm.onReturnFromSettings()
-        healthVm.restoreGlobalPerfIfNeeded()
+        libraryVm.restoreIfNoSession()
+        libraryVm.refresh()
     }
 
     private fun uninstall(pkg: String) {
@@ -213,13 +240,20 @@ class MainActivity : ComponentActivity() {
                 val opened = e.actions.any { action -> runCatching { startActivity(Intent(action)) }.isSuccess }
                 if (!opened) healthVm.message("Open Settings > System > Power on the headset to change Auto sleep.")
             }
-            is HealthEvent.Launch -> {
-                val launch = packageManager.getLaunchIntentForPackage(e.pkg)
-                if (launch == null) healthVm.message("Q2I can't start this app; start it from your library.")
-                else runCatching { startActivity(launch) }.onFailure { healthVm.message("Q2I can't start this app; start it from your library.") }
+            is HealthEvent.Launch -> runCatching { startActivity(e.intent) }.onFailure {
+                libraryVm.launchFailed(e.pkg)
+                healthVm.message("Q2I can't start this app; start it from your library.")
             }
             is HealthEvent.Share -> shareText("q2i-health.txt", "Export health report", { e.text }) { healthVm.message(it) }
             HealthEvent.PackagesChanged -> vm.refresh()
+        }
+    }
+
+    private fun onLibraryEvent(e: LibraryEvent) {
+        when (e) {
+            is LibraryEvent.Start -> runCatching { startActivity(e.intent) }.onFailure { libraryVm.launchFailed(e.pkg) }
+            is LibraryEvent.PickCover -> runCatching { pickCover.launch(arrayOf("image/*")) }
+                .onFailure { libraryVm.coverPicked(null); libraryVm.message("The headset has no app to pick a picture with.") }
         }
     }
 

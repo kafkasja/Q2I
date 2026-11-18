@@ -185,7 +185,7 @@ private fun UndoAllPanel(state: UiState, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, body: String, on: Boolean, set: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, body: String, on: Boolean, set: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = TouchTarget)
             .toggleableSurface(on, RoundedCornerShape(Radius.panel), Q2IColors.surface, role = Role.Switch, onValueChange = set)

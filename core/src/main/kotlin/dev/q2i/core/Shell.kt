@@ -16,6 +16,8 @@ object Commands {
 
     fun requireValid(pkg: String): String = pkg.also { require(pkgName.matches(it)) { "Invalid package name: $it" } }
 
+    fun isValidPackage(pkg: String): Boolean = pkgName.matches(pkg)
+
     /** The RUN_ANY_IN_BACKGROUND modes `cmd appops set` accepts. Nothing else reaches a command line. */
     val runAnyInBackgroundModes = setOf("default", "allow", "ignore", "deny", "foreground")
 
@@ -31,6 +33,12 @@ object Commands {
 
     /** `am get-standby-bucket` without a package lists every package as `pkg: bucket`. */
     const val GET_ALL_BUCKETS = "am get-standby-bucket"
+
+    /** Stops every process of [pkg] (clean launch only; never for protected packages, see CleanLaunch.mayStop). */
+    fun forceStop(pkg: String) = "am force-stop ${requireValid(pkg)}"
+
+    /** Kills cached (idle) background processes only; the system decides what is safe. */
+    const val KILL_ALL = "am kill-all"
 
     /** Starts a section of batched output (see [getRunAnyInBackgroundAll]). Never a valid package name. */
     const val SECTION = "@@Q2I@@"

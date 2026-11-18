@@ -94,4 +94,74 @@ class PerfTest {
         assertTrue(perf.restoreGlobal().isEmpty())
         assertFailsWith<IllegalArgumentException> { perf.applyForGame("bad;name") }
     }
+
+    @Test fun applyForGameWritesSessionFirst() = runBlocking<Unit> {
+        health.updatePerf { it.copy(games = mapOf("com.AEXLAB.VAIL" to PerfProfile(refreshRate = 90, cpuLevel = 3))) }
+        shell.ignore += PerfProp.CPU_LEVEL.key
+        val results = perf.applyForGame("com.AEXLAB.VAIL")
+        assertFalse(results.all { it.ok })
+        val session = health.readPerf().session
+        assertEquals("com.AEXLAB.VAIL", session?.pkg)
+        assertEquals(setOf(PerfProp.REFRESH_RATE.key, PerfProp.CPU_LEVEL.key), session?.props?.toSet())
+        assertEquals(TestSupport.now.toString(), session?.startedAt)
+        assertTrue(perf.hasPendingRestore())
+    }
+
+    @Test fun restoreGlobalFromPersistedSession() = runBlocking<Unit> {
+        perf.applyGlobal(PerfProfile(refreshRate = 72), LogBy.user)
+        health.updatePerf { it.copy(games = mapOf("com.AEXLAB.VAIL" to PerfProfile(refreshRate = 90, cpuLevel = 3))) }
+        perf.applyForGame("com.AEXLAB.VAIL")
+        // Q2I was killed during the game: a new engine on the same files.
+        val fresh = PerfEngine(shell, StateStore(dir), HealthStore(dir), TestSupport.clock)
+        assertTrue(fresh.hasPendingRestore())
+        val results = fresh.restoreGlobal()
+        assertEquals(2, results.size)
+        assertTrue(results.all { it.ok })
+        assertEquals("72", shell.props[PerfProp.REFRESH_RATE.key])
+        assertEquals(null, shell.props[PerfProp.CPU_LEVEL.key])
+        assertEquals(null, health.readPerf().session)
+        assertFalse(fresh.hasPendingRestore())
+        assertTrue(fresh.restoreGlobal().isEmpty())
+    }
+
+    @Test fun restoreKeepsRecordOnFailure() = runBlocking<Unit> {
+        health.updatePerf { it.copy(games = mapOf("com.AEXLAB.VAIL" to PerfProfile(refreshRate = 90))) }
+        perf.applyForGame("com.AEXLAB.VAIL")
+        shell.ignore += PerfProp.REFRESH_RATE.key
+        assertFalse(perf.restoreGlobal().all { it.ok })
+        assertEquals("com.AEXLAB.VAIL", health.readPerf().session?.pkg)
+        assertTrue(perf.hasPendingRestore())
+        shell.ignore.clear()
+        assertTrue(perf.restoreGlobal().all { it.ok })
+        assertEquals(null, health.readPerf().session)
+    }
+
+    @Test fun applyGlobalClearsSession() = runBlocking<Unit> {
+        health.updatePerf { it.copy(games = mapOf("com.AEXLAB.VAIL" to PerfProfile(refreshRate = 90))) }
+        perf.applyForGame("com.AEXLAB.VAIL")
+        perf.applyGlobal(PerfProfile(refreshRate = 72), LogBy.user)
+        assertEquals(null, health.readPerf().session)
+        assertFalse(perf.hasPendingRestore())
+        perf.applyForGame("com.AEXLAB.VAIL")
+        perf.clearGlobal(LogBy.user)
+        assertEquals(null, health.readPerf().session)
+    }
+
+    @Test fun forgetSession() = runBlocking<Unit> {
+        health.updatePerf { it.copy(games = mapOf("com.AEXLAB.VAIL" to PerfProfile(refreshRate = 90))) }
+        perf.applyForGame("com.AEXLAB.VAIL")
+        perf.forgetSession()
+        assertFalse(perf.hasPendingRestore())
+        assertEquals(null, health.readPerf().session)
+        assertTrue(perf.restoreGlobal().isEmpty())
+        // Games are kept.
+        assertTrue("com.AEXLAB.VAIL" in health.readPerf().games)
+    }
+
+    @Test fun oldPerfFileStillParses() {
+        java.io.File(dir, "perf.json").writeText("""{"schema":1,"games":{"a.b":{"refreshRate":90}}}""")
+        val f = health.readPerf()
+        assertEquals(90, f.games["a.b"]?.refreshRate)
+        assertEquals(null, f.session)
+    }
 }

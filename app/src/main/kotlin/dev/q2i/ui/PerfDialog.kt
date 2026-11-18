@@ -59,7 +59,7 @@ fun PerfDialog(ui: PerfUi, vm: HealthViewModel, busy: String?) {
                 item {
                     Text(
                         if (tab == 0) "Q2I sets this again after every restart."
-                        else "Used when you start the game from Q2I. Q2I switches back to your all-games setting when you return to it.",
+                        else "Used when you start the game from Q2I. Q2I switches back to your all-games setting when the game ends.",
                         style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
                     )
                 }
@@ -103,7 +103,7 @@ private fun <T> OptionRow(title: String, options: List<Pair<String, T?>>, value:
 }
 
 @Composable
-private fun PerfControls(p: PerfProfile, set: (PerfProfile) -> Unit) {
+internal fun PerfControls(p: PerfProfile, set: (PerfProfile) -> Unit) {
     var advanced by remember { mutableStateOf(p.cpuLevel != null || p.gpuLevel != null) }
     val levels = listOf<Pair<String, Int?>>("Default" to null) + (0..4).map { "$it" to it }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.l)) {

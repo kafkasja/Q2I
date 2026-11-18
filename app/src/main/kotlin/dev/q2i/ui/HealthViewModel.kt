@@ -5,6 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.q2i.container
 import dev.q2i.core.AppInfo
+import dev.q2i.core.AppKind
+import dev.q2i.launch.LaunchException
+import dev.q2i.launch.LaunchOptions
 import dev.q2i.core.BatteryHealth
 import dev.q2i.core.BatteryNow
 import dev.q2i.core.BatterySample
@@ -107,7 +110,7 @@ data class HealthUiState(
 
 sealed interface HealthEvent {
     data class OpenSettings(val actions: List<String>) : HealthEvent
-    data class Launch(val pkg: String) : HealthEvent
+    data class Launch(val pkg: String, val intent: android.content.Intent) : HealthEvent
     data class Share(val text: String) : HealthEvent
     /** Packages changed (deep sleep / wake): the other tabs should reload. */
     data object PackagesChanged : HealthEvent
@@ -492,31 +495,22 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Saves [profile] for the game, applies it, then asks MainActivity to start the game. */
+    /**
+     * Saves [profile] for the game, then starts it through the Library's launcher (same settings, clean launch and
+     * session watcher as a Play in the Library), and asks MainActivity to start the activity.
+     */
     fun playGame(pkg: String, profile: PerfProfile?) {
-        val launchable = getApplication<Application>().packageManager.getLaunchIntentForPackage(pkg) != null
-        if (!launchable) {
-            message("Q2I can't start this app; start it from your library.")
-            return
-        }
         run("Starting…") {
             c.health.updatePerf { f -> f.copy(games = if (profile == null) f.games - pkg else f.games + (pkg to profile)) }
-            gameApplied = true
-            val results = c.perf.applyForGame(pkg)
-            if (results.any { !it.ok }) perfMessage(results, "")
-            _events.emit(HealthEvent.Launch(pkg))
-        }
-    }
-
-    @Volatile private var gameApplied = false
-
-    /** Puts the all-games settings back when Q2I returns to the front (only after a game was started from Q2I). */
-    fun restoreGlobalPerfIfNeeded() {
-        if (!gameApplied) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val r = runCatching { c.perf.restoreGlobal() }.getOrNull()
-            if (r != null && r.all { it.ok }) gameApplied = false
-            else message("Q2I couldn't put your all-games settings back. They return after a restart.")
+            val prepared = try {
+                c.launcher.prepare(pkg, AppKind.VR, LaunchOptions(applySettings = true, cleanLaunch = c.library.read().cleanLaunchFor(pkg))) {}
+            } catch (e: LaunchException) {
+                message("Q2I can't start this app; start it from your library.")
+                return@run
+            }
+            if (prepared.props.any { !it.ok }) perfMessage(prepared.props, "")
+            prepared.notes.firstOrNull()?.let { message(it) }
+            _events.emit(HealthEvent.Launch(pkg, prepared.intent))
         }
     }
 

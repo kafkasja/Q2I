@@ -29,7 +29,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import dev.q2i.core.CleanLaunchEngine
+import dev.q2i.core.LibraryStore
 import dev.q2i.data.DeviceRepository
+import dev.q2i.data.LibraryRepository
+import dev.q2i.launch.GameLauncher
+import dev.q2i.launch.GameSessions
 import java.io.File
 import java.time.Clock
 
@@ -94,6 +99,16 @@ class AppContainer(context: Context) {
     val perf = PerfEngine(bridge, store, health, clock)
     val optimizer = OptimizationEngine(bridge, engine, health, perf, clock)
     val healthRepo = HealthRepository(context, diagnostics, bridge, health, catalog, engine, clock)
+
+    // Library: launching games with their own settings, clean launch and the session watcher.
+    val library = LibraryStore(store.dir)
+    val libraryRepo = LibraryRepository(context, clock)
+    val sessions = GameSessions()
+    val cleanLaunch = CleanLaunchEngine(bridge, store, clock)
+    val launcher = GameLauncher(
+        context.applicationContext, bridge, perf, cleanLaunch, diagnostics, library, libraryRepo, sessions, health, store, catalog,
+        { isUserApp(context, it) }, clock,
+    )
 
     /** Show experimental optimizations (off by default). */
     var showExperimental: Boolean
