@@ -1,0 +1,52 @@
+ACTIVITY MANAGER LRU PROCESSES (dumpsys activity lru)
+  Activities:
+  #48: prcl   LAST ------ 8926:dev.q2i/u0a112 act:activities|recents
+  #47: prcp   FGS  ---NFU 5983:dev.q2i.spike/u0a109 act:activities|recents
+  #46: prcl   CAC  ------ 5308:com.oculus.store/u0a81 act:activities|recents
+  #45: psvc   PER  LCMNFU 3661:com.oculus.vrshell/u0a20 act:activities|recents|client
+  #44: vis    FGS  -CMNFU 4143:com.facebook.wearable.system.location.service/u0a88 act:client
+  #43: vis    BTOP ---NFU 3428:com.oculus.ocms/u0a9 act:client
+  #42: psvc  +699 TOP  LCMNFU 5320:com.oculus.systemux:SystemUX/u0a25 act:activities|recents|client
+  #41: prcm  +15 CAC  ------ 4840:com.oculus.panelapp.library/u0a184 act:activities|recents
+  #40: vis    BTOP -CMNFU 4721:com.oculus.metacam/u0a119 act:client
+  #39: psvc   PER  LCMNFU 4962:com.oculus.presence/u0a68 act:client
+  Other:
+  #38: psvc   PER  LCMNFU 2920:com.oculus.vrguardianservice/u0a74
+  #37: cch+ 5 SVC  ------ 2807:com.oculus.updater/u0a27
+  #36: cch+ 5 CEM  ------ 3395:com.oculus.horizon/u0a31
+  #35: psvc   PER  LCMNFU 2461:com.oculus.vrruntimeservice/u0a26
+  #34: cch+15 CEM  ------ 4060:com.android.settings/1000
+  #33: cch+15 CEM  ------ 6023:com.oculus.socialplatform/u0a43
+  #32: psvc   PER  LCMNFU 4184:com.facebook.spatial_persistence_service/u0a87
+  #31: svc    SVC  ------ 3548:com.oculus.guidebook/u0a105
+  #30: cch+25 CEM  ------ 3197:com.oculus.deviceauthserver/1000
+  #29: psvc   PER  LCMNFU 3415:com.android.providers.media.module/u0a140
+  #28: cch+25 CEM  ------ 6247:com.android.externalstorage/u0a24
+  #27: fg     BFGS ---NFU 3485:com.oculus.appsafety/1000
+  #26: cch+35 CEM  ------ 2038:com.android.permissioncontroller/u0a11
+  #25: psvc   PER  LCMNFU 2008:com.android.bluetooth/1002
+  #24: cch+35 CEM  ------ 4555:com.oculus.identitymanagement.service/u0a84
+  #23: cch+45 CEM  ------ 6317:com.oculus.socialplatform:graphqlprefetchjobservice/u0a43
+  #22: cch+45 CEM  ------ 4880:com.oculus.panelapp.settings/u0a178
+  #21: prcm  +15 CEM  ------ 5106:com.oculus.socialplatform:PeopleTab/u0a43
+  #20: vis    IMPF ------ 2218:com.meta.systemui/u0a180
+  #19: cch+55 CEM  ------ 8892:com.android.keychain/1000
+  #18: vis    BFGS LCMNFU 2257:android.ext.services/u0a161
+  #17: vis    BTOP ---NFU 2326:com.oculus.userserver2/u0a3
+  #16: fg + 1 CEM  ------ 2684:com.oculus.os.vrusb/u0a70
+  #15: cch+55 CEM  ------ 7919:com.meta.rl.trust.service/u0a177
+  #14: cch+65 CEM  ------ 3985:com.android.providers.tv/u0a194
+  #13: cch+65 CEM  ------ 3849:com.android.packageinstaller/u0a6
+  #12: cch+75 CEM  ------ 4802:com.oculus.backuptransportservice/u0a75
+  #11: cch+75 SVC  ------ 4651:com.oculus.labservice/1000
+  #10: vis    IMPF ------ 4136:com.oculus.horizonmediaplayer:SpatializerService/u0a187
+  # 9: prcp   TRNB ------ 3447:com.facebook.wearable.system.location.proxy/u0a146
+  # 8: pers   PER  LCMNFU 2184:com.oculus.maintenanceboot/u0a145
+  # 7: pers   PER  LCMNFU 2177:com.oculus.externalstorage/1000
+  # 6: pers   PER  LCMNFU 2151:com.oculus.companion.server/1000
+  # 5: pers   PER  LCMNFU 2128:com.oculus.micservice_notificationproxy/u0a89
+  # 4: pers   PER  LCMNFU 2105:com.oculus.os.cm/1000
+  # 3: pers   PER  LCMNFU 2086:com.oculus.os.vrlockscreen/u0a73
+  # 2: pers   PER  LCMNFU 2061:com.oculus.systemdriver/u0a26
+  # 1: pers   PER  LCMNFU 1977:com.android.networkstack.process/1073
+  # 0: sys    PER  LCMNFU 1524:system/1000

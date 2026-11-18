@@ -1,0 +1,46 @@
+
+ControllerGlue Status
+  Paired device: 0000000000000000, Type:  Right, Model: JEDI, HardwareRev: , Firmware: , ImuModel: , Battery:  60%, isAttached: 0, Serial Number: , Status: Searching, ExternalStatus: SEARCHING, TrackingStatus: NONE, BrightnessLevel: GOOD, SuppressFirmwareUpdate: 0
+        Disabled:  1 times,    last from    9.292 to    9.300 (0.008s)
+       Searching:  1 times, current from    9.300 (2717.055s)
+          Active: never entered
+         Blocked: never entered
+      Connecting: never entered
+
+    Firmware update record: -- (last modified: --)
+             Unpair record: -- (last modified: --)
+
+    Disconnect history (0000000000000000):
+
+  Active Session: <none>
+
+  ================== RemoteDeviceTrackingMetrics(0000000000000000) ==================
+  Active: <none>
+
+  Paired device: 0000000000000000, Type:   Left, Model: JEDI, HardwareRev: , Firmware: , ImuModel: , Battery:  40%, isAttached: 0, Serial Number: , Status: Searching, ExternalStatus: SEARCHING, TrackingStatus: NONE, BrightnessLevel: GOOD, SuppressFirmwareUpdate: 0
+        Disabled:  1 times,    last from    9.292 to    9.300 (0.008s)
+       Searching:  1 times, current from    9.300 (2717.055s)
+          Active: never entered
+         Blocked: never entered
+      Connecting: never entered
+
+    Firmware update record: -- (last modified: --)
+             Unpair record: -- (last modified: --)
+
+    Disconnect history (0000000000000000):
+
+  Active Session: <none>
+
+  ================== RemoteDeviceTrackingMetrics(0000000000000000) ==================
+  Active: <none>
+
+  == no device
+  == no device
+
+ControllerGlue history
+  10:03:49.922 (2713.487s ago) - [controller] STANDBY -> RUNNING
+  10:03:46.353 (2717.056s ago) - [controller] SLEEP -> STANDBY
+
+
+Pairing history
+

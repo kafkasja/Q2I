@@ -1,0 +1,128 @@
+Virtual proximity state: DISABLED
+isAutosleepDisabled: false
+AutoSleepTime: 14400000 ms
+isHotplugEnabled: true
+ActiveDonDetector: prox
+Force standby: false
+State: HEADSET_UNMOUNTED
+Device idle state: Idle
+MountWakeLock count: 0
+UnmountedWakeLock count: 0
+ForceUnmountedWakeLock count: 0
+ProxDonDetector:
+  Enabled: true
+  LastEvent: PROX_OFF
+Event log:
+  10:31:29.546 (173.23s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:31:29.545 (173.23s ago) - setActivityMonitorState: Idle
+  10:29:48.165 (274.61s ago) - processing message: mount state changed
+  10:29:48.165 (274.61s ago) - transition from HEADSET_MOUNTED to HEADSET_UNMOUNTED
+  10:29:48.165 (274.61s ago) - onMountSensorChanged: hasMountWakeLocks: false, hasUnmountWakeLocks: false, hasForceUnmountedWakeLocks: false
+  10:29:48.165 (274.61s ago) - onMountSensorChanged: don: false, currentState: 1
+  10:29:48.165 (274.61s ago) - processing message: sensor changed
+  10:29:48.165 (274.61s ago) - received don event: DOFF
+  10:29:43.811 (278.96s ago) - processing message: mount state changed
+  10:29:43.811 (278.96s ago) - transition from HEADSET_UNMOUNTED to HEADSET_MOUNTED
+  10:29:43.811 (278.96s ago) - onMountSensorChanged: hasMountWakeLocks: false, hasUnmountWakeLocks: false, hasForceUnmountedWakeLocks: false
+  10:29:43.811 (278.96s ago) - onMountSensorChanged: don: true, currentState: 2
+  10:29:43.811 (278.96s ago) - processing message: sensor changed
+  10:29:43.811 (278.96s ago) - processing message: sensor changed
+  10:29:43.811 (278.96s ago) - received don event: DON
+  10:29:43.811 (278.96s ago) - received don event: WARMUP
+  10:28:41.477 (341.30s ago) - setActivityMonitorState: Not idle
+  10:26:35.425 (467.35s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:26:35.425 (467.35s ago) - setActivityMonitorState: Idle
+  10:25:16.616 (546.16s ago) - processing message: mount state changed
+  10:25:16.615 (546.16s ago) - transition from HEADSET_MOUNTED to HEADSET_UNMOUNTED
+  10:25:16.615 (546.16s ago) - onMountSensorChanged: hasMountWakeLocks: false, hasUnmountWakeLocks: false, hasForceUnmountedWakeLocks: false
+  10:25:16.615 (546.16s ago) - onMountSensorChanged: don: false, currentState: 1
+  10:25:16.615 (546.16s ago) - processing message: sensor changed
+  10:25:16.615 (546.16s ago) - received don event: DOFF
+  10:23:09.464 (673.31s ago) - processing message: mount state changed
+  10:23:09.463 (673.31s ago) - transition from HEADSET_UNMOUNTED to HEADSET_MOUNTED
+  10:23:09.463 (673.31s ago) - onMountSensorChanged: hasMountWakeLocks: false, hasUnmountWakeLocks: false, hasForceUnmountedWakeLocks: false
+  10:23:09.463 (673.31s ago) - onMountSensorChanged: don: true, currentState: 2
+  10:23:09.463 (673.31s ago) - processing message: sensor changed
+  10:23:09.463 (673.31s ago) - processing message: sensor changed
+  10:23:09.463 (673.31s ago) - received don event: DON
+  10:23:09.463 (673.31s ago) - received don event: WARMUP
+  10:23:05.337 (677.44s ago) - setActivityMonitorState: Not idle
+  10:22:40.328 (702.44s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:22:40.328 (702.44s ago) - setActivityMonitorState: Idle
+  10:22:39.327 (703.45s ago) - setActivityMonitorState: Not idle
+  10:14:30.148 (1192.62s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:14:30.148 (1192.62s ago) - setActivityMonitorState: Idle
+  10:14:29.148 (1193.62s ago) - setActivityMonitorState: Not idle
+  10:13:30.127 (1252.65s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:13:30.126 (1252.65s ago) - setActivityMonitorState: Idle
+  10:13:26.125 (1256.65s ago) - setActivityMonitorState: Not idle
+  10:12:39.108 (1303.66s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:12:39.108 (1303.66s ago) - setActivityMonitorState: Idle
+  10:12:24.102 (1318.67s ago) - setActivityMonitorState: Not idle
+  10:12:09.097 (1333.68s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:12:09.097 (1333.68s ago) - setActivityMonitorState: Idle
+  10:12:06.096 (1336.68s ago) - setActivityMonitorState: Not idle
+  10:12:05.096 (1337.68s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:12:05.096 (1337.68s ago) - setActivityMonitorState: Idle
+  10:11:51.091 (1351.68s ago) - setActivityMonitorState: Not idle
+  10:11:20.080 (1382.69s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:11:20.080 (1382.69s ago) - setActivityMonitorState: Idle
+  10:11:19.079 (1383.69s ago) - setActivityMonitorState: Not idle
+  10:10:46.068 (1416.70s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:10:46.068 (1416.70s ago) - setActivityMonitorState: Idle
+  10:10:44.067 (1418.71s ago) - setActivityMonitorState: Not idle
+  10:09:48.048 (1474.72s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:09:48.048 (1474.72s ago) - setActivityMonitorState: Idle
+  10:09:38.045 (1484.73s ago) - setActivityMonitorState: Not idle
+  10:09:24.040 (1498.73s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:09:24.040 (1498.73s ago) - setActivityMonitorState: Idle
+  10:09:09.035 (1513.74s ago) - setActivityMonitorState: Not idle
+  10:07:31.001 (1611.77s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:07:31.001 (1611.77s ago) - setActivityMonitorState: Idle
+  10:07:28.000 (1614.77s ago) - setActivityMonitorState: Not idle
+  10:07:00.991 (1641.78s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:07:00.991 (1641.78s ago) - setActivityMonitorState: Idle
+  10:06:57.989 (1644.78s ago) - setActivityMonitorState: Not idle
+  10:06:50.987 (1651.79s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:06:50.987 (1651.79s ago) - setActivityMonitorState: Idle
+  10:06:48.986 (1653.79s ago) - setActivityMonitorState: Not idle
+  10:06:36.983 (1665.79s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:06:36.983 (1665.79s ago) - setActivityMonitorState: Idle
+  10:06:35.982 (1666.79s ago) - setActivityMonitorState: Not idle
+  10:06:06.972 (1695.80s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:06:06.972 (1695.80s ago) - setActivityMonitorState: Idle
+  10:05:59.969 (1702.80s ago) - setActivityMonitorState: Not idle
+  10:05:57.969 (1704.80s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:05:57.969 (1704.80s ago) - setActivityMonitorState: Idle
+  10:05:53.967 (1708.81s ago) - setActivityMonitorState: Not idle
+  10:05:51.967 (1710.81s ago) - Ignoring notifyDeviceIdle: AutosleepDisabled - false, current state - HEADSET_UNMOUNTED
+  10:05:51.967 (1710.81s ago) - setActivityMonitorState: Idle
+  10:04:21.835 (1800.94s ago) - processing message: mount state changed
+  10:04:21.835 (1800.94s ago) - transition from HEADSET_MOUNTED to HEADSET_UNMOUNTED
+  10:04:21.835 (1800.94s ago) - onMountSensorChanged: hasMountWakeLocks: false, hasUnmountWakeLocks: false, hasForceUnmountedWakeLocks: false
+  10:04:21.835 (1800.94s ago) - onMountSensorChanged: don: false, currentState: 1
+  10:04:21.835 (1800.94s ago) - processing message: sensor changed
+  10:04:21.835 (1800.94s ago) - received don event: DOFF
+  10:03:49.922 (1832.85s ago) - processing message: mount state changed
+  10:03:49.921 (1832.85s ago) - transition from HEADSET_UNMOUNTED to HEADSET_MOUNTED
+  10:03:49.921 (1832.85s ago) - onMountSensorChanged: hasMountWakeLocks: false, hasUnmountWakeLocks: false, hasForceUnmountedWakeLocks: false
+  10:03:49.921 (1832.85s ago) - onMountSensorChanged: don: true, currentState: 2
+  10:03:49.921 (1832.85s ago) - processing message: sensor changed
+  10:03:49.921 (1832.85s ago) - processing message: sensor changed
+  10:03:49.921 (1832.85s ago) - received don event: DON
+  10:03:49.921 (1832.85s ago) - received don event: WARMUP
+  10:03:47.608 (1835.16s ago) - Adding client <Client from com.oculus.companion.server(2151)>, num clients: 7
+  10:03:47.558 (1835.21s ago) - Adding client <Client from com.oculus.micservice_notificationproxy(2128)>, num clients: 6
+  10:03:46.353 (1836.42s ago) - Adding client <Client from com.oculus.os.cm(2105)>, num clients: 5
+  10:03:45.705 (1837.07s ago) - onMountSensorChanged: hasMountWakeLocks: false, hasUnmountWakeLocks: false, hasForceUnmountedWakeLocks: false
+  10:03:45.705 (1837.07s ago) - onMountSensorChanged: don: false, currentState: 2
+  10:03:45.705 (1837.07s ago) - processing message: sensor changed
+  10:03:45.705 (1837.07s ago) - received don event: DOFF
+  10:03:45.703 (1837.07s ago) - processing message: mount state changed
+  10:03:45.698 (1837.07s ago) - received hotplug state: HMD_CONNECTED
+  10:03:45.687 (1837.09s ago) - processing message: prepare service
+  10:03:45.103 (1837.67s ago) - Adding client <Client from system(1524)>, num clients: 4
+  10:03:45.103 (1837.67s ago) - Adding client <Client from android.uid.system:1000(1206)>, num clients: 3
+  10:03:45.103 (1837.67s ago) - Adding client <Client from system(1524)>, num clients: 2
+  10:03:45.103 (1837.67s ago) - Adding client <Client from system(1524)>, num clients: 1
+  10:03:45.099 (1837.67s ago) - setInitialState: HEADSET_UNMOUNTED
