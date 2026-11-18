@@ -52,4 +52,34 @@ class StateStoreTest {
         assertEquals(LogBy.boot, entries[1].by)
         assertNull(entries[1].pkg)
     }
+
+    @Test fun privateCopyIsAuthoritativeAndMirroredForPcScripts() {
+        val private = TestSupport.tempDir()
+        val mirror = TestSupport.tempDir()
+        val store = StateStore(private, mirror)
+        store.writeApplied(Applied(disabled = listOf("com.a.b")))
+        store.writeOverrides(mapOf("com.a.b" to Override.OFF))
+        store.log.append(LogEntry("2026-11-18T12:00:00Z", LogKind.disable, "com.a.b", "x", LogBy.user, true))
+        assertEquals(File(private, "applied.json").readText(), File(mirror, "applied.json").readText())
+        assertTrue(File(mirror, "overrides.json").isFile)
+        assertEquals(File(private, "log.jsonl").readText(), File(mirror, "log.jsonl").readText())
+        // Editing the mirror changes nothing Q2I reads.
+        File(mirror, "applied.json").writeText("""{"schema":1,"disabled":["com.evil.x"]}""")
+        assertEquals(listOf("com.a.b"), store.readApplied().disabled)
+        assertNull(store.lastMirrorError)
+    }
+
+    @Test fun migratesFromSharedStorageOnce() {
+        val old = TestSupport.tempDir()
+        File(old, "snapshot.json").writeText("""{"schema":1,"takenAt":"T","osBuild":"B","packages":{"com.a.b":{"enabled":true}}}""")
+        File(old, "applied.json").writeText("""{"schema":1,"disabled":["com.a.b"]}""")
+        val private = File(TestSupport.tempDir(), "state")
+        val store = StateStore(private, old)
+        assertEquals(listOf("snapshot.json", "applied.json"), store.migrateFrom(old))
+        assertEquals(listOf("com.a.b"), store.readApplied().disabled)
+        // A second run never copies again, even if the shared copy changes.
+        File(old, "applied.json").writeText("""{"schema":1,"disabled":["com.evil.x"]}""")
+        assertTrue(store.migrateFrom(old).isEmpty())
+        assertEquals(listOf("com.a.b"), store.readApplied().disabled)
+    }
 }

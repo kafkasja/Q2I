@@ -40,7 +40,7 @@ fun OverviewScreen(state: UiState, vm: MainViewModel, uninstall: (String) -> Uni
         item {
             ScreenTitle("Overview", "Everything Q2I has done, and what it suggests next") {
                 if (state.busy != null) CircularProgressIndicator(Modifier.heightIn(max = 32.dp))
-                IconButton(onClick = { vm.reconnect() }, modifier = Modifier.heightIn(min = TouchTarget)) {
+                IconButton(onClick = { vm.reconnect(enableWireless = false) }, modifier = Modifier.heightIn(min = TouchTarget)) {
                     Icon(Icons.Filled.Refresh, "Refresh")
                 }
             }

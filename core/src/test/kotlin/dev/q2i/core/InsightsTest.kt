@@ -112,6 +112,17 @@ class InsightsTest {
         assertNull(i.pkg)
     }
 
+    @Test fun wirelessDebuggingOffOffersTurnOn() {
+        val r = engine.evaluate(
+            InsightInput(emptyList(), bridgeConnected = false, wirelessDebuggingOff = true, wirelessTurnedOffSinceQ2i = true),
+        )
+        val i = r.insights.single()
+        assertEquals("Wireless debugging is off", i.title)
+        assertEquals(ActionKind.RECONNECT_BRIDGE, i.action?.kind)
+        assertEquals("Turn on", i.action?.label)
+        assertTrue(i.body.startsWith("Wireless debugging was switched off since Q2I turned it on"))
+    }
+
     @Test fun catalogVersionMismatchIsInfo() {
         val r = engine.evaluate(InsightInput(emptyList(), bridgeConnected = true, catalogVrosBuild = 209, deviceVrosBuild = 210))
         val i = r.insights.single()

@@ -170,6 +170,11 @@ if ($null -ne $snapshot -and (Test-Has $snapshot 'packages')) {
         }
         if (Test-Has $s 'runAnyInBackground') {
             $want = [string]$s.runAnyInBackground
+            # The snapshot is a file on shared storage: only a known mode may reach a device command.
+            if ($want -cnotmatch '^(default|allow|ignore|deny|foreground)$') {
+                Write-Warn "${name}: ignoring an unknown background setting in snapshot.json"
+                continue
+            }
             $now = Get-RunAnyInBackground $name
             if ($want -and $now -and $now -ne $want) {
                 Add-Action $name "background $now -> $want" "cmd appops set $name RUN_ANY_IN_BACKGROUND $want"

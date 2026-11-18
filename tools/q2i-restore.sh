@@ -152,7 +152,9 @@ if [ -n "$SNAPSHOT" ] && [ "$(json_query haspackages "$SNAPSHOT")" = 1 ]; then
                 if ((want in bn) && (p in bucket) && bucket[p] != want)
                     print "A", p, "bucket " bucket[p] " -> " want, "am set-standby-bucket " p " " bn[want]
             }
-            if ($4 != "") print "R", p, $4
+            # The snapshot is a file on shared storage: only a known mode may reach a device command.
+            if ($4 ~ /^(default|allow|ignore|deny|foreground)$/) print "R", p, $4
+            else if ($4 != "") print "W", p, $4
             next
         }
         FILENAME == ARGV[7] {
@@ -172,7 +174,12 @@ if [ -n "$SNAPSHOT" ] && [ "$(json_query haspackages "$SNAPSHOT")" = 1 ]; then
     while IFS="$(printf '\t')" read -r kind p a b; do
         case "$kind" in
             A) add_action "$p" "$a" "$b" ;;
+            W) warn "$p: ignoring an unknown background setting in snapshot.json" ;;
             R)
+                case "$a" in
+                    default|allow|ignore|deny|foreground) ;;
+                    *) warn "$p: ignoring an unknown background setting in snapshot.json"; continue ;;
+                esac
                 now=$(run_any_in_background "$p")
                 if [ -n "$now" ] && [ "$now" != "$a" ]; then
                     add_action "$p" "background $now -> $a" "cmd appops set $p RUN_ANY_IN_BACKGROUND $a"

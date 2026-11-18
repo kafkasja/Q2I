@@ -23,18 +23,28 @@ class AdbKeys(private val dir: File) {
     private val keyFile = File(dir, "adbkey.pk8")
     private val certFile = File(dir, "adbkey.crt")
 
+    /**
+     * Q2I's key and certificate. A new key is made only when neither file exists (first run).
+     * Files that exist but can't be read are never replaced: the old key is the one the headset
+     * authorized, and a silent new one would just fail later without saying why.
+     */
     @Synchronized
     fun load(): Pair<PrivateKey, X509Certificate> {
-        if (keyFile.isFile && certFile.isFile) {
-            runCatching {
-                val key = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
-                val cert = certFile.inputStream().use {
-                    CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
-                }
-                return key to cert
-            }
+        val hasKey = keyFile.isFile
+        val hasCert = certFile.isFile
+        if (!hasKey && !hasCert) return generate()
+        if (!hasKey || !hasCert) throw AdbKeyDamagedException(null)
+        return try {
+            val key = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
+            val cert = certFile.inputStream().use {
+                CertificateFactory.getInstance("X.509").generateCertificate(it) as? X509Certificate
+            } ?: throw AdbKeyDamagedException(null)
+            key to cert
+        } catch (e: AdbKeyDamagedException) {
+            throw e
+        } catch (e: Exception) {
+            throw AdbKeyDamagedException(e)
         }
-        return generate()
     }
 
     private fun generate(): Pair<PrivateKey, X509Certificate> {
@@ -47,8 +57,16 @@ class AdbKeys(private val dir: File) {
         ).build(JcaContentSignerBuilder("SHA256withRSA").build(kp.private))
         val cert = JcaX509CertificateConverter().getCertificate(holder)
         dir.mkdirs()
-        keyFile.writeBytes(kp.private.encoded)
-        certFile.writeBytes(cert.encoded)
+        // Both files are written in full before either gets its final name.
+        val keyTmp = File(dir, keyFile.name + ".tmp").apply { writeBytes(kp.private.encoded) }
+        val certTmp = File(dir, certFile.name + ".tmp").apply { writeBytes(cert.encoded) }
+        check(keyTmp.renameTo(keyFile) && certTmp.renameTo(certFile)) { "Could not save Q2I's connection key" }
         return kp.private to cert
     }
 }
+
+/** Q2I's ADB key files exist but can't be read. Reinstalling Q2I with the setup script makes a new one. */
+class AdbKeyDamagedException(cause: Throwable?) : Exception(
+    "Q2I's connection key is damaged. Run q2i-restore with -Uninstall, then q2i-setup again on a PC.",
+    cause,
+)

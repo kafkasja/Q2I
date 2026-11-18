@@ -58,6 +58,7 @@ data class UiState(
     val busy: String? = null,
     val message: String? = null,
     val autoReapply: Boolean = true,
+    val autoReconnect: Boolean = true,
 ) {
     val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null
     fun label(pkg: String): String = apps.firstOrNull { it.pkg == pkg }?.label ?: pkg
@@ -71,11 +72,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { c.bridge.state.collect { b -> _state.update { it.copy(bridge = b) } } }
-        reconnect()
+        // Opening Q2I never switches wireless debugging on (except during first-run setup).
+        reconnect(enableWireless = false)
     }
 
-    fun reconnect() = viewModelScope.launch {
-        c.bridge.connect()
+    /** [enableWireless]: an explicit Reconnect / Turn on press, which may switch wireless debugging on. */
+    fun reconnect(enableWireless: Boolean = true) = viewModelScope.launch {
+        c.bridge.connect(enableWireless = enableWireless)
         refresh()
     }
 
@@ -96,16 +99,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val overrides = c.store.readOverrides()
         val custom = c.store.readProfiles()
         val profile = Profiles.resolve(applied.profile, custom)
+        val wifiOff = c.bridge.state.value as? BridgeState.WirelessDebuggingOff
         val report = c.insights.evaluate(
             InsightInput(
                 apps, log, drift, connected, profile, processes?.let(Parsers::metaProcessCount),
                 catalogVrosBuild = c.catalog?.file?.vrosBuild, deviceVrosBuild = c.vrosBuild,
                 overrides = overrides,
+                wirelessDebuggingOff = wifiOff != null,
+                wirelessTurnedOffSinceQ2i = wifiOff?.sinceQ2iTurnedItOn == true,
             ),
         )
         return _state.value.copy(
             loading = false, usageAccess = c.device.hasUsageAccess(), apps = apps, report = report,
-            applied = applied, log = log, drift = drift, autoReapply = c.autoReapply,
+            applied = applied, log = log, drift = drift, autoReapply = c.autoReapply, autoReconnect = c.autoReconnect,
             overrides = overrides, customProfiles = custom, activeProfile = profile,
         )
     }
@@ -265,6 +271,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAutoReapply(on: Boolean) {
         c.autoReapply = on
         _state.update { it.copy(autoReapply = on) }
+    }
+
+    fun setAutoReconnect(on: Boolean) {
+        c.autoReconnect = on
+        _state.update { it.copy(autoReconnect = on) }
     }
 
     fun clearMessage() = _state.update { it.copy(message = null) }

@@ -15,7 +15,7 @@ class DebloatEngineTest {
     )
     private val shell = FakeShell(TestSupport.deviceStates(*pkgs))
     private val store = StateStore(TestSupport.tempDir())
-    private val engine = DebloatEngine(shell, TestSupport.catalog, store, "TEST.BUILD.1", TestSupport.clock)
+    private val engine = DebloatEngine(shell, TestSupport.catalog, store, "TEST.BUILD.1", TestSupport.clock, TestSupport.userApps)
     private val installed = pkgs.toSet()
 
     private fun kinds(plan: Plan) = plan.changes.map { it.pkg to it.kind }
@@ -205,6 +205,75 @@ class DebloatEngineTest {
         assertEquals(2, store.log.readAll().count { it.kind == LogKind.drift })
         // The snapshot still holds the state from before Q2I, not the drifted one.
         assertEquals(40, store.readSnapshot()!!.packages.getValue("com.oculus.store").bucket)
+    }
+
+    // ---- Security: state files are untrusted input ----
+
+    private fun writeSnapshot(vararg entries: Pair<String, PackageState>) =
+        store.writeSnapshot(Snapshot(takenAt = "2026-11-18T10:00:00Z", osBuild = "TEST.BUILD.1", packages = entries.toMap()))
+
+    @Test fun injectedBackgroundModeNeverReachesTheShell() = runBlocking {
+        writeSnapshot("com.oculus.metrics" to PackageState(true, 40, "x; y"))
+        assertTrue(engine.restoreOne("com.oculus.metrics").ok)
+        assertTrue("cmd appops set com.oculus.metrics RUN_ANY_IN_BACKGROUND default" in shell.commands)
+        assertTrue(shell.commands.none { "x; y" in it || ";" in it })
+        val warning = store.log.readAll().first { it.kind == LogKind.info }
+        assertFalse(warning.ok)
+        assertTrue("unknown background setting" in warning.detail)
+    }
+
+    @Test fun injectedBackgroundModeOnWakeFallsBackToDefault() = runBlocking {
+        writeSnapshot("com.oculus.metrics" to PackageState(true, 30, "default;reboot"))
+        store.writeApplied(Applied(sleeping = listOf("com.oculus.metrics")))
+        shell.state["com.oculus.metrics"] = PackageState(true, 45, "ignore")
+        assertTrue(engine.apply(engine.planToggle("com.oculus.metrics", ChangeKind.WAKE), LogBy.user).ok)
+        assertEquals(PackageState(true, 30, "default"), shell.state["com.oculus.metrics"])
+        assertTrue(shell.commands.none { "reboot" in it })
+    }
+
+    @Test fun restoreNeverDisablesOrSleepsAProtectedPackage() = runBlocking {
+        writeSnapshot(
+            "com.oculus.vrshell" to PackageState(false, Buckets.RESTRICTED, "ignore"),
+            "com.oculus.metrics" to PackageState(false, 40, "default"),
+        )
+        val results = engine.restoreAll()
+        assertTrue(results.all { it.ok })
+        assertTrue(shell.commands.none { it == "pm disable-user --user 0 com.oculus.vrshell" })
+        assertTrue(shell.commands.none { it.startsWith("am set-standby-bucket com.oculus.vrshell restricted") })
+        assertEquals(PackageState(true, 40, "default"), shell.state["com.oculus.vrshell"])
+        assertTrue(results.first { it.change.pkg == "com.oculus.vrshell" }.message.startsWith("Left on"))
+        // An unprotected package still goes back to how the snapshot recorded it.
+        assertFalse(shell.state.getValue("com.oculus.metrics").enabled)
+    }
+
+    @Test fun systemPackagesAreNeverTreatedAsUserApps() = runBlocking {
+        val sys = "com.qualcomm.foo"
+        shell.state[sys] = PackageState(true, 40, "default")
+        val e = DebloatEngine(shell, TestSupport.catalog, store, "TEST.BUILD.1", TestSupport.clock) { false }
+        store.writeOverrides(mapOf(sys to Override.SLEEP))
+        assertTrue(e.planProfile(Profile.STOCK, installed + sys).changes.none { it.pkg == sys })
+        val forged = Plan(listOf(Change(sys, sys, ChangeKind.SLEEP, "x", Risk.LOW, userApp = true)))
+        val r = e.apply(forged, LogBy.user)
+        assertFalse(r.ok)
+        assertEquals(PackageState(true, 40, "default"), shell.state[sys])
+        // A caller claiming "user app" is not enough either.
+        assertTrue(e.planToggle(sys, ChangeKind.SLEEP, userApp = true).isEmpty)
+        assertNotNull(e.setOverride(sys, Override.SLEEP, userApp = true))
+        Unit
+    }
+
+    @Test fun stalePlanDoesNotUndoANewerChoice() = runBlocking {
+        val plan = engine.planProfile(Profile.MINIMAL, installed)
+        assertTrue(plan.changes.any { it.pkg == "com.oculus.explore" && it.kind == ChangeKind.DISABLE })
+        assertNull(engine.setOverride("com.oculus.explore", Override.KEEP_ON))
+        val r = engine.apply(plan, LogBy.profile)
+        val step = r.steps.single { it.change.pkg == "com.oculus.explore" }
+        assertFalse(step.ok)
+        assertEquals(DebloatEngine.STALE_PLAN, step.message)
+        assertTrue(shell.state.getValue("com.oculus.explore").enabled)
+        assertTrue(shell.commands.none { it.endsWith("com.oculus.explore") && it.startsWith("pm disable") })
+        // The rest of the plan still applied.
+        assertFalse(shell.state.getValue("com.oculus.store").enabled)
     }
 
     @Test fun processes() = runBlocking {

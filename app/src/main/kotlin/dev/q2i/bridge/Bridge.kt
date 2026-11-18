@@ -46,6 +46,12 @@ sealed interface BridgeState {
     /** adbd is reachable but the "Allow USB debugging?" prompt has not been accepted yet. */
     data object WaitingForAllow : BridgeState
     data class Unavailable(val reason: String) : BridgeState
+    /**
+     * Wireless debugging is switched off and Q2I leaves it that way until the user asks.
+     * [sinceQ2iTurnedItOn]: Q2I switched it on earlier in this boot, so someone (usually the user)
+     * switched it off since.
+     */
+    data class WirelessDebuggingOff(val sinceQ2iTurnedItOn: Boolean) : BridgeState
 }
 
 /**
@@ -55,6 +61,11 @@ sealed interface BridgeState {
  * It survives reboots once Q2I's key is authorized. Transport A: plain ADB to localhost:5555,
  * available after a PC ran `adb tcpip 5555` until the next reboot; the first connection there
  * shows the one-time "Allow" prompt that authorizes Q2I's key.
+ *
+ * Wireless debugging opens a TLS port on the Wi-Fi network, so Q2I switches it on only when asked
+ * to ([connect] with enableWireless): after a restart (BootReceiver), when the user presses
+ * Reconnect / Turn on, and during first-run setup (before Q2I has ever connected). Every other
+ * reconnect leaves the setting as the user left it.
  */
 class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     private val _state = MutableStateFlow<BridgeState>(BridgeState.Unavailable("Not connected yet"))
@@ -63,6 +74,7 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     private val connectLock = Mutex()
     private val commandLock = Mutex()
     private val random = SecureRandom()
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     @Volatile
     private var manager: AbsAdbConnectionManager? = null
@@ -79,19 +91,32 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     private fun AbsAdbConnectionManager.isAlive(): Boolean =
         isConnected && adbConnection?.isConnectionEstablished == true
 
-    /** Connects if needed. Safe to call repeatedly; returns the resulting state. */
-    suspend fun connect(allowTcp: Boolean = true): BridgeState = connectLock.withLock {
+    /** True until Q2I has connected once: the first-run setup may still switch wireless debugging on. */
+    val isFirstRun: Boolean get() = !prefs.getBoolean(KEY_EVER_CONNECTED, false)
+
+    /**
+     * Connects if needed. Safe to call repeatedly; returns the resulting state. Only with
+     * [enableWireless] (or during first-run setup) does Q2I switch wireless debugging on.
+     */
+    suspend fun connect(allowTcp: Boolean = true, enableWireless: Boolean = false): BridgeState = connectLock.withLock {
         if (isConnected) return@withLock _state.value
         manager?.let { stale -> manager = null; withContext(Dispatchers.IO) { close(stale) } }
         _state.value = BridgeState.Connecting
         val result = try {
             withContext(Dispatchers.IO) {
-                connectWireless() ?: if (allowTcp) connectTcp() else null
-            } ?: BridgeState.Unavailable(unavailableReason())
+                val wireless = wirelessDebuggingOn(enableWireless || isFirstRun)
+                (if (wireless) connectWireless() else null)
+                    ?: (if (allowTcp) connectTcp() else null)
+                    ?: if (wireless) BridgeState.Unavailable(UNREACHABLE) else offState(enableWireless)
+            }
+        } catch (e: AdbKeyDamagedException) {
+            Log.w(TAG, "ADB key unreadable", e)
+            BridgeState.Unavailable(e.message ?: "Q2I's connection key is damaged")
         } catch (e: CancellationException) {
             _state.value = BridgeState.Unavailable("Connecting took too long")
             throw e
         }
+        if (result is BridgeState.Connected) prefs.edit().putBoolean(KEY_EVER_CONNECTED, true).apply()
         _state.value = result
         Log.i(TAG, "Connection state: $result")
         result
@@ -104,7 +129,6 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     }
 
     private suspend fun connectWireless(): BridgeState? {
-        if (!ensureWirelessDebugging()) return null
         val m = newManager(timeoutSeconds = 15)
         val ok = runCatching { runInterruptible { m.connectTls(context, 12_000) } }
             .onFailure { Log.i(TAG, "Wireless debugging connection failed: $it") }
@@ -131,20 +155,35 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
         return null
     }
 
-    /** Turns wireless debugging on if it was switched off. Needs WRITE_SECURE_SETTINGS from setup. */
-    private fun ensureWirelessDebugging(): Boolean = try {
-        val cr = context.contentResolver
-        if (Settings.Global.getInt(cr, ADB_WIFI_ENABLED, 0) == 0) Settings.Global.putInt(cr, ADB_WIFI_ENABLED, 1)
-        true
-    } catch (e: SecurityException) {
-        Log.i(TAG, "Cannot switch on wireless debugging: $e")
+    private fun wirelessDebuggingEnabled(): Boolean =
         Settings.Global.getInt(context.contentResolver, ADB_WIFI_ENABLED, 0) == 1
+
+    private fun bootCount(): Int = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+
+    /**
+     * Whether wireless debugging is on, switching it on first only when [mayEnable].
+     * Needs WRITE_SECURE_SETTINGS from setup.
+     */
+    private fun wirelessDebuggingOn(mayEnable: Boolean): Boolean {
+        if (wirelessDebuggingEnabled()) return true
+        if (!mayEnable) return false
+        return try {
+            Settings.Global.putInt(context.contentResolver, ADB_WIFI_ENABLED, 1)
+            prefs.edit().putInt(KEY_ENABLED_AT_BOOT, bootCount()).apply()
+            Log.i(TAG, "Switched wireless debugging on")
+            true
+        } catch (e: SecurityException) {
+            Log.i(TAG, "Cannot switch on wireless debugging: $e")
+            false
+        }
     }
 
-    private fun unavailableReason(): String = when {
-        Settings.Global.getInt(context.contentResolver, ADB_WIFI_ENABLED, 0) == 0 ->
-            "Wireless debugging is off and Q2I isn't allowed to switch it on. Run the setup on a PC once."
-        else -> "Q2I couldn't reach the headset's debugging service. Make sure Wi-Fi is on."
+    /** Why nothing connected while wireless debugging is off. */
+    private fun offState(enableRequested: Boolean): BridgeState = when {
+        enableRequested || isFirstRun -> BridgeState.Unavailable(
+            "Wireless debugging is off and Q2I isn't allowed to switch it on. Run the setup on a PC once.",
+        )
+        else -> BridgeState.WirelessDebuggingOff(prefs.getInt(KEY_ENABLED_AT_BOOT, Int.MIN_VALUE) == bootCount())
     }
 
     private fun portOpen(port: Int): Boolean = runCatching {
@@ -276,6 +315,10 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
         private const val LOCALHOST = "127.0.0.1"
         const val TCP_PORT = 5555
         private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
+        private const val PREFS = "q2i_bridge"
+        private const val KEY_EVER_CONNECTED = "everConnected"
+        private const val KEY_ENABLED_AT_BOOT = "wifiAdbEnabledAtBoot"
+        private const val UNREACHABLE = "Q2I couldn't reach the headset's debugging service. Make sure Wi-Fi is on."
         private const val COMMAND_TIMEOUT_MS = 30_000L
         private const val PROBE_TIMEOUT_MS = 3_000L
         private const val RECONNECT_TIMEOUT_MS = 20_000L

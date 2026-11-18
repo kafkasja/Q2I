@@ -275,7 +275,7 @@ select_quest() {
 find_json_tool() {
     local py
     for py in python3 python; do
-        if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import json, sys' >/dev/null 2>&1 </dev/null; then
+        if command -v "$py" >/dev/null 2>&1 && "$py" -I -c 'import json, sys' >/dev/null 2>&1 </dev/null; then
             JSON_TOOL=$py; return 0
         fi
     done
@@ -334,7 +334,7 @@ json_query() {
         jq -r "$filter" <"$f" | tr -d '\r'
         return "${PIPESTATUS[0]}"
     fi
-    "$JSON_TOOL" -c "$JSON_PY" "$q" <"$f" | tr -d '\r'
+    "$JSON_TOOL" -I -c "$JSON_PY" "$q" <"$f" | tr -d '\r'
     return "${PIPESTATUS[0]}"
 }
 

@@ -12,8 +12,15 @@
 
         powershell -ExecutionPolicy Bypass -File q2i-setup.ps1 -ReconnectOnly
 
+    Port 5555 stays open to the local network until the headset restarts. Once Q2I shows
+    "Connected", close it (USB only):
+
+        powershell -ExecutionPolicy Bypass -File q2i-setup.ps1 -CloseTcp
+
 .PARAMETER Apk
-    APK to install. Default: the debug build in the repository, then q2i.apk next to this script.
+    APK to install. Default: the release build in the repository, then the debug build,
+    then q2i.apk next to this script. Use release builds for everyday use: a debug build
+    lets anyone with USB access read Q2I's connection key.
 .PARAMETER Address
     Connect over Wi-Fi to ip[:port] instead of USB.
 .PARAMETER Serial
@@ -22,6 +29,8 @@
     Full path to adb.exe if it isn't on PATH or in the Android SDK.
 .PARAMETER ReconnectOnly
     Only re-enable the bridge (adb tcpip 5555). Needed after every headset restart.
+.PARAMETER CloseTcp
+    Only close port 5555 (adb usb) after Q2I has connected. Needs a USB connection.
 .PARAMETER DryRun
     Print the commands that would change the headset instead of running them.
 
@@ -36,6 +45,7 @@ param(
     [string]$Serial,
     [string]$AdbPath,
     [switch]$ReconnectOnly,
+    [switch]$CloseTcp,
     [switch]$DryRun
 )
 
@@ -86,6 +96,20 @@ function Enable-Bridge {
 Initialize-Adb $AdbPath
 Select-Quest -Address $Address -Serial $Serial
 
+if ($CloseTcp) {
+    # Over Wi-Fi, "adb usb" would cut the very connection this script uses.
+    if ($Address -or $script:AdbSerial -match ':|_adb') {
+        Exit-WithError 'Closing port 5555 needs the headset connected over USB. Plug it in and run this again without -Address.'
+    }
+    Write-Step "Closing port $BridgePort"
+    Write-Info 'Q2I keeps working over wireless debugging; its connection drops for a moment and comes back.'
+    $r = Invoke-AdbChange -Arguments @('usb') -TimeoutSec 30
+    if ($r.ExitCode -ne 0) { Exit-WithError "adb usb failed: $(Get-FirstLine $r.Output)" }
+    Write-Host ''
+    Write-Host "Done. Port $BridgePort is closed." -ForegroundColor Green
+    exit 0
+}
+
 if ($ReconnectOnly) {
     if (-not (Enable-Bridge)) { exit 1 }
     Write-Host ''
@@ -125,6 +149,7 @@ if ($Apk) {
 } else {
     $apkPath = $null
     foreach ($c in @(
+            (Join-Path $repoRoot 'app\build\outputs\apk\release\app-release.apk'),
             (Join-Path $repoRoot 'app\build\outputs\apk\debug\app-debug.apk'),
             (Join-Path $repoRoot 'core\build\outputs\apk\debug\core-debug.apk'),
             (Join-Path $PSScriptRoot 'q2i.apk'))) {
@@ -135,6 +160,10 @@ if ($Apk) {
     }
 }
 Write-Info "APK: $apkPath"
+if ($apkPath -match 'debug') {
+    Write-Warn 'This is a debug build. Anyone with USB access to the headset can copy Q2I''s connection key from it.'
+    Write-Warn 'Use a release build for everyday use.'
+}
 $r = Invoke-AdbChange -Arguments @('install', '-r', $apkPath) -TimeoutSec 300
 if ($r.ExitCode -ne 0 -or ($r.Output -match 'Failure')) {
     $msg = $r.Output -split "`n" | Where-Object { $_ -match 'Failure|error' } | Select-Object -First 1
@@ -178,6 +207,8 @@ Write-Info '2. Q2I connects to its bridge and the headset asks "Allow USB debugg
 Write-Info '   Tick "Always allow from this computer" and press Allow. This is Q2I itself asking,'
 Write-Info '   so it only appears once.'
 Write-Info '3. After every headset restart, plug in and run: q2i-setup.ps1 -ReconnectOnly'
+Write-Info "Port $BridgePort stays open to your local network until the headset restarts. Once Q2I shows"
+Write-Info '"Connected", you can close it with the headset on USB: q2i-setup.ps1 -CloseTcp'
 
 # ---- health check
 Write-Step 'Health check'

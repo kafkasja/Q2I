@@ -9,9 +9,10 @@ object Parsers {
     /** `am get-standby-bucket <pkg>` → bucket number, or null for errors and unknown packages. */
     fun standbyBucket(stdout: String): Int? = stdout.trim().lineSequence().firstOrNull()?.trim()?.toIntOrNull()
 
-    /** `cmd appops get <pkg> RUN_ANY_IN_BACKGROUND` → mode (`default` when nothing is set). */
+    /** `cmd appops get <pkg> RUN_ANY_IN_BACKGROUND` → mode (`default` when nothing is set or the mode is unknown). */
     fun runAnyInBackground(stdout: String): String =
-        Regex("""RUN_ANY_IN_BACKGROUND: (\w+)""").find(stdout)?.groupValues?.get(1) ?: "default"
+        Regex("""RUN_ANY_IN_BACKGROUND: (\w+)""").find(stdout)?.groupValues?.get(1)
+            ?.takeIf(Commands::isValidMode) ?: "default"
 
     private val metaProcess = Regex("""^(com\.oculus|com\.meta|com\.facebook|horizonos)\.""")
 

@@ -39,6 +39,13 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, openSettings: (String) -> 
                         style = MaterialTheme.typography.bodyLarge, color = Q2IColors.warning,
                     )
                 }
+                if (state.bridge is BridgeState.WirelessDebuggingOff) {
+                    Text(
+                        "Q2I doesn't switch wireless debugging on by itself while you use the headset. Press Turn on to " +
+                            "let Q2I make changes again.",
+                        style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
+                    )
+                }
                 if (state.bridge is BridgeState.Unavailable) {
                     Text(
                         "If it doesn't reconnect: make sure Wi-Fi is on, then press Reconnect. If that still fails, " +
@@ -47,8 +54,26 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, openSettings: (String) -> 
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PrimaryButton("Reconnect", enabled = state.bridge !is BridgeState.Connected && state.bridge != BridgeState.Connecting) { vm.reconnect() }
+                    PrimaryButton(
+                        if (state.bridge is BridgeState.WirelessDebuggingOff) "Turn on" else "Reconnect",
+                        enabled = state.bridge !is BridgeState.Connected && state.bridge != BridgeState.Connecting,
+                    ) { vm.reconnect() }
                 }
+            }
+        }
+
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Reconnect automatically after restart", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "After a restart, Q2I switches wireless debugging back on so it can reconnect without a PC. This keeps " +
+                            "the headset's debugging service available on your Wi-Fi network. Turn this off to keep wireless " +
+                            "debugging off after a restart; Q2I then only reconnects when you press Reconnect.",
+                        style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
+                    )
+                }
+                Switch(state.autoReconnect, vm::setAutoReconnect)
             }
         }
 

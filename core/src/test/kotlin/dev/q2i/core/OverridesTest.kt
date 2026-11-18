@@ -19,7 +19,7 @@ class OverridesTest {
     private val dir = TestSupport.tempDir()
     private val store = StateStore(dir)
     private val cat = TestSupport.catalog
-    private val engine = DebloatEngine(shell, cat, store, "TEST.BUILD.1", TestSupport.clock)
+    private val engine = DebloatEngine(shell, cat, store, "TEST.BUILD.1", TestSupport.clock, TestSupport.userApps)
     private val installed = pkgs.toSet()
 
     private fun kinds(plan: Plan) = plan.changes.map { it.pkg to it.kind }

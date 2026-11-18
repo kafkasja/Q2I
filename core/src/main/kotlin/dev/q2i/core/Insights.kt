@@ -68,6 +68,12 @@ data class InsightInput(
     /** Horizon OS version the catalog was verified on, and the one the headset runs. */
     val catalogVrosBuild: Int? = null,
     val deviceVrosBuild: Int? = null,
+    /**
+     * Wireless debugging is off and Q2I leaves it off until the user asks. [wirelessTurnedOffSinceQ2i]:
+     * it was switched off after Q2I had switched it on in this boot.
+     */
+    val wirelessDebuggingOff: Boolean = false,
+    val wirelessTurnedOffSinceQ2i: Boolean = false,
 )
 
 const val BASELINE_META_PROCESSES = 27
@@ -148,7 +154,17 @@ class InsightsEngine(private val clock: Clock) {
             )
         }
 
-        if (!input.bridgeConnected) {
+        if (!input.bridgeConnected && input.wirelessDebuggingOff) {
+            val why = if (input.wirelessTurnedOffSinceQ2i) "Wireless debugging was switched off since Q2I turned it on. " else ""
+            out += Insight(
+                id = "bridge",
+                severity = Severity.INFO,
+                title = "Wireless debugging is off",
+                body = "${why}Q2I uses it to change system apps, so for now it only shows information. Turn it on to let " +
+                    "Q2I make changes. Q2I doesn't switch it on by itself while you use the headset. Everything you already changed stays in place.",
+                action = SuggestedAction(ActionKind.RECONNECT_BRIDGE, null, "Turn on"),
+            )
+        } else if (!input.bridgeConnected) {
             out += Insight(
                 id = "bridge",
                 severity = Severity.INFO,

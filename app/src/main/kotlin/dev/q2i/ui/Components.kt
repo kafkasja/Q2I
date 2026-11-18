@@ -139,6 +139,8 @@ fun bridgeText(b: BridgeState): Pair<String, Color> = when (b) {
     BridgeState.Connecting -> "Connecting…" to Q2IColors.info
     BridgeState.WaitingForAllow -> "Waiting for you to tap \"Allow\" on the debugging prompt" to Q2IColors.warning
     is BridgeState.Unavailable -> "Not connected: ${b.reason}" to Q2IColors.warning
+    is BridgeState.WirelessDebuggingOff ->
+        "Wireless debugging is off. Turn it on to let Q2I make changes." to Q2IColors.warning
 }
 
 @Composable

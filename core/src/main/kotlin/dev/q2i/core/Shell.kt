@@ -16,6 +16,11 @@ object Commands {
 
     fun requireValid(pkg: String): String = pkg.also { require(pkgName.matches(it)) { "Invalid package name: $it" } }
 
+    /** The RUN_ANY_IN_BACKGROUND modes `cmd appops set` accepts. Nothing else reaches a command line. */
+    val runAnyInBackgroundModes = setOf("default", "allow", "ignore", "deny", "foreground")
+
+    fun isValidMode(mode: String) = mode in runAnyInBackgroundModes
+
     const val LIST_DISABLED = "pm list packages -d"
     const val LIST_PROCESSES = "ps -A -o NAME"
     fun disable(pkg: String) = "pm disable-user --user 0 ${requireValid(pkg)}"
@@ -23,7 +28,10 @@ object Commands {
     fun getBucket(pkg: String) = "am get-standby-bucket ${requireValid(pkg)}"
     fun setBucket(pkg: String, bucket: Int) = "am set-standby-bucket ${requireValid(pkg)} ${Buckets.name(bucket)}"
     fun getRunAnyInBackground(pkg: String) = "cmd appops get ${requireValid(pkg)} RUN_ANY_IN_BACKGROUND"
-    fun setRunAnyInBackground(pkg: String, mode: String) = "cmd appops set ${requireValid(pkg)} RUN_ANY_IN_BACKGROUND $mode"
+    fun setRunAnyInBackground(pkg: String, mode: String): String {
+        require(isValidMode(mode)) { "Invalid background mode: $mode" }
+        return "cmd appops set ${requireValid(pkg)} RUN_ANY_IN_BACKGROUND $mode"
+    }
 }
 
 object Buckets {

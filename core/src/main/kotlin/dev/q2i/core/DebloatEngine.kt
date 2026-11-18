@@ -11,7 +11,10 @@ data class Change(
     val reason: String,
     val risk: Risk,
     val breaks: String = "",
-    /** A third-party app the user installed; these may be deep-slept without a catalog entry. */
+    /**
+     * A third-party app the user installed; these may be deep-slept without a catalog entry.
+     * Display only: the engine decides with its own `isUserApp` check, never with this flag.
+     */
     val userApp: Boolean = false,
 )
 
@@ -54,8 +57,18 @@ class DebloatEngine(
     private val store: StateStore,
     private val osBuild: String,
     private val clock: Clock = Clock.systemUTC(),
+    /**
+     * True for a third-party app the user installed (on the headset: not FLAG_SYSTEM). This is
+     * the only source of truth for "user app" in safety checks; flags passed in by callers can
+     * only narrow it. The default treats nothing as a user app.
+     */
+    private val isUserApp: (String) -> Boolean = { false },
 ) {
     private fun label(pkg: String) = catalog?.get(pkg)?.label ?: pkg
+
+    /** A user app that may be deep-slept without a catalog entry. */
+    private fun sleepableUserApp(pkg: String) =
+        isUserApp(pkg) && !isMetaPackage(pkg) && !Protection.isHardProtected(pkg)
 
     // ---- Reading device state ----
 
@@ -105,7 +118,7 @@ class DebloatEngine(
         // Overrides on apps the catalog doesn't list (the user's own apps): only deep sleep is possible.
         for ((pkg, o) in overrides.toSortedMap()) {
             if (pkg !in installed || cat[pkg] != null) continue
-            val userApp = !isMetaPackage(pkg) && !Protection.isHardProtected(pkg)
+            val userApp = sleepableUserApp(pkg)
             val res = Policy.resolve(pkg, cat, profile, o, userApp)
             if (res.source == Source.PROTECTED && res.requested != ProfileAction.KEEP) {
                 skipped += Skip(pkg, pkg, PROTECTED)
@@ -129,6 +142,7 @@ class DebloatEngine(
         userApp: Boolean = false,
     ): Plan {
         val e = catalog?.get(pkg)
+        @Suppress("NAME_SHADOWING") val userApp = userApp && isUserApp(pkg)
         val res = Policy.resolve(pkg, catalog, profile, override, userApp)
         if (res.source == Source.PROTECTED && res.requested != ProfileAction.KEEP) {
             return Plan(emptyList(), listOf(Skip(pkg, label(pkg), PROTECTED)))
@@ -180,7 +194,7 @@ class DebloatEngine(
      * FOLLOW_PROFILE removes the override.
      */
     fun setOverride(pkg: String, o: Override, userApp: Boolean = false): String? {
-        Policy.overrideRefusal(pkg, o, catalog, userApp)?.let { return it }
+        Policy.overrideRefusal(pkg, o, catalog, userApp && isUserApp(pkg))?.let { return it }
         val before = store.readOverrides()[pkg] ?: Override.FOLLOW_PROFILE
         if (before == o) return null
         store.updateOverrides { if (o == Override.FOLLOW_PROFILE) it - pkg else it + (pkg to o) }
@@ -199,7 +213,7 @@ class DebloatEngine(
             ChangeKind.SLEEP -> "Put into deep sleep by you"
             ChangeKind.WAKE -> "Woken up by you"
         }
-        val change = Change(pkg, label, kind, reason, e?.risk ?: Risk.LOW, e?.breaks.orEmpty(), userApp)
+        val change = Change(pkg, label, kind, reason, e?.risk ?: Risk.LOW, e?.breaks.orEmpty(), userApp && isUserApp(pkg))
         val refusal = refusal(change)
         return if (refusal == null) Plan(listOf(change), recordOverrides = true)
         else Plan(emptyList(), listOf(Skip(pkg, label, refusal)))
@@ -209,7 +223,7 @@ class DebloatEngine(
     fun refusal(c: Change): String? {
         if (c.kind == ChangeKind.ENABLE || c.kind == ChangeKind.WAKE) return null
         if (Protection.isHardProtected(c.pkg)) return PROTECTED
-        if (c.kind == ChangeKind.SLEEP && c.userApp && !isMetaPackage(c.pkg)) return null
+        if (c.kind == ChangeKind.SLEEP && sleepableUserApp(c.pkg)) return null
         val cat = catalog ?: return NO_CATALOG
         return when {
             cat.isProtected(c.pkg) -> PROTECTED
@@ -230,15 +244,29 @@ class DebloatEngine(
             return ApplyResult(emptyList(), "Could not take a snapshot first: ${e.message}")
         }
         val snapshot = store.readSnapshot()
+        // A profile or drift plan can be older than the user's latest choice for an app; it must never undo that choice.
+        val overrides = if (plan.recordOverrides) emptyMap() else store.readOverrides()
         val steps = plan.changes.map { c ->
+            if (contradicts(overrides[c.pkg], c.kind)) {
+                log(LogKind.info, c.pkg, STALE_PLAN, by, true)
+                return@map StepResult(c, false, STALE_PLAN)
+            }
             val refusal = refusal(c)
-            val result = if (refusal != null) StepResult(c, false, refusal) else execute(c, snapshot?.packages?.get(c.pkg))
+            val result = if (refusal != null) StepResult(c, false, refusal) else execute(c, snapshot?.packages?.get(c.pkg), by)
             log(c.kind.logKind, c.pkg, if (result.ok) c.reason else result.message, by, result.ok)
             if (result.ok && plan.recordOverrides) recordChoice(c)
             result
         }
         if (plan.profile != null) store.updateApplied { it.copy(profile = plan.profile.id) }
         return ApplyResult(steps)
+    }
+
+    /** True when [kind] would move a package away from what the user chose for it. */
+    private fun contradicts(o: Override?, kind: ChangeKind): Boolean = when (o) {
+        null, Override.FOLLOW_PROFILE -> false
+        Override.KEEP_ON -> kind != ChangeKind.ENABLE && kind != ChangeKind.WAKE
+        Override.SLEEP -> kind != ChangeKind.ENABLE && kind != ChangeKind.SLEEP
+        Override.OFF -> kind != ChangeKind.WAKE && kind != ChangeKind.DISABLE
     }
 
     /** A manual change through Q2I is remembered so profiles and drift checks never undo it. */
@@ -248,10 +276,10 @@ class DebloatEngine(
             ChangeKind.SLEEP -> Override.SLEEP
             ChangeKind.DISABLE -> Override.OFF
         }
-        if (Policy.overrideRefusal(c.pkg, o, catalog, c.userApp) == null) store.updateOverrides { it + (c.pkg to o) }
+        if (Policy.overrideRefusal(c.pkg, o, catalog, isUserApp(c.pkg)) == null) store.updateOverrides { it + (c.pkg to o) }
     }
 
-    private suspend fun execute(c: Change, original: PackageState?): StepResult {
+    private suspend fun execute(c: Change, original: PackageState?, by: LogBy): StepResult {
         val cmds = when (c.kind) {
             ChangeKind.DISABLE -> listOf(Commands.disable(c.pkg))
             ChangeKind.ENABLE -> listOf(Commands.enable(c.pkg))
@@ -259,7 +287,7 @@ class DebloatEngine(
                 Commands.setBucket(c.pkg, Buckets.RESTRICTED),
                 Commands.setRunAnyInBackground(c.pkg, "ignore"),
             )
-            ChangeKind.WAKE -> wakeCommands(c.pkg, original)
+            ChangeKind.WAKE -> wakeCommands(c.pkg, original, by)
         }
         for (cmd in cmds) {
             val r = shell.run(cmd)
@@ -277,10 +305,27 @@ class DebloatEngine(
     }
 
     /** Wake = put back the original bucket and background mode. */
-    private fun wakeCommands(pkg: String, original: PackageState?): List<String> {
+    private fun wakeCommands(pkg: String, original: PackageState?, by: LogBy): List<String> {
         val bucket = original?.bucket?.takeIf { Buckets.isSettable(it) && it != Buckets.RESTRICTED } ?: Buckets.ACTIVE
-        val mode = original?.runAnyInBackground?.takeIf { it != "ignore" } ?: "default"
+        val mode = original?.let { safeMode(pkg, it.runAnyInBackground, by) }?.takeIf { it != "ignore" } ?: "default"
         return listOf(Commands.setBucket(pkg, bucket), Commands.setRunAnyInBackground(pkg, mode))
+    }
+
+    /**
+     * [mode] from the snapshot if it is a real background mode, else "default" plus a log entry.
+     * The snapshot is a file other tools can edit, so it is never trusted as a command argument.
+     */
+    private fun safeMode(pkg: String, mode: String, by: LogBy): String {
+        if (Commands.isValidMode(mode)) return mode
+        log(LogKind.info, pkg, "The snapshot had an unknown background setting (\"${mode.take(40)}\"); used \"default\" instead", by, false)
+        return "default"
+    }
+
+    /** True when Q2I must never turn [pkg] off ([kind] DISABLE) or put it to sleep ([kind] SLEEP). */
+    private fun mustStayOn(pkg: String, kind: ChangeKind): Boolean = when {
+        Protection.isHardProtected(pkg) -> true
+        kind == ChangeKind.SLEEP && sleepableUserApp(pkg) -> false
+        else -> catalog?.isProtected(pkg) != false
     }
 
     /** Records the original state of [pkgs] not in the snapshot yet. Existing entries are never overwritten. */
@@ -306,15 +351,24 @@ class DebloatEngine(
             log(LogKind.info, pkg, "Nothing to restore: Q2I never changed this package", by, true)
             return StepResult(change, true, "Q2I never changed this package")
         }
+        // Protection is re-checked here as in apply(): an edited snapshot must not turn off the shell.
+        val leaveOn = !original.enabled && mustStayOn(pkg, ChangeKind.DISABLE)
+        val noSleep = mustStayOn(pkg, ChangeKind.SLEEP)
+        val mode = safeMode(pkg, original.runAnyInBackground, by).let { if (noSleep && it == "ignore") "default" else it }
         val cmds = buildList {
-            add(if (original.enabled) Commands.enable(pkg) else Commands.disable(pkg))
-            original.bucket?.takeIf { Buckets.isSettable(it) }?.let { add(Commands.setBucket(pkg, it)) }
-            add(Commands.setRunAnyInBackground(pkg, original.runAnyInBackground))
+            add(if (original.enabled || leaveOn) Commands.enable(pkg) else Commands.disable(pkg))
+            original.bucket?.takeIf { Buckets.isSettable(it) && !(noSleep && it == Buckets.RESTRICTED) }
+                ?.let { add(Commands.setBucket(pkg, it)) }
+            add(Commands.setRunAnyInBackground(pkg, mode))
         }
         val failures = cmds.map { shell.run(it) }.filterNot { it.ok }
         val ok = failures.isEmpty()
         if (ok) store.updateApplied { it.copy(disabled = it.disabled - pkg, sleeping = it.sleeping - pkg) }
-        val msg = if (ok) "Restored to original state" else failures.first().message
+        val msg = when {
+            !ok -> failures.first().message
+            leaveOn -> "Left on: protected, so Q2I never turns it off"
+            else -> "Restored to original state"
+        }
         log(LogKind.restore, pkg, msg, by, ok)
         return StepResult(change, ok, msg)
     }
@@ -368,7 +422,7 @@ class DebloatEngine(
         val wanted = items.filter { overrides[it.pkg] != Override.KEEP_ON }
         wanted.forEach { log(LogKind.drift, it.pkg, "${it.label} was ${it.actual}; re-applying", by, true) }
         val changes = wanted.map {
-            Change(it.pkg, it.label, it.expected, "Re-applied after it was changed back", catalog?.get(it.pkg)?.risk ?: Risk.LOW, userApp = catalog?.get(it.pkg) == null)
+            Change(it.pkg, it.label, it.expected, "Re-applied after it was changed back", catalog?.get(it.pkg)?.risk ?: Risk.LOW, userApp = isUserApp(it.pkg))
         }
         return apply(Plan(changes), by)
     }
@@ -379,6 +433,7 @@ class DebloatEngine(
     companion object {
         const val NO_CATALOG = "No catalog for this OS build, so Q2I will not change anything"
         const val PROTECTED = "Protected: Q2I never changes this package"
+        const val STALE_PLAN = "Skipped: you changed this app since the preview"
 
         fun isMetaPackage(pkg: String) =
             listOf("com.oculus.", "com.meta.", "com.facebook.", "horizonos.").any { pkg.startsWith(it) }

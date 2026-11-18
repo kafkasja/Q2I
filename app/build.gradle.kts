@@ -51,6 +51,8 @@ dependencies {
     implementation(libs.libadb)
     implementation(libs.conscrypt)
     implementation(libs.bouncycastle.pkix)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
 }
 
 // Bundles every catalog JSON file from the repo root as assets/catalog/.

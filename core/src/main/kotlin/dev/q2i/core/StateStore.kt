@@ -3,16 +3,25 @@ package dev.q2i.core
 import java.io.File
 
 /**
- * snapshot.json, applied.json, overrides.json, profiles.json and log.jsonl in one directory (on the headset:
- * /sdcard/Android/data/dev.q2i/files/state/). Writes go through a temp file so a crash never
- * leaves half a file behind.
+ * snapshot.json, applied.json, overrides.json, profiles.json and log.jsonl in one directory.
+ *
+ * On the headset [dir] is app-private (`files/state/`) and is the only copy Q2I reads: these files
+ * drive privileged actions, so nothing outside the app may change them. After every write the file
+ * is copied to [mirrorDir] (`/sdcard/Android/data/dev.q2i/files/state/`), where the PC scripts
+ * read it. The mirror is never read back. Writes go through a temp file so a crash never leaves
+ * half a file behind.
  */
-class StateStore(val dir: File) {
-    private val snapshotFile = File(dir, "snapshot.json")
-    private val appliedFile = File(dir, "applied.json")
-    private val overridesFile = File(dir, "overrides.json")
-    private val profilesFile = File(dir, "profiles.json")
-    val log = ActionLog(File(dir, "log.jsonl"))
+class StateStore(val dir: File, private val mirrorDir: File? = null) {
+    private val snapshotFile = File(dir, SNAPSHOT)
+    private val appliedFile = File(dir, APPLIED)
+    private val overridesFile = File(dir, OVERRIDES)
+    private val profilesFile = File(dir, PROFILES)
+    val log = ActionLog(File(dir, LOG), mirrorDir?.let { File(it, LOG) }) { lastMirrorError = it }
+
+    /** Why the last copy to the PC-readable mirror failed, or null. The private copy is always written. */
+    @Volatile
+    var lastMirrorError: String? = null
+        private set
 
     fun readSnapshot(): Snapshot? = read(snapshotFile)?.let { Json.decodeFromString(Snapshot.serializer(), it) }
 
@@ -51,10 +60,47 @@ class StateStore(val dir: File) {
     fun updateProfiles(change: (List<CustomProfile>) -> List<CustomProfile>): List<CustomProfile> =
         change(readProfiles()).also(::writeProfiles)
 
+    /**
+     * One-time move from the old shared-storage location: copies the state files from [old] when
+     * [dir] has none of them yet. Returns the names copied. Later calls do nothing.
+     */
+    @Synchronized
+    fun migrateFrom(old: File): List<String> {
+        val marker = File(dir, MIGRATED)
+        if (marker.isFile) return emptyList()
+        val copied = if (FILES.none { File(dir, it).isFile }) {
+            FILES.filter { File(old, it).isFile }.onEach { File(old, it).copyTo(File(dir, it), overwrite = true) }
+        } else {
+            emptyList()
+        }
+        dir.mkdirs()
+        marker.writeText("")
+        if (copied.isNotEmpty()) mirrorAll()
+        return copied
+    }
+
+    /** Copies every private state file to the mirror, e.g. after a migration or when the mirror was deleted. */
+    fun mirrorAll() {
+        val m = mirrorDir ?: return
+        lastMirrorError = runCatching {
+            FILES.forEach { name ->
+                val f = File(dir, name)
+                if (f.isFile) atomicWrite(m, File(m, name), f.readText())
+            }
+        }.exceptionOrNull()?.let { "Could not copy Q2I's state for PC scripts: ${it.message}" }
+    }
+
     private fun read(file: File): String? = file.takeIf { it.isFile }?.readText()
 
     @Synchronized
     private fun write(file: File, text: String) {
+        atomicWrite(dir, file, text)
+        val m = mirrorDir ?: return
+        lastMirrorError = runCatching { atomicWrite(m, File(m, file.name), text) }
+            .exceptionOrNull()?.let { "Could not copy ${file.name} for PC scripts: ${it.message}" }
+    }
+
+    private fun atomicWrite(dir: File, file: File, text: String) {
         dir.mkdirs()
         val tmp = File(dir, file.name + ".tmp")
         tmp.writeText(text)
@@ -63,14 +109,30 @@ class StateStore(val dir: File) {
             check(tmp.renameTo(file)) { "Could not write $file" }
         }
     }
+
+    companion object {
+        const val SNAPSHOT = "snapshot.json"
+        const val APPLIED = "applied.json"
+        const val OVERRIDES = "overrides.json"
+        const val PROFILES = "profiles.json"
+        const val LOG = "log.jsonl"
+        private const val MIGRATED = ".migrated"
+        val FILES = listOf(SNAPSHOT, APPLIED, OVERRIDES, PROFILES, LOG)
+    }
 }
 
-/** Append-only JSONL action log. */
-class ActionLog(val file: File) {
+/** Append-only JSONL action log. Each line is also appended to [mirror] when there is one. */
+class ActionLog(val file: File, private val mirror: File? = null, private val onMirrorError: (String?) -> Unit = {}) {
     @Synchronized
     fun append(entry: LogEntry) {
+        val line = Json.encodeToString(LogEntry.serializer(), entry) + "\n"
         file.parentFile?.mkdirs()
-        file.appendText(Json.encodeToString(LogEntry.serializer(), entry) + "\n")
+        file.appendText(line)
+        val m = mirror ?: return
+        runCatching {
+            m.parentFile?.mkdirs()
+            m.appendText(line)
+        }.exceptionOrNull()?.let { onMirrorError("Could not copy the log for PC scripts: ${it.message}") }
     }
 
     /** All entries, oldest first. Lines that fail to parse are skipped. */
