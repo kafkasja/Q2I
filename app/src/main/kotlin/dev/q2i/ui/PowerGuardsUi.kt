@@ -313,8 +313,8 @@ fun PowerGuardsSettings(vm: PowerGuardsViewModel = viewModel()) {
                 SwitchRow(
                     "Turn Bluetooth off while asleep",
                     "Bluetooth headphones, keyboards and gamepads disconnect while the headset sleeps and need to reconnect " +
-                        "after it wakes. Q2I turns it back on as soon as you wake the headset; if your controllers ever don't respond after " +
-                        "waking, switch this off.",
+                        "after it wakes. Q2I turns it back on as soon as you wake the headset. Your Quest controllers are not affected: " +
+                        "they use their own wireless link, not Bluetooth.",
                     cfg.bluetoothOff,
                 ) { on -> vm.setConfig { it.copy(bluetoothOff = on) } }
                 if (cfg.sleepGuardOn || cfg.autoKeepAwake) {
