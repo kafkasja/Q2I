@@ -32,7 +32,18 @@ else
     C_CYAN=""; C_GREEN=""; C_YELLOW=""; C_RED=""; C_MAGENTA=""; C_OFF=""
 fi
 
-step() { printf '\n%s==> %s%s\n' "$C_CYAN" "$1" "$C_OFF"; }
+# Steps are numbered ("Step 3 of 7: ...") when a script sets Q2I_STEP_TOTAL.
+Q2I_STEP_NO=0
+Q2I_STEP_TOTAL=0
+step() {
+    if [ "$Q2I_STEP_TOTAL" -gt 0 ]; then
+        Q2I_STEP_NO=$((Q2I_STEP_NO + 1))
+        [ "$Q2I_STEP_NO" -le "$Q2I_STEP_TOTAL" ] || Q2I_STEP_TOTAL=$Q2I_STEP_NO
+        printf '\n%sStep %s of %s: %s%s\n' "$C_CYAN" "$Q2I_STEP_NO" "$Q2I_STEP_TOTAL" "$1" "$C_OFF"
+    else
+        printf '\n%s==> %s%s\n' "$C_CYAN" "$1" "$C_OFF"
+    fi
+}
 ok()   { printf '%s  [ok]   %s%s\n' "$C_GREEN" "$1" "$C_OFF"; }
 warn() { printf '%s  [warn] %s%s\n' "$C_YELLOW" "$1" "$C_OFF" >&2; }
 fail() { printf '%s  [fail] %s%s\n' "$C_RED" "$1" "$C_OFF" >&2; }
@@ -40,6 +51,24 @@ info() { printf '         %s\n' "$1"; }
 dry()  { printf '%s  [dry-run] %s%s\n' "$C_MAGENTA" "$1" "$C_OFF"; }
 say()  { printf '%s%s%s\n' "$2" "$1" "$C_OFF"; }    # say <text> <color>
 die()  { fail "$1"; exit "${2:-1}"; }
+
+# True when someone can answer questions on this terminal.
+is_interactive() { [ -t 0 ] && [ -t 1 ]; }
+
+# read_yes_no "<question>" <default 1|0>: Enter alone gives the default; without a
+# terminal, returns the default. Returns 0 for yes.
+read_yes_no() {
+    local q=$1 def=${2:-1} hint="[Y/n]" a
+    [ "$def" = 1 ] || hint="[y/N]"
+    if ! is_interactive; then [ "$def" = 1 ]; return; fi
+    printf '%s %s ' "$q" "$hint"
+    read -r a || a=""
+    case "$a" in
+        "") [ "$def" = 1 ] ;;
+        y|Y|yes|YES|Yes) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 first_line() { printf '%s\n' "$1" | awk 'NF { sub(/^[ \t]+/, ""); print; exit }'; }
 
@@ -92,18 +121,77 @@ find_adb() {
         "$HOME/platform-tools/adb" \
         "$HOME/Downloads/platform-tools/adb" \
         "${LOCALAPPDATA:+$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}" \
-        "${ANDROID_HOME:+$ANDROID_HOME/platform-tools/adb.exe}"; do
+        "${ANDROID_HOME:+$ANDROID_HOME/platform-tools/adb.exe}" \
+        "$Q2I_SCRIPT_DIR/platform-tools/adb" \
+        "$Q2I_SCRIPT_DIR/platform-tools/adb.exe"; do
         if [ -n "$c" ] && [ -f "$c" ]; then printf '%s' "$c"; return 0; fi
     done
     return 1
 }
 
+# Downloads Google's official platform-tools into a "platform-tools" folder next to these
+# scripts. Nothing is installed system-wide and no admin rights are needed. Prints the path
+# of adb; returns non-zero on failure.
+install_platform_tools() {
+    local os exe=adb url target work zip
+    case "$(uname -s)" in
+        Darwin) os=darwin ;;
+        Linux) os=linux ;;
+        MINGW*|MSYS*|CYGWIN*) os=windows; exe=adb.exe ;;
+        *) fail "No platform-tools download for $(uname -s)."; return 1 ;;
+    esac
+    url="https://dl.google.com/android/repository/platform-tools-latest-$os.zip"
+    target="$Q2I_SCRIPT_DIR/platform-tools"
+    work="$Q2I_SCRIPT_DIR/platform-tools-download-$$"
+    zip="$work/platform-tools.zip"
+    mkdir -p "$work" || { fail "Cannot write to $Q2I_SCRIPT_DIR."; return 1; }
+    # Under Git Bash, path conversion is off (see the top), so Windows programs get Windows paths.
+    info "Downloading $url ..." >&2
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 2 -o "$(native_path "$zip")" "$url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$(native_path "$zip")" "$url"
+    else
+        fail "Neither curl nor wget is available to download adb."; rm -rf "$work"; return 1
+    fi || { fail "The download failed. Check the internet connection and try again."; rm -rf "$work"; return 1; }
+    info "Unpacking ..." >&2
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q -o "$(native_path "$zip")" -d "$(native_path "$work")"
+    elif [ "$os" = darwin ] && command -v ditto >/dev/null 2>&1; then
+        ditto -x -k "$zip" "$work"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -I -m zipfile -e "$(native_path "$zip")" "$(native_path "$work")"
+    elif command -v bsdtar >/dev/null 2>&1; then
+        bsdtar -xf "$(native_path "$zip")" -C "$(native_path "$work")"
+    else
+        fail "Cannot unpack the download: install unzip (or python3) and try again."; rm -rf "$work"; return 1
+    fi || { fail "Could not unpack the download."; rm -rf "$work"; return 1; }
+    [ -f "$work/platform-tools/$exe" ] || { fail "The download does not contain platform-tools/$exe."; rm -rf "$work"; return 1; }
+    chmod +x "$work/platform-tools/$exe" 2>/dev/null
+    if ! "$work/platform-tools/$exe" version 2>/dev/null </dev/null | grep -q 'Android Debug Bridge'; then
+        fail "The downloaded adb does not run on this computer."; rm -rf "$work"; return 1
+    fi
+    rm -rf "$target"
+    mv "$work/platform-tools" "$target" || { rm -rf "$work"; return 1; }
+    rm -rf "$work"
+    printf '%s' "$target/$exe"
+}
+
 init_adb() {
-    step "Looking for adb"
+    step "Finding adb (the tool that talks to the headset)"
     ADB=$(find_adb "$1")
     if [ -z "$ADB" ]; then
+        warn "adb is not on this computer yet."
+        info "adb is a free tool from Google (Android SDK Platform-Tools). This script can download it"
+        info "(10 to 16 MB) into a folder next to it: $Q2I_SCRIPT_DIR/platform-tools"
+        info "Nothing is installed on the computer and no administrator rights are needed."
+        if is_interactive && read_yes_no "Download it now?" 1; then
+            ADB=$(install_platform_tools) || ADB=""
+        fi
+    fi
+    if [ -z "$ADB" ]; then
         fail "adb was not found."
-        info "Install the Android SDK Platform-Tools and run this script again:"
+        info "Run this again and answer Y to download it, or get it yourself:"
         info "  https://developer.android.com/tools/releases/platform-tools"
         info "macOS: brew install android-platform-tools   Debian/Ubuntu: sudo apt install adb"
         info "Or unzip it and pass --adb <folder>/adb."
@@ -179,10 +267,53 @@ get_prop() {
 
 # ---------------------------------------------------------------- device selection
 
-# Prints "serial state" for every device adb knows about.
+# Prints "serial state model" for every device adb knows about. The state "no permissions"
+# is printed as "no"; model is "-" when unknown.
 list_devices() {
-    run_capture 30 "$ADB" devices
-    printf '%s\n' "$ADB_OUT" | awk 'NR > 1 && NF >= 2 && $1 !~ /^\*/ { print $1, $2 }'
+    run_capture 30 "$ADB" devices -l
+    printf '%s\n' "$ADB_OUT" | awk 'NR > 1 && NF >= 2 && $1 !~ /^\*/ {
+        m = "-"; for (i = 3; i <= NF; i++) if ($i ~ /^model:/) m = substr($i, 7)
+        print $1, $2, m }'
+}
+
+is_quest_model() {
+    case "$1" in *Quest*|*hollywood*|*eureka*|*seacliff*|*monterey*|*panther*) return 0 ;; esac
+    return 1
+}
+
+# What the computer itself sees on USB from Meta (vendor id 2833), so "no headset" can be
+# told apart from "headset plugged in but developer mode is off". Prints none, present or
+# unknown. (On Windows, q2i-setup.ps1 checks this in more detail.)
+usb_quest_state() {
+    local d
+    case "$(uname -s)" in
+        Linux)
+            [ -d /sys/bus/usb/devices ] || { echo unknown; return; }
+            for d in /sys/bus/usb/devices/*/idVendor; do
+                [ -f "$d" ] && [ "$(cat "$d" 2>/dev/null)" = 2833 ] && { echo present; return; }
+            done
+            echo none ;;
+        Darwin)
+            if system_profiler SPUSBDataType 2>/dev/null | grep -Eqi 'quest|oculus|0x2833'; then echo present
+            else echo none; fi ;;
+        *) echo unknown ;;
+    esac
+}
+
+no_headset_help() {
+    if [ "$1" = present ]; then
+        warn "This computer can see the Quest, but the headset does not allow a debugging connection."
+        info "That almost always means developer mode is off. Switch it on in the Meta Horizon phone app:"
+        info "  headset icon > your Quest 2 > Headset settings > Developer mode > on."
+        info "Then restart the headset, and unplug and plug the cable back in."
+        return
+    fi
+    info "No headset found yet. Please check:"
+    info "  1. The headset is on and awake: press its power button, then look inside; the screen should be lit."
+    info "  2. The USB-C cable is plugged into the headset and directly into this computer (not a USB hub)."
+    info "  3. The cable carries data. Some cables can only charge. The cable that came with the Quest 2 works."
+    info "     If nothing happens, try another cable or another USB port."
+    info "  4. Developer mode is on (Meta Horizon phone app > headset icon > Headset settings > Developer mode)."
 }
 
 # Several adb entries can be the same headset (USB plus Wi-Fi). Prints the one to use,
@@ -204,14 +335,16 @@ same_headset() {
 # select_quest <address> <serial>: waits for exactly one headset and selects it.
 select_quest() {
     local address=$1 serial=$2 timeout=180
-    step "Waiting for the headset"
+    step "Connecting to the headset"
     if [ -n "$address" ]; then
         case "$address" in *:[0-9]*) ;; *) address="$address:5555" ;; esac
         ADB_ADDRESS=$address
         serial=$address
     fi
-    local start hinted_connect=0 hinted_unauth=0 hinted_plug=0 hinted_perm=0 devices ready n picked
+    local start hinted_connect=0 hinted_unauth=0 hinted_plug="" hinted_perm=0 hinted_offline=0 devices ready quests n nq picked usb
+    local first_pass=1 next_note
     start=$(date +%s)
+    next_note=$((start + 30))
     while :; do
         if [ -n "$ADB_ADDRESS" ]; then
             run_capture 20 "$ADB" connect "$ADB_ADDRESS"
@@ -224,36 +357,66 @@ select_quest() {
         fi
         devices=$(list_devices)
         if [ -n "$serial" ]; then
-            if printf '%s\n' "$devices" | grep -qxF "$serial device"; then ADB_SERIAL=$serial; break; fi
+            if printf '%s\n' "$devices" | awk -v s="$serial" '$1 == s && $2 == "device" { f = 1 } END { exit !f }'; then
+                ADB_SERIAL=$serial; break
+            fi
         else
-            ready=$(printf '%s\n' "$devices" | awk '$2 == "device" { print $1 }')
+            ready=$(printf '%s\n' "$devices" | awk '$2 == "device" { print $1, $3 }')
             n=$(printf '%s\n' "$ready" | awk 'NF' | wc -l | tr -d ' ')
-            if [ "$n" -eq 1 ]; then ADB_SERIAL=$ready; break; fi
+            # Another Android device (a phone, an emulator) doesn't count when a Quest is there too.
+            quests=$(printf '%s\n' "$ready" | while read -r s m; do
+                [ -n "$s" ] && is_quest_model "$m" && printf '%s %s\n' "$s" "$m"; done)
+            nq=$(printf '%s\n' "$quests" | awk 'NF' | wc -l | tr -d ' ')
+            if [ "$nq" -ge 1 ] && [ "$nq" -lt "$n" ]; then ready=$quests; n=$nq; fi
+            if [ "$n" -eq 1 ]; then ADB_SERIAL=$(printf '%s\n' "$ready" | awk 'NF { print $1; exit }'); break; fi
             if [ "$n" -gt 1 ]; then
-                # shellcheck disable=SC2086
-                picked=$(same_headset $ready)
+                # shellcheck disable=SC2046
+                picked=$(same_headset $(printf '%s\n' "$ready" | awk '{ print $1 }'))
                 if [ -n "$picked" ]; then ADB_SERIAL=$picked; break; fi
-                fail "More than one device is connected:"
-                printf '%s\n' "$ready" | while read -r s; do info "$s"; done
-                info "Unplug the others, or pick one with --serial <serial> or --address <ip:port>."
+                fail "More than one headset or phone is connected to this computer:"
+                printf '%s\n' "$ready" | while read -r s m; do [ -n "$s" ] && info "$s  $m"; done
+                info "Unplug everything except the Quest 2 you want to set up, then run this again."
+                info "(Advanced: pick one with --serial <serial> or --address <ip:port>.)"
                 exit 1
             fi
         fi
-        if printf '%s\n' "$devices" | grep -q ' unauthorized$' && [ "$hinted_unauth" = 0 ]; then
-            warn "The headset is waiting for you to allow USB debugging."
-            info "Put the headset on, tick \"Always allow from this computer\" and press Allow."
+        if printf '%s\n' "$devices" | awk '$2 == "unauthorized" { f = 1 } END { exit !f }' && [ "$hinted_unauth" = 0 ]; then
+            warn "The headset is asking for your permission."
+            info "Put the headset on. You should see \"Allow USB debugging?\"."
+            info "Tick \"Always allow from this computer\", then press Allow."
+            info "No popup? Unplug the cable, plug it back in and look again."
             hinted_unauth=1
         fi
-        if printf '%s\n' "$devices" | grep -q ' no$' && [ "$hinted_perm" = 0 ]; then
-            warn "adb has no permission to use the USB device (check your udev rules)."
+        if printf '%s\n' "$devices" | awk '$2 == "offline" { f = 1 } END { exit !f }' && [ "$hinted_offline" = 0 ]; then
+            warn "The headset is connected but not answering yet."
+            info "Unplug the cable, wait 5 seconds and plug it back in. If that does not help, restart the headset."
+            hinted_offline=1
+        fi
+        if printf '%s\n' "$devices" | awk '$2 == "no" { f = 1 } END { exit !f }' && [ "$hinted_perm" = 0 ]; then
+            warn "This computer does not let adb use the USB connection (Linux: missing udev rules)."
+            info "Install your system's \"android-udev-rules\" or \"android-sdk-platform-tools-common\" package,"
+            info "then unplug the headset and plug it back in."
             hinted_perm=1
         fi
-        if [ -z "$devices" ] && [ "$hinted_plug" = 0 ]; then
-            info "Plug the headset in with a USB cable that carries data, and turn it on."
-            info "Developer mode must be enabled in the Meta Horizon phone app."
-            hinted_plug=1
+        if [ -z "$devices" ] && [ "$first_pass" = 0 ]; then
+            usb=$(usb_quest_state)
+            case " $hinted_plug " in
+                *" $usb "*) ;;
+                *) no_headset_help "$usb"; hinted_plug="$hinted_plug $usb" ;;
+            esac
         fi
-        if [ $(( $(date +%s) - start )) -ge "$timeout" ]; then die "No headset found within $timeout seconds."; fi
+        first_pass=0
+        if [ $(( $(date +%s) - start )) -ge "$timeout" ]; then
+            if is_interactive && read_yes_no "Still no headset. Keep waiting?" 1; then
+                start=$(date +%s); next_note=$((start + 30))
+                hinted_unauth=0; hinted_plug=""; hinted_perm=0; hinted_offline=0
+            else
+                die "No headset found within $timeout seconds."
+            fi
+        elif [ "$(date +%s)" -ge "$next_note" ]; then
+            info "Still waiting for the headset... (press Ctrl+C to stop)"
+            next_note=$(( $(date +%s) + 30 ))
+        fi
         sleep 2
     done
 

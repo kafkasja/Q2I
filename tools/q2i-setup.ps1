@@ -37,6 +37,10 @@
     Only close port 5555 (adb usb) after Q2I has connected. Needs a USB connection.
 .PARAMETER DryRun
     Print the commands that would change the headset instead of running them.
+.PARAMETER Guided
+    For people who double-clicked Q2I-Setup: a short introduction, and if Q2I is already
+    installed, a menu (set up again, reconnect only, close the port, quit). Q2I-Setup.cmd
+    passes it.
 
 .NOTES
     Exit codes: 0 ok, 1 error, 2 not a Quest, 3 install failed, 4 usage access (the one
@@ -51,7 +55,8 @@ param(
     [string]$AdbPath,
     [switch]$ReconnectOnly,
     [switch]$CloseTcp,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$Guided
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +64,7 @@ $ErrorActionPreference = 'Stop'
 $script:Q2iDryRun = [bool]$DryRun
 $Pkg = $script:Q2iPackage
 $BridgePort = 5555
+$script:StepTotal = if ($ReconnectOnly -or $CloseTcp) { 3 } else { 7 }
 
 function Get-HeadsetIp {
     $r = Invoke-AdbShell 'ip -4 addr show wlan0' 30
@@ -69,7 +75,7 @@ function Get-HeadsetIp {
 # adb tcpip makes adbd listen on port 5555 until the next reboot. Q2I connects to it
 # on localhost; that is its privileged bridge.
 function Enable-Bridge {
-    Write-Step "Switching on the bridge (adbd on port $BridgePort)"
+    Write-Step "Switching on Q2I's system connection (adbd on port $BridgePort)"
     $ip = Get-HeadsetIp
     $r = Invoke-AdbChange -Arguments @('tcpip', "$BridgePort") -TimeoutSec 30
     if ($r.ExitCode -ne 0) {
@@ -96,10 +102,83 @@ function Enable-Bridge {
     return $true
 }
 
+# The APK to install when -Apk isn't given: a release build in the repository, then the
+# APK of a release download (Q2I.apk or Q2I-<version>.apk, next to the tools folder or in
+# it; the newest if there are several), then a debug build.
+function Find-Q2iApk([string]$RepoRoot) {
+    $release = Join-Path $RepoRoot 'app\build\outputs\apk\release\app-release.apk'
+    if (Test-Path -LiteralPath $release -PathType Leaf) { return $release }
+    $found = @()
+    foreach ($dir in @($RepoRoot, $PSScriptRoot)) {
+        $found += @(Get-ChildItem -LiteralPath $dir -Filter 'q2i*.apk' -File -ErrorAction SilentlyContinue)
+    }
+    if ($found.Count -gt 0) { return ($found | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName }
+    foreach ($c in @(
+            (Join-Path $RepoRoot 'app\build\outputs\apk\debug\app-debug.apk'),
+            (Join-Path $RepoRoot 'core\build\outputs\apk\debug\core-debug.apk'))) {
+        if (Test-Path -LiteralPath $c -PathType Leaf) { return $c }
+    }
+    return $null
+}
+
+# Guided mode with Q2I already installed: what to do. Returns full, reconnect, close or quit.
+function Read-SetupChoice {
+    Write-Host ''
+    Write-Host 'Q2I is already on this headset. What do you want to do?' -ForegroundColor Cyan
+    Write-Info '1. Set up Q2I again (also installs a newer Q2I.apk from this folder). Pick this if unsure.'
+    Write-Info '2. Reconnect only. Use this after moving the headset to a new Wi-Fi network,'
+    Write-Info '   or when Q2I still says "Not connected" after you pressed Reconnect in Q2I.'
+    Write-Info '3. Close the open network port (only after Q2I shows "Connected"; needs the USB cable).'
+    Write-Info '4. Quit without changing anything.'
+    while ($true) {
+        try { $a = Read-Host 'Type 1, 2, 3 or 4 and press Enter [1]' } catch { return 'full' }
+        switch ("$a".Trim()) {
+            '' { return 'full' }
+            '1' { return 'full' }
+            '2' { return 'reconnect' }
+            '3' { return 'close' }
+            '4' { return 'quit' }
+        }
+    }
+}
+
+function Write-HeadsetNextSteps {
+    Write-Host ''
+    Write-Host 'Now, in the headset:' -ForegroundColor Cyan
+    Write-Info '1. You can unplug the cable. Put the headset on.'
+    Write-Info '2. Open the App Library (the grid of dots on the menu bar). In the menu at the top right'
+    Write-Info '   that says "All", choose "Unknown Sources". Open Q2I.'
+    Write-Info '3. The headset asks "Allow USB debugging?". This is Q2I connecting to the headset itself.'
+    Write-Info '   Tick "Always allow from this computer" and press Allow. It only asks once.'
+    Write-Info '4. If it asks "Allow wireless debugging on this network?", tick "Always allow on this network"'
+    Write-Info '   and press Allow. That lets Q2I reconnect by itself after a restart.'
+    Write-Info '5. Q2I shows a short introduction. Pick a profile, or change nothing.'
+    Write-Info 'You only need this computer again if you move the headset to a new Wi-Fi network and'
+    Write-Info 'Q2I cannot reconnect: then run Q2I-Setup again and choose "Reconnect only".'
+}
+
 # ---------------------------------------------------------------- main
+
+if ($Guided) {
+    Write-Host 'Q2I setup' -ForegroundColor Cyan
+    Write-Info 'This puts Q2I on your Quest 2 and gives it the permissions it needs. It takes a few minutes.'
+    Write-Info 'Keep the headset switched on and plugged in until this window says it is done.'
+    if ($DryRun) { Write-Info 'Dry run: nothing on the headset is changed.' }
+}
 
 Initialize-Adb $AdbPath
 Select-Quest -Address $Address -Serial $Serial
+
+if ($Guided -and -not $ReconnectOnly -and -not $CloseTcp -and (Test-Interactive)) {
+    $have = Invoke-AdbShell "pm path $Pkg" 30
+    if ($have.ExitCode -eq 0 -and $have.Output -match 'package:') {
+        switch (Read-SetupChoice) {
+            'reconnect' { $ReconnectOnly = [switch]$true; $script:StepTotal = 3 }
+            'close' { $CloseTcp = [switch]$true; $script:StepTotal = 3 }
+            'quit' { Write-Host 'Nothing was changed.'; exit 0 }
+        }
+    }
+}
 
 if ($CloseTcp) {
     # Over Wi-Fi, "adb usb" would cut the very connection this script uses.
@@ -123,7 +202,7 @@ if ($ReconnectOnly) {
 }
 
 # ---- build / catalog
-Write-Step 'Checking the OS build'
+Write-Step "Checking the headset's software"
 $osBuild = Get-Prop 'ro.build.display.id'
 $device = Get-Prop 'ro.product.device'
 $vros = Get-Prop 'ro.vros.build.version'
@@ -146,22 +225,19 @@ if ($catalogs.Count -eq 0) {
 }
 
 # ---- APK
-Write-Step 'Installing Q2I'
+Write-Step 'Installing Q2I (this can take a minute)'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 if ($Apk) {
     if (-not (Test-Path -LiteralPath $Apk -PathType Leaf)) { Exit-WithError "APK not found: $Apk" }
     $apkPath = (Resolve-Path -LiteralPath $Apk).Path
 } else {
-    $apkPath = $null
-    foreach ($c in @(
-            (Join-Path $repoRoot 'app\build\outputs\apk\release\app-release.apk'),
-            (Join-Path $repoRoot 'app\build\outputs\apk\debug\app-debug.apk'),
-            (Join-Path $repoRoot 'core\build\outputs\apk\debug\core-debug.apk'),
-            (Join-Path $PSScriptRoot 'q2i.apk'))) {
-        if (Test-Path -LiteralPath $c -PathType Leaf) { $apkPath = $c; break }
-    }
+    $apkPath = Find-Q2iApk $repoRoot
     if (-not $apkPath) {
-        Exit-WithError 'No APK found. Download q2i.apk from the release page into this folder, or pass -Apk <path>.' 3
+        Write-Fail 'Q2I.apk was not found.'
+        Write-Info 'It belongs in the folder that holds this "tools" folder, as in the Q2I download.'
+        Write-Info 'Download the Q2I zip from the Releases page again and extract all of it (right-click > Extract All).'
+        Write-Info '(Advanced: pass -Apk <path>.)'
+        exit 3
     }
 }
 Write-Info "APK: $apkPath"
@@ -182,7 +258,7 @@ if ($r.ExitCode -ne 0 -or ($r.Output -match 'Failure')) {
 if (-not $script:Q2iDryRun) { Write-Ok 'Installed' }
 
 # ---- permissions
-Write-Step 'Granting permissions'
+Write-Step 'Giving Q2I its permissions'
 $grantFailed = $false
 # Only usage access is required. Without an optional one, Q2I still works; Without says what is missing.
 $grants = @(
@@ -222,19 +298,9 @@ if ($grantFailed) { Exit-WithError 'Usage access could not be granted.' 4 }
 
 # ---- bridge
 $bridgeOk = Enable-Bridge
-Write-Host ''
-Write-Host 'Next, in the headset:' -ForegroundColor Cyan
-Write-Info '1. Put the headset on and open Q2I (Library > Unknown Sources).'
-Write-Info '2. Q2I connects to its bridge and the headset asks "Allow USB debugging?".'
-Write-Info '   Tick "Always allow from this computer" and press Allow. This is Q2I itself asking,'
-Write-Info '   so it only appears once.'
-Write-Info '3. Q2I reconnects by itself after a headset restart. Only on a new Wi-Fi network, or if'
-Write-Info '   "Allow wireless debugging?" was declined, plug in and run: q2i-setup.ps1 -ReconnectOnly'
-Write-Info "Port $BridgePort stays open to your local network until the headset restarts. Once Q2I shows"
-Write-Info '"Connected", you can close it with the headset on USB: q2i-setup.ps1 -CloseTcp'
 
 # ---- health check
-Write-Step 'Health check'
+Write-Step 'Final check'
 $problems = 0
 $path = Invoke-AdbShell "pm path $Pkg" 30
 if ($path.ExitCode -eq 0 -and $path.Output -match 'package:') {
@@ -275,11 +341,17 @@ else { Write-Warn "Build $osBuild has no catalog; package changes stay off" }
 Write-Host ''
 if ($script:Q2iDryRun) {
     Write-Host 'Dry run finished; nothing was changed.' -ForegroundColor Magenta
+    Write-HeadsetNextSteps
     exit 0
 }
 if ($problems -gt 0 -or -not $bridgeOk) {
     Write-Host "Setup finished with $problems problem(s)." -ForegroundColor Yellow
+    Write-Info 'Look for [fail] lines above. Unplug the cable, plug it back in and run Q2I-Setup again.'
+    Write-Info 'If it fails again, see Troubleshooting in the README.'
     exit 5
 }
 Write-Host 'Setup complete.' -ForegroundColor Green
+Write-HeadsetNextSteps
+Write-Info "(Advanced: port $BridgePort stays open on your local network until the headset restarts. Once Q2I"
+Write-Info ' shows "Connected", you can close it: run Q2I-Setup again and choose 3, or q2i-setup.ps1 -CloseTcp.)'
 exit 0

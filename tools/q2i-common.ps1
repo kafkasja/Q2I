@@ -19,7 +19,19 @@ $script:TransportError = 'no devices/emulators found|device offline|device ''[^'
 
 # ---------------------------------------------------------------- output
 
-function Write-Step([string]$Message) { Write-Host ''; Write-Host "==> $Message" -ForegroundColor Cyan }
+# Steps are numbered ("Step 3 of 7: ...") when a script sets $script:StepTotal.
+$script:StepNo = 0
+$script:StepTotal = 0
+function Write-Step([string]$Message) {
+    Write-Host ''
+    if ($script:StepTotal -gt 0) {
+        $script:StepNo++
+        if ($script:StepNo -gt $script:StepTotal) { $script:StepTotal = $script:StepNo }
+        Write-Host "Step $($script:StepNo) of $($script:StepTotal): $Message" -ForegroundColor Cyan
+    } else {
+        Write-Host "==> $Message" -ForegroundColor Cyan
+    }
+}
 function Write-Ok([string]$Message)   { Write-Host "  [ok]   $Message" -ForegroundColor Green }
 function Write-Warn([string]$Message) { Write-Host "  [warn] $Message" -ForegroundColor Yellow }
 function Write-Fail([string]$Message) { Write-Host "  [fail] $Message" -ForegroundColor Red }
@@ -29,6 +41,20 @@ function Write-Dry([string]$Message)  { Write-Host "  [dry-run] $Message" -Foreg
 function Exit-WithError([string]$Message, [int]$Code = 1) {
     Write-Fail $Message
     exit $Code
+}
+
+# True when someone can answer questions (not piped, not run by another program).
+function Test-Interactive {
+    try { return [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { return $false }
+}
+
+# Asks a yes/no question. Enter alone gives $Default. Without a console, returns $Default.
+function Read-YesNo([string]$Question, [bool]$Default = $true) {
+    if (-not (Test-Interactive)) { return $Default }
+    $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
+    try { $a = Read-Host "$Question $hint" } catch { return $Default }
+    if ([string]::IsNullOrWhiteSpace($a)) { return $Default }
+    return ($a.Trim() -match '^(y|yes)$')
 }
 
 # ---------------------------------------------------------------- processes
@@ -99,18 +125,64 @@ function Find-Adb([string]$Override) {
         $candidates += (Join-Path $env:USERPROFILE 'platform-tools\adb.exe')
         $candidates += (Join-Path $env:USERPROFILE 'Downloads\platform-tools\adb.exe')
     }
+    # Where Install-PlatformTools puts it: next to these scripts.
+    $candidates += (Join-Path $PSScriptRoot 'platform-tools\adb.exe')
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c -PathType Leaf) { return $c }
     }
     return $null
 }
 
+# Downloads Google's official platform-tools into a "platform-tools" folder next to these
+# scripts. Nothing is installed system-wide and no admin rights are needed. Returns the
+# path of adb.exe, or $null.
+function Install-PlatformTools {
+    $url = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
+    $target = Join-Path $PSScriptRoot 'platform-tools'
+    $work = Join-Path $PSScriptRoot ('platform-tools-download-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $zip = Join-Path $work 'platform-tools.zip'
+    $oldProgress = $ProgressPreference
+    try {
+        $null = New-Item -ItemType Directory -Path $work -Force
+        Write-Info "Downloading $url ..."
+        # Windows PowerShell 5.1 may default to old TLS versions.
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+        $ProgressPreference = 'SilentlyContinue'   # the progress bar makes the download much slower in 5.1
+        Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+        Write-Info 'Unpacking ...'
+        Expand-Archive -LiteralPath $zip -DestinationPath $work -Force
+        $adb = Join-Path $work 'platform-tools\adb.exe'
+        if (-not (Test-Path -LiteralPath $adb -PathType Leaf)) { throw 'the download does not contain platform-tools\adb.exe' }
+        $v = Invoke-Process $adb @('version') 30
+        if ($v.ExitCode -ne 0 -or $v.Output -notmatch 'Android Debug Bridge') { throw "adb does not run: $(Get-FirstLine $v.Output)" }
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+        Move-Item -LiteralPath (Join-Path $work 'platform-tools') -Destination $target
+        return (Join-Path $target 'adb.exe')
+    } catch {
+        Write-Fail "Could not get adb: $($_.Exception.Message)"
+        Write-Info 'Check the internet connection and try again.'
+        return $null
+    } finally {
+        $ProgressPreference = $oldProgress
+        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Initialize-Adb([string]$Override) {
-    Write-Step 'Looking for adb'
+    Write-Step 'Finding adb (the tool that talks to the headset)'
     $script:Adb = Find-Adb $Override
     if (-not $script:Adb) {
+        Write-Warn 'adb is not on this computer yet.'
+        Write-Info 'adb is a free tool from Google (Android SDK Platform-Tools). This script can download it'
+        Write-Info "(about 8 MB) into a folder next to it: $(Join-Path $PSScriptRoot 'platform-tools')"
+        Write-Info 'Nothing is installed on the computer and no administrator rights are needed.'
+        if ((Test-Interactive) -and (Read-YesNo 'Download it now?' $true)) {
+            $script:Adb = Install-PlatformTools
+        }
+    }
+    if (-not $script:Adb) {
         Write-Fail 'adb was not found.'
-        Write-Info 'Install the Android SDK Platform-Tools and run this script again:'
+        Write-Info 'Run this again and answer Y to download it, or get it yourself:'
         Write-Info '  https://developer.android.com/tools/releases/platform-tools'
         Write-Info 'Unzip it, then either add the folder to PATH or pass -AdbPath <folder>\adb.exe.'
         exit 1
@@ -193,27 +265,71 @@ function Get-Prop([string]$Name) {
 
 # ---------------------------------------------------------------- device selection
 
+# Lists adb devices: Serial, State (device, unauthorized, offline, no permissions, ...) and
+# Model (from "adb devices -l"; empty when unknown).
 function Get-AdbDevices {
-    $r = Invoke-Process $script:Adb @('devices') 30
+    $r = Invoke-Process $script:Adb @('devices', '-l') 30
     $list = @()
     foreach ($line in ($r.Output -split "`n")) {
-        if ($line -match '^(\S+)\s+(device|offline|unauthorized|authorizing|connecting|no permissions.*|recovery|sideload|bootloader)\s*$') {
-            $list += [pscustomobject]@{ Serial = $Matches[1]; State = $Matches[2] }
+        if ($line -match '^(\S+)\s+(no permissions|device|offline|unauthorized|authorizing|connecting|recovery|sideload|bootloader|rescue|host)\b(.*)$') {
+            $serial = $Matches[1]; $state = $Matches[2]; $rest = $Matches[3]
+            $model = if ($rest -match 'model:(\S+)') { $Matches[1] } else { '' }
+            $list += [pscustomobject]@{ Serial = $serial; State = $state; Model = $model }
         }
     }
     return , $list
 }
 
+function Test-QuestModel([string]$Model) { return $Model -match 'Quest|hollywood|eureka|seacliff|monterey|panther' }
+
+# What Windows itself sees on USB from Meta (vendor id 2833), so "no headset" can be told
+# apart from "headset plugged in but developer mode is off". Returns none, noadb, driver,
+# adb, or unknown (not Windows, or the query failed).
+function Get-UsbQuestState {
+    if ($env:OS -ne 'Windows_NT') { return 'unknown' }
+    try {
+        $devs = @(Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE 'USB\\VID_2833%'" -ErrorAction Stop)
+    } catch { return 'unknown' }
+    if ($devs.Count -eq 0) { return 'none' }
+    if (@($devs | Where-Object { $_.ConfigManagerErrorCode -ne 0 }).Count -gt 0) { return 'driver' }
+    if (@($devs | Where-Object { $_.Name -match 'ADB' }).Count -eq 0) { return 'noadb' }
+    return 'adb'
+}
+
+function Write-NoHeadsetHelp([string]$Usb) {
+    if ($Usb -eq 'noadb') {
+        Write-Warn 'This computer can see the Quest, but the headset does not allow a debugging connection.'
+        Write-Info 'That almost always means developer mode is off. Switch it on in the Meta Horizon phone app:'
+        Write-Info '  headset icon > your Quest 2 > Headset settings > Developer mode > on.'
+        Write-Info 'Then restart the headset, and unplug and plug the cable back in.'
+        return
+    }
+    if ($Usb -eq 'driver') {
+        Write-Warn 'Windows sees the Quest but has a problem with its driver.'
+        Write-Info 'Unplug the cable, wait 5 seconds and plug it into a different USB port.'
+        Write-Info 'If that does not help, see "Windows does not find the headset" in the README.'
+        return
+    }
+    Write-Info 'No headset found yet. Please check:'
+    Write-Info '  1. The headset is on and awake: press its power button, then look inside; the screen should be lit.'
+    Write-Info '  2. The USB-C cable is plugged into the headset and directly into this computer (not a USB hub).'
+    Write-Info '  3. The cable carries data. Some cables can only charge. The cable that came with the Quest 2 works.'
+    Write-Info '     If nothing happens, try another cable or another USB port.'
+    Write-Info '  4. Developer mode is on (Meta Horizon phone app > headset icon > Headset settings > Developer mode).'
+}
+
 # Waits for exactly one headset and selects it. -Address connects over Wi-Fi first.
 function Select-Quest([string]$Address, [string]$Serial, [int]$TimeoutSec = 180) {
-    Write-Step 'Waiting for the headset'
+    Write-Step 'Connecting to the headset'
     if ($Address) {
         if ($Address -notmatch ':\d+$') { $Address = "${Address}:5555" }
         $script:AdbAddress = $Address
         $Serial = $Address
     }
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $nextNote = (Get-Date).AddSeconds(30)
     $hinted = @{}
+    $firstPass = $true
     while ($true) {
         if ($script:AdbAddress) {
             $c = Invoke-Process $script:Adb @('connect', $script:AdbAddress) 20
@@ -230,33 +346,60 @@ function Select-Quest([string]$Address, [string]$Serial, [int]$TimeoutSec = 180)
             if ($match.Count -gt 0 -and $match[0].State -eq 'device') { $script:AdbSerial = $Serial; break }
         } else {
             $ready = @($devices | Where-Object { $_.State -eq 'device' })
+            # Another Android device (a phone, an emulator) doesn't count when a Quest is there too.
+            $quests = @($ready | Where-Object { Test-QuestModel $_.Model })
+            if ($quests.Count -ge 1 -and $quests.Count -lt $ready.Count) { $ready = $quests }
             if ($ready.Count -eq 1) { $script:AdbSerial = $ready[0].Serial; break }
             if ($ready.Count -gt 1) {
                 $picked = Resolve-SameHeadset $ready
                 if ($picked) { $script:AdbSerial = $picked; break }
-                Write-Fail 'More than one device is connected:'
-                foreach ($d in $ready) { Write-Info $d.Serial }
-                Write-Info 'Unplug the others, or pick one with -Serial <serial> or -Address <ip:port>.'
+                Write-Fail 'More than one headset or phone is connected to this computer:'
+                foreach ($d in $ready) { Write-Info "$($d.Serial)  $($d.Model)" }
+                Write-Info 'Unplug everything except the Quest 2 you want to set up, then run this again.'
+                Write-Info '(Advanced: pick one with -Serial <serial> or -Address <ip:port>.)'
                 exit 1
             }
         }
         foreach ($d in $devices) {
             if ($d.State -eq 'unauthorized' -and -not $hinted.ContainsKey('unauth')) {
-                Write-Warn 'The headset is waiting for you to allow USB debugging.'
-                Write-Info 'Put the headset on, tick "Always allow from this computer" and press Allow.'
+                Write-Warn 'The headset is asking for your permission.'
+                Write-Info 'Put the headset on. You should see "Allow USB debugging?".'
+                Write-Info 'Tick "Always allow from this computer", then press Allow.'
+                Write-Info 'No popup? Unplug the cable, plug it back in and look again.'
                 $hinted['unauth'] = $true
             }
-            if ($d.State -like 'no permissions*' -and -not $hinted.ContainsKey('perm')) {
-                Write-Warn 'adb has no permission to use the USB device (Linux udev rules).'
+            if ($d.State -eq 'offline' -and -not $hinted.ContainsKey('offline')) {
+                Write-Warn 'The headset is connected but not answering yet.'
+                Write-Info 'Unplug the cable, wait 5 seconds and plug it back in. If that does not help, restart the headset.'
+                $hinted['offline'] = $true
+            }
+            if ($d.State -eq 'no permissions' -and -not $hinted.ContainsKey('perm')) {
+                Write-Warn 'This computer does not let adb use the USB connection (Linux: missing udev rules).'
+                Write-Info 'Install your system''s "android-udev-rules" or "android-sdk-platform-tools-common" package,'
+                Write-Info 'then unplug the headset and plug it back in.'
                 $hinted['perm'] = $true
             }
         }
-        if (-not $hinted.ContainsKey('plug') -and @($devices).Count -eq 0) {
-            Write-Info 'Plug the headset in with a USB cable that carries data, and turn it on.'
-            Write-Info 'Developer mode must be enabled in the Meta Horizon phone app.'
-            $hinted['plug'] = $true
+        if (@($devices).Count -eq 0 -and -not $firstPass) {
+            $usb = Get-UsbQuestState
+            if (-not $hinted.ContainsKey("plug-$usb")) {
+                Write-NoHeadsetHelp $usb
+                $hinted["plug-$usb"] = $true
+            }
         }
-        if ((Get-Date) -gt $deadline) { Exit-WithError "No headset found within $TimeoutSec seconds." }
+        $firstPass = $false
+        if ((Get-Date) -gt $deadline) {
+            if ((Test-Interactive) -and (Read-YesNo 'Still no headset. Keep waiting?' $true)) {
+                $deadline = (Get-Date).AddSeconds($TimeoutSec)
+                $nextNote = (Get-Date).AddSeconds(30)
+                $hinted = @{}
+            } else {
+                Exit-WithError "No headset found within $TimeoutSec seconds."
+            }
+        } elseif ((Get-Date) -gt $nextNote) {
+            Write-Info 'Still waiting for the headset... (press Ctrl+C to stop)'
+            $nextNote = (Get-Date).AddSeconds(30)
+        }
         Start-Sleep -Seconds 2
     }
 

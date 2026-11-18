@@ -61,11 +61,35 @@ Never commit a keystore or its passwords. `local.properties`, `*.jks` and `*.key
 update signed with a different key (run `tools/q2i-restore -Uninstall` first in that case,
 which also removes Q2I's settings).
 
+## Release zip
+
+The PC setup for end users expects this layout (the README tells them to extract the whole zip and
+double-click `tools/Q2I-Setup`):
+
+```
+Q2I-<version>.zip
+  Q2I.apk            the signed release APK (app-release.apk, renamed)
+  catalog/           a copy of catalog/ (the setup checks the headset's build against it)
+  tools/             a copy of tools/: Q2I-Setup.cmd/.command, Q2I-Restore.cmd/.command,
+                     q2i-*.ps1, q2i-*.sh
+```
+
+Make the zip with a tool that keeps Unix file modes (for example `zip -r` on macOS or Linux), so
+`Q2I-Setup.command` and `Q2I-Restore.command` stay executable for a double-click on macOS. In git,
+the `.command` and `.sh` files must have mode 100755 (`git add --chmod=+x`). `.cmd` files are kept
+with CRLF line endings (`.gitattributes`). Don't ship `tools/platform-tools/`: the setup downloads
+Google's platform-tools there on the user's computer when adb is missing (it is in `.gitignore`).
+
+Without `-Apk` / `--apk`, the setup installs, in this order: `app/build/outputs/apk/release/app-release.apk`,
+then `Q2I*.apk` next to the `tools` folder or inside it (the newest), then the debug build.
+
 ## Install on the headset
 
-First time, with the headset on USB: `tools/q2i-setup.ps1` (Windows) or `tools/q2i-setup.sh`.
-It installs the newest APK it finds (release first), grants Q2I's permissions and switches on
-the bridge. For a quick reinstall of a build: `adb install -r <apk>`.
+First time, with the headset on USB: double-click `tools/Q2I-Setup.cmd` (Windows) or
+`tools/Q2I-Setup.command` (macOS), or run `tools/q2i-setup.ps1` / `tools/q2i-setup.sh`.
+It installs the APK described above, grants Q2I's permissions and switches on the bridge; all
+options are listed in the README ("Command line"). `-DryRun` / `--dry-run` prints the commands
+without changing the headset. For a quick reinstall of a build: `adb install -r <apk>`.
 
 Checks that need someone wearing the headset (applying profiles, game sessions, the update pause,
 restarts) are listed in `docs/device-test-plan.md`. The state files Q2I writes are described in

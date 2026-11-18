@@ -38,6 +38,8 @@ Usage: q2i-restore.sh [options]
                       connect over Wi-Fi instead of USB
   --serial <serial>   adb serial of the headset when several devices are connected
   --adb <path>        adb binary to use
+  --guided            for people who double-clicked Q2I-Restore: a menu (undo everything,
+                      undo and uninstall, only show, quit); still asks before changing anything
   -h, --help          show this help
 EOF
 }
@@ -46,7 +48,7 @@ Q2I_SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=q2i-common.sh
 . "$Q2I_SCRIPT_DIR/q2i-common.sh"
 
-ADDRESS=""; SERIAL=""; ADB_PATH=""; UNINSTALL=0; YES=0; STATE_FROM=""
+ADDRESS=""; SERIAL=""; ADB_PATH=""; UNINSTALL=0; YES=0; STATE_FROM=""; GUIDED=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --address) ADDRESS=$2; shift 2 ;;
@@ -56,6 +58,7 @@ while [ $# -gt 0 ]; do
         --dry-run) Q2I_DRY_RUN=1; shift ;;
         --yes|-y) YES=1; shift ;;
         --state-from) STATE_FROM=$2; shift 2 ;;
+        --guided) GUIDED=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "Unknown option: $1" ;;
     esac
@@ -82,6 +85,30 @@ run_any_in_background() {
 }
 
 # ---------------------------------------------------------------- main
+
+if [ "$GUIDED" = 1 ] && [ "$Q2I_DRY_RUN" != 1 ] && [ "$UNINSTALL" != 1 ] && is_interactive; then
+    say "Q2I restore" "$C_CYAN"
+    info "This undoes the changes Q2I made on your Quest 2: it switches Meta apps back on, wakes"
+    info "sleeping apps, allows system updates again and puts back the other settings Q2I changed."
+    info "It shows the list first and asks before it changes anything. It never restarts the headset."
+    echo
+    info "1. Undo everything Q2I changed and keep Q2I installed."
+    info "2. Undo everything Q2I changed, then uninstall Q2I."
+    info "3. Only show what would be undone (changes nothing)."
+    info "4. Quit."
+    choice=""
+    while :; do
+        printf 'Type 1, 2, 3 or 4 and press Enter [1]: '
+        read -r choice || choice=1
+        [ -n "$choice" ] || choice=1
+        case "$choice" in 1|2|3|4) break ;; esac
+    done
+    case "$choice" in
+        2) UNINSTALL=1 ;;
+        3) Q2I_DRY_RUN=1 ;;
+        4) echo "Nothing was changed."; exit 0 ;;
+    esac
+fi
 
 init_adb "$ADB_PATH"
 select_quest "$ADDRESS" "$SERIAL"

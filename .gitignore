@@ -21,3 +21,5 @@ export_presets.cfg
 Thumbs.db
 .idea/
 .vscode/
+tools/platform-tools/
+tools/platform-tools-download-*/

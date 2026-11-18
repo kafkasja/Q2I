@@ -42,6 +42,10 @@
     Print the commands instead of running them.
 .PARAMETER Yes
     Don't ask for confirmation.
+.PARAMETER Guided
+    For people who double-clicked Q2I-Restore: a menu (undo everything, undo everything and
+    uninstall Q2I, only show what would be undone, quit). Q2I-Restore.cmd passes it. The
+    "Go ahead?" question still comes before anything changes.
 .PARAMETER StateFrom
     Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json saved earlier (every run saves a copy and
     prints where). Use it when Q2I's files on the headset are gone.
@@ -57,7 +61,8 @@ param(
     [switch]$Uninstall,
     [switch]$DryRun,
     [switch]$Yes,
-    [string]$StateFrom
+    [string]$StateFrom,
+    [switch]$Guided
 )
 
 $ErrorActionPreference = 'Stop'
@@ -90,6 +95,28 @@ function Get-StringList($Obj, [string]$Name) {
 }
 
 # ---------------------------------------------------------------- main
+
+if ($Guided -and -not $DryRun -and -not $Uninstall -and (Test-Interactive)) {
+    Write-Host 'Q2I restore' -ForegroundColor Cyan
+    Write-Info 'This undoes the changes Q2I made on your Quest 2: it switches Meta apps back on, wakes'
+    Write-Info 'sleeping apps, allows system updates again and puts back the other settings Q2I changed.'
+    Write-Info 'It shows the list first and asks before it changes anything. It never restarts the headset.'
+    Write-Host ''
+    Write-Info '1. Undo everything Q2I changed and keep Q2I installed.'
+    Write-Info '2. Undo everything Q2I changed, then uninstall Q2I.'
+    Write-Info '3. Only show what would be undone (changes nothing).'
+    Write-Info '4. Quit.'
+    $choice = ''
+    while ($choice -notmatch '^[1-4]$') {
+        try { $choice = "$(Read-Host 'Type 1, 2, 3 or 4 and press Enter [1]')".Trim() } catch { $choice = '1' }
+        if ($choice -eq '') { $choice = '1' }
+    }
+    switch ($choice) {
+        '2' { $Uninstall = [switch]$true }
+        '3' { $DryRun = [switch]$true; $script:Q2iDryRun = $true }
+        '4' { Write-Host 'Nothing was changed.'; exit 0 }
+    }
+}
 
 Initialize-Adb $AdbPath
 Select-Quest -Address $Address -Serial $Serial
