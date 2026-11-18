@@ -261,6 +261,14 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
         else -> BridgeState.WirelessDebuggingOff(prefs.getInt(KEY_ENABLED_AT_BOOT, Int.MIN_VALUE) == bootCount())
     }
 
+    /**
+     * adbd listens on 127.0.0.1:5555 (opened by the PC setup until the next restart): Q2I can reach its shell without
+     * Wi-Fi. The sleep guard needs this before it turns Wi-Fi off. Blocks up to half a second; call off the main thread.
+     */
+    fun loopbackOpen(): Boolean = portOpen(TCP_PORT)
+
+    val transport: Transport? get() = (_state.value as? BridgeState.Connected)?.transport
+
     private fun portOpen(port: Int): Boolean = runCatching {
         Socket().use { it.connect(InetSocketAddress(LOCALHOST, port), 500) }
     }.isSuccess

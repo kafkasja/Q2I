@@ -31,13 +31,14 @@ function haveBash(): boolean {
 const canRun = haveBash();
 
 interface Scenario {
-    files: Partial<Record<"snapshot" | "applied" | "optimizations" | "updates" | "quiet" | "notifications", unknown>>;
+    files: Partial<Record<"snapshot" | "applied" | "optimizations" | "updates" | "quiet" | "notifications" | "power", unknown>>;
     installed: string[];
     disabled: string[];
     buckets?: Record<string, number>;
     ignored?: string[];
     background?: Record<string, string>;
     zen?: string;
+    lowPower?: string;
     receivers?: string | null;
     osBuild?: string;
     device?: string;
@@ -61,6 +62,7 @@ function runScript(s: Scenario): { commands: string[]; stdout: string } {
     w("ignored.txt", (s.ignored ?? []).map((p) => `${p}\n`).join(""));
     for (const [p, m] of Object.entries(s.background ?? {})) w(`bg_${p}`, m);
     w("zen.txt", s.zen ?? "0");
+    w("lowpower.txt", s.lowPower ?? "0");
     if (s.receivers === null) w("receivers_fail", "");
     else w("receivers.txt", s.receivers ?? "");
     w("prop_ro.product.manufacturer", "Oculus");
@@ -91,6 +93,7 @@ function runWeb(s: Scenario): { commands: string[]; notes: string[]; warnings: s
         ignoredOutput: (s.ignored ?? []).join("\n"),
         background: {},
         zenMode: s.zen ?? "0",
+        lowPower: s.lowPower ?? "0",
         shellReceivers: s.receivers === undefined ? "" : s.receivers,
         osBuild: s.osBuild ?? "UP1A.231005.007.A1",
         device: s.device ?? "hollywood",
@@ -224,6 +227,32 @@ describe.skipIf(!canRun)("same plan as tools/q2i-restore.sh", () => {
         expect(web.commands).not.toContain("pm enable --user 0 com.unrelated");
         expect(web.commands).not.toContain("pm enable --user 0 com.meta.credentialsmanager");
         expect(web.notes).toContain("Shell mode is already off.");
+    }, 180000);
+
+    it("power.json: keep-awake, radios the sleep guard turned off, battery saver, guard stopped", () => {
+        const s: Scenario = {
+            files: {
+                power: {
+                    schema: 1,
+                    config: { wifiOff: true, powerOffHours: 8 },
+                    keepAwake: { since: "2026-11-18T10:00:00Z", until: "2026-11-18T13:00:00Z", by: "user", boot: 3 },
+                    sleep: { sleepId: 1, at: "2026-11-18T01:00:00Z", wifiOffByQ2i: true, bluetoothOffByQ2i: false },
+                    saver: { turnedOffAt: "2026-11-18T09:00:00Z" },
+                },
+            },
+            installed: ["dev.q2i"],
+            disabled: [],
+            lowPower: "0",
+            receivers: "",
+        };
+        const sh = runScript(s);
+        const web = runWeb(s);
+        expect(sorted(web.commands)).toEqual(sorted(sh.commands));
+        expect(web.commands).toContain("am force-stop dev.q2i");
+        expect(web.commands).toContain("am broadcast -a com.oculus.vrpowermanager.automation_disable");
+        expect(web.commands).toContain("cmd wifi set-wifi-enabled enabled");
+        expect(web.commands).not.toContain("cmd bluetooth_manager enable");
+        expect(web.commands).toContain("cmd power set-mode 1");
     }, 180000);
 
     it("no catalog for this build: uses every catalog", () => {

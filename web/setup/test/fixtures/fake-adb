@@ -20,6 +20,7 @@ case "$1" in
                 p=${c#cmd appops get }; p=${p% RUN_ANY_IN_BACKGROUND}
                 if [ -f "$d/bg_$p" ]; then echo "Uid mode: RUN_ANY_IN_BACKGROUND: $(cat "$d/bg_$p")"; else echo "No operations."; fi ;;
             "settings get global zen_mode") cat "$d/zen.txt" ;;
+            "settings get global low_power") cat "$d/lowpower.txt" ;;
             "cmd package query-receivers"*)
                 if [ -f "$d/receivers_fail" ]; then echo "Error: failed" ; exit 1; fi
                 cat "$d/receivers.txt" ;;

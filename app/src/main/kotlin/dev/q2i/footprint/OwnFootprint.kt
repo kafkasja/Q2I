@@ -132,6 +132,7 @@ object OwnFootprint {
             }
         }
         if (UpdatePause.vpnProcessRunning(context)) out += "System update pause (its own small process)"
+        out += dev.q2i.power.PowerGuards.footprintLines(context)
         val jobs = runCatching { context.getSystemService(JobScheduler::class.java)?.allPendingJobs.orEmpty() }.getOrDefault(emptyList())
         for (j in jobs) {
             out += when (j.id) {
@@ -143,6 +144,7 @@ object OwnFootprint {
                 UpdateCheck.WINDOW_JOB_ID -> "One check when the update window ends"
                 BootCheckJobService.JOB_ID -> "Checks after restart (runs once)"
                 WirelessKeeper.JOB_ID -> "Switch wireless debugging off when idle (runs once)"
+                in dev.q2i.power.SleepGuardJobService.JOB_IDS -> "Sleep guard: one short step (runs once)"
                 else -> "Scheduled job ${j.id}"
             }
         }

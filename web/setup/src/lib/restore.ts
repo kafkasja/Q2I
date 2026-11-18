@@ -21,6 +21,7 @@ export const STATE_FILES = [
     "updates.json",
     "quiet.json",
     "notifications.json",
+    "power.json",
 ] as const;
 export type StateFileName = (typeof STATE_FILES)[number];
 
@@ -69,7 +70,8 @@ export type ActionKind =
     | "updates"
     | "dnd"
     | "notifications"
-    | "shell";
+    | "shell"
+    | "power";
 
 export interface RestoreAction {
     pkg: string;
@@ -86,6 +88,7 @@ export interface StateFiles {
     updates?: unknown;
     quiet?: unknown;
     notifications?: unknown;
+    power?: unknown;
 }
 
 export interface DeviceState {
@@ -103,6 +106,8 @@ export interface DeviceState {
     zenMode: string | null;
     /** Output of {@link SHELL_QUERY}, or null if the command failed. */
     shellReceivers: string | null;
+    /** `settings get global low_power` (read only when power.json is present), or null/absent. */
+    lowPower?: string | null;
     osBuild: string;
     device: string;
 }
@@ -463,6 +468,36 @@ export function buildRestorePlan(
         }
     }
 
+    // ---- power.json: keep-awake for downloads, the sleep guard, Android's battery saver. Fixed
+    // commands only; the file only decides which of them run.
+    let powerNote = "";
+    if (isObj(files.power)) {
+        const p = files.power;
+        const cfg = isObj(p.config) ? p.config : {};
+        const hours = cfg.powerOffHours;
+        const guardOn =
+            cfg.wifiOff === true ||
+            cfg.bluetoothOff === true ||
+            cfg.autoKeepAwake === true ||
+            (typeof hours === "number" && Number.isInteger(hours) && hours > 0);
+        if (guardOn && inst.has(PKG)) {
+            add(PKG, "sleep guard: stop", `am force-stop ${PKG}`, "power");
+            powerNote = "The sleep guard is stopped until you open Q2I. Switch its options off in Q2I > Settings > Sleep and downloads.";
+        }
+        if (isObj(p.keepAwake))
+            add(
+                "com.oculus.vrpowermanager",
+                "keep awake: let the headset sleep again",
+                "am broadcast -a com.oculus.vrpowermanager.automation_disable",
+                "power",
+            );
+        const sl = isObj(p.sleep) ? p.sleep : {};
+        if (sl.bluetoothOffByQ2i === true) add("android", "Bluetooth: back on", "cmd bluetooth_manager enable", "power");
+        if (sl.wifiOffByQ2i === true) add("android", "Wi-Fi: back on", "cmd wifi set-wifi-enabled enabled", "power");
+        if (isObj(p.saver) && (dev.lowPower ?? "").replace(/[\r\n ]/g, "") !== "1")
+            add("android", "battery saver: back on", "cmd power set-mode 1", "power");
+    }
+
     // ---- Shell mode: on while Q2I's starter component is enabled (the manifest leaves it disabled).
     let shellNote = "";
     if (inst.has(PKG)) {
@@ -481,6 +516,7 @@ export function buildRestorePlan(
     if (autoSleepNote) plan.notes.push(autoSleepNote);
     if (quietNote) plan.notes.push(quietNote);
     if (shellNote) plan.notes.push(shellNote);
+    if (powerNote) plan.notes.push(powerNote);
     if (updateNotes) {
         plan.notes.push("System updates are allowed again. Q2I asks again the next time you pause them.");
         plan.notes.push(
@@ -524,5 +560,13 @@ export function describeAction(a: RestoreAction): string {
                   : "Clear the block on its notifications";
         case "shell":
             return "Switch off Shell mode (Horizon Home is the home again)";
+        case "power":
+            return a.what.startsWith("sleep guard")
+                ? "Stop Q2I's sleep guard (until you open Q2I)"
+                : a.what.startsWith("keep awake")
+                  ? "Let the headset sleep again"
+                  : a.what.startsWith("battery saver")
+                    ? "Switch Android's battery saver back on"
+                    : `Turn ${a.what.split(":")[0]} back on`;
     }
 }

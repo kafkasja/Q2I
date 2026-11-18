@@ -41,6 +41,7 @@ fun PerfDialog(ui: PerfUi, vm: HealthViewModel, busy: String?) {
                 item {
                     Segmented(listOf("All games", "One game"), tab) { tab = it }
                 }
+                item { PowerSavingNotice() }
                 if (tab == 1) {
                     item {
                         if (ui.choices.isEmpty()) {

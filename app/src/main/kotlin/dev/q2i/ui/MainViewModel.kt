@@ -494,6 +494,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             null
         }
+        // Keep-awake, Wi-Fi/Bluetooth left off by the sleep guard, Android's battery saver; the options switch off.
+        val powerLeft = dev.q2i.power.PowerGuards.restoreAll(getApplication())
         val failed = results.count { !it.ok }
         // Game settings that couldn't be cleared stay listed in applied.json.
         val propsLeft = readAppliedOrEmpty().props.keys
@@ -507,7 +509,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 notifs.any { !it.ok } -> "Apps are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Settings > Activity."
                 !updates.ok -> "Apps are back.$props Update settings: ${updates.message}"
                 doze?.ok == false -> "Apps are back.$props Meta's installer: ${doze.message}"
-                quietLeft -> "Apps are back.$props Do not disturb is still on; switch it off in the headset's quick settings."
+                powerLeft.isNotEmpty() -> "Apps are back.$props Couldn't put back: ${powerLeft.joinToString()}. See Settings > Activity."
+                quietLeft ->"Apps are back.$props Do not disturb is still on; switch it off in the headset's quick settings."
                 propsLeft.isNotEmpty() -> "Apps are back.$props"
                 else -> "Everything is back to how it was before Q2I"
             },

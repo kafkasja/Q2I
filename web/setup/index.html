@@ -172,7 +172,7 @@
           </div>
         </div>
         <details class="what"><summary>What this does</summary>
-          <p>The same as <code>tools/q2i-restore</code>. It reads Q2I's records from the headset (<code>snapshot.json</code>, <code>applied.json</code>, <code>optimizations.json</code>, <code>updates.json</code>, <code>quiet.json</code>, <code>notifications.json</code>) and:</p>
+          <p>The same as <code>tools/q2i-restore</code>. It reads Q2I's records from the headset (<code>snapshot.json</code>, <code>applied.json</code>, <code>optimizations.json</code>, <code>updates.json</code>, <code>quiet.json</code>, <code>notifications.json</code>, <code>power.json</code>) and:</p>
           <ul>
             <li>switches back on every app that was on before (from the snapshot Q2I took before its first change), and puts back the background settings of apps Q2I put to sleep;</li>
             <li>without a snapshot, uses <code>applied.json</code>; without either, switches back on the disabled apps from Q2I's app list (except ones that are off on a brand-new headset);</li>
@@ -180,6 +180,7 @@
             <li>stops Q2I's system update pause and turns Meta's automatic app updates back on;</li>
             <li>lets apps whose notifications Q2I blocked notify again, with their original settings;</li>
             <li>puts Do not disturb back if quiet mode switched it on and it's still on;</li>
+            <li>lets the headset sleep again if Q2I kept it awake for downloads, turns Wi-Fi and Bluetooth back on if the sleep guard turned them off, switches Android's battery saver back on if Q2I switched it off, and stops the sleep guard until Q2I is opened;</li>
             <li>switches Shell mode off, so Horizon Home is the home again.</li>
           </ul>
           <p>It never restarts the headset and never touches apps that Q2I's records or app list don't mention. Values in the records are checked against fixed lists before anything is run.</p>

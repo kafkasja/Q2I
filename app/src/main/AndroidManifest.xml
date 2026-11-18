@@ -172,6 +172,34 @@
                 android:value="opens Q2I when you quit a game" />
         </service>
 
+        <!-- Sleep guard and keep-awake for downloads: runs only while one of them is switched on or active -->
+        <service
+            android:name=".power.PowerGuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="acts when the headset sleeps or wakes, and keeps it awake while downloads finish" />
+        </service>
+
+        <service
+            android:name=".power.SleepGuardJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".power.SleepGuardAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".power.PowerGuardStarter"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="dev.q2i.files"

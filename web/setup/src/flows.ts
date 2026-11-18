@@ -319,6 +319,7 @@ export async function previewUndo(h: Headset, r: Reporter): Promise<UndoPreview>
         dev.background = background;
     }
     if (files.quiet) dev.zenMode = (await h.shell("settings get global zen_mode")).output;
+    if (files.power) dev.lowPower = (await h.shell("settings get global low_power")).output;
     const isInstalled = installed.includes(PKG);
     if (isInstalled) {
         const q = await h.shell(SHELL_QUERY);

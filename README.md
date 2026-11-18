@@ -176,8 +176,8 @@ setup showed. The report contains no network names, serial numbers or account na
 
 **In the headset (easiest):** open Q2I, go to **Settings**, then **Undo everything Q2I did**, and press
 **Restore everything**. This switches every app back on, puts back sleep, performance, Do not disturb and
-notification settings, stops the update pause, turns Meta's automatic app updates back on and switches
-Shell mode off. Then you can uninstall Q2I like any app: App Library, Unknown Sources, the three dots next to
+notification settings, stops the update pause, turns Meta's automatic app updates back on, switches
+Shell mode and the sleep guard off, and puts back Wi-Fi, Bluetooth, battery saver and normal sleep. Then you can uninstall Q2I like any app: App Library, Unknown Sources, the three dots next to
 Q2I, **Uninstall**.
 
 **From a computer** (if the headset's screen is hard to use, or Q2I won't open): plug the headset in and use
@@ -387,6 +387,19 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
 ### Device controls
 - Restart and Power off buttons.
 - Shortcuts to Meta's own settings pages, for settings Q2I can't change itself.
+
+### Sleep and downloads
+- **Games limited to 45 fps:** Meta's Power Saving mode makes games run at 45 frames per second. Q2I checks for
+  it and shows a card on Home, in the game's details and in Game settings, with a button to Meta's Power page
+  (Settings > Power > Power Saving). If Android's own battery saver is on, Q2I can switch it off for you, with
+  Undo. Choose "I want battery saver on" and Q2I stops asking.
+- **Keep awake while downloading:** downloads pause when the headset sleeps. When a game or app is downloading,
+  Q2I offers to keep the headset awake until it is done (3 hours at most), and can do it by itself (Settings >
+  Sleep and downloads). The screen stays on and uses battery, so plug in if you can.
+- **Sleep guard** (all off until you switch them on): power the headset off after 2, 4, 8 or 12 hours asleep,
+  and turn Wi-Fi or Bluetooth off while it sleeps. Everything is turned back on as it was when you wake the
+  headset. Wi-Fi is only turned off when Q2I can turn it back on by itself (its backup connection, opened by the
+  setup on a computer, is open); Bluetooth headphones and gamepads reconnect after waking.
 
 ## Screenshots
 

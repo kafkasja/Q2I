@@ -20,6 +20,9 @@
         with the permission flags they had before.
       * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
         switched it on for a game (only when it is still on as Q2I set it).
+      * power.json (if present): lets the headset sleep again if Q2I kept it awake for downloads,
+        turns Wi-Fi and Bluetooth back on if the sleep guard turned them off, switches Android's
+        battery saver back on if Q2I switched it off, and stops the sleep guard until Q2I is opened.
       * Shell mode: if it is on, switches it off (disables Q2I's starter component), so Horizon
         Home is the headset's home again. Q2I notices and shows that it was switched off from a PC.
 
@@ -47,7 +50,7 @@
     uninstall Q2I, only show what would be undone, quit). Q2I-Restore.cmd passes it. The
     "Go ahead?" question still comes before anything changes.
 .PARAMETER StateFrom
-    Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json saved earlier (every run saves a copy and
+    Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json / power.json saved earlier (every run saves a copy and
     prints where). Use it when Q2I's files on the headset are gone.
 
 .NOTES
@@ -128,7 +131,8 @@ $optimizations = $null
 $updates = $null
 $quiet = $null
 $notifications = $null
-$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json', 'quiet.json', 'notifications.json')
+$power = $null
+$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json', 'quiet.json', 'notifications.json', 'power.json')
 if ($StateFrom) {
     Write-Step "Reading saved state from $StateFrom"
     if (-not (Test-Path -LiteralPath $StateFrom -PathType Container)) { Exit-WithError "Folder not found: $StateFrom" }
@@ -145,6 +149,7 @@ if ($StateFrom) {
             'updates.json' { $updates = $j }
             'quiet.json' { $quiet = $j }
             'notifications.json' { $notifications = $j }
+            'power.json' { $power = $j }
         }
     }
 } else {
@@ -171,6 +176,7 @@ if ($StateFrom) {
             'updates.json' { $updates = $j }
             'quiet.json' { $quiet = $j }
             'notifications.json' { $notifications = $j }
+            'power.json' { $power = $j }
         }
     }
 }
@@ -376,6 +382,41 @@ if ($null -ne $notifications -and (Test-Has $notifications 'blocked') -and $noti
     }
 }
 
+# ---- power.json: keep-awake for downloads, the sleep guard, Android's battery saver
+# Fixed commands only; the file only decides which of them run.
+$powerNote = $null
+if ($null -ne $power -and $power -is [System.Management.Automation.PSCustomObject]) {
+    $cfg = if (Test-Has $power 'config') { $power.config } else { $null }
+    $guardOn = $false
+    if ($cfg -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($flag in @('wifiOff', 'bluetoothOff', 'autoKeepAwake')) { if ((Test-Has $cfg $flag) -and $cfg.$flag -eq $true) { $guardOn = $true } }
+        if ((Test-Has $cfg 'powerOffHours') -and "$($cfg.powerOffHours)" -match '^\d{1,2}$' -and [int]$cfg.powerOffHours -gt 0) { $guardOn = $true }
+    }
+    if ($guardOn -and $installed.ContainsKey($Pkg)) {
+        # Stops the sleep guard (and its alarms) until Q2I is opened again; switch the options off in Q2I.
+        Add-Action $Pkg 'sleep guard: stop' "am force-stop $Pkg"
+        $powerNote = 'The sleep guard is stopped until you open Q2I. Switch its options off in Q2I > Settings > Sleep and downloads.'
+    }
+    if ((Test-Has $power 'keepAwake') -and $power.keepAwake -is [System.Management.Automation.PSCustomObject]) {
+        Add-Action 'com.oculus.vrpowermanager' 'keep awake: let the headset sleep again' 'am broadcast -a com.oculus.vrpowermanager.automation_disable'
+    }
+    $sl = if (Test-Has $power 'sleep') { $power.sleep } else { $null }
+    if ($sl -is [System.Management.Automation.PSCustomObject]) {
+        if ((Test-Has $sl 'bluetoothOffByQ2i') -and $sl.bluetoothOffByQ2i -eq $true) {
+            Add-Action 'android' 'Bluetooth: back on' 'cmd bluetooth_manager enable'
+        }
+        if ((Test-Has $sl 'wifiOffByQ2i') -and $sl.wifiOffByQ2i -eq $true) {
+            Add-Action 'android' 'Wi-Fi: back on' 'cmd wifi set-wifi-enabled enabled'
+        }
+    }
+    if ((Test-Has $power 'saver') -and $power.saver -is [System.Management.Automation.PSCustomObject]) {
+        $lp = Invoke-AdbShell 'settings get global low_power' 30
+        if ($lp.ExitCode -eq 0 -and ([string]$lp.Output).Trim() -ne '1') {
+            Add-Action 'android' 'battery saver: back on' 'cmd power set-mode 1'
+        }
+    }
+}
+
 # ---- Shell mode: on while Q2I's starter component is enabled (the manifest leaves it disabled)
 # Fixed component and commands; nothing from a file reaches the shell.
 $ShellStarter = "$Pkg/dev.q2i.shell.ShellStarterReceiver"
@@ -408,6 +449,7 @@ if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.
 if ($autoSleepNote) { Write-Info $autoSleepNote }
 if ($quietNote) { Write-Info $quietNote }
 if ($shellNote) { Write-Info $shellNote }
+if ($powerNote) { Write-Info $powerNote }
 if ($updateNotes) {
     Write-Info 'System updates are allowed again. Q2I asks again the next time you pause them.'
     Write-Info 'Open Q2I once so it runs after restarts again (Android keeps a force-stopped app from starting by itself).'

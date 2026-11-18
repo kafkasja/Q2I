@@ -17,6 +17,9 @@
 #     with the permission flags they had before.
 #   * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
 #     switched it on for a game (only when it is still on as Q2I set it).
+#   * power.json (if present): lets the headset sleep again if Q2I kept it awake for downloads,
+#     turns Wi-Fi and Bluetooth back on if the sleep guard turned them off, switches Android's
+#     battery saver back on if Q2I switched it off, and stops the sleep guard until Q2I is opened.
 #   * Shell mode: if it is on, switches it off (disables Q2I's starter component), so Horizon
 #     Home is the headset's home again. Q2I notices and shows that it was switched off from a PC.
 # Never reboots the headset and never touches packages that the snapshot, applied.json or
@@ -31,7 +34,7 @@ Usage: q2i-restore.sh [options]
   --dry-run           print the commands instead of running them
   --uninstall         also uninstall Q2I after restoring
   --yes               don't ask for confirmation
-  --state-from <dir>  use snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json saved earlier
+  --state-from <dir>  use snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json / power.json saved earlier
                       (every run saves a copy and prints where) instead of reading them
                       from the headset
   --address <ip[:port]>
@@ -114,11 +117,11 @@ init_adb "$ADB_PATH"
 select_quest "$ADDRESS" "$SERIAL"
 
 # ---- state files
-SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""; UPDATES=""; QUIET=""; NOTIFICATIONS=""
+SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""; UPDATES=""; QUIET=""; NOTIFICATIONS=""; POWER=""
 if [ -n "$STATE_FROM" ]; then
     step "Reading saved state from $STATE_FROM"
     [ -d "$STATE_FROM" ] || die "Folder not found: $STATE_FROM"
-    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json power.json; do
         if [ ! -f "$STATE_FROM/$name" ]; then info "$name not found"; continue; fi
         require_json_tool
         if ! json_query takenAt "$STATE_FROM/$name" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
@@ -130,12 +133,13 @@ if [ -n "$STATE_FROM" ]; then
             updates.json) UPDATES="$STATE_FROM/$name" ;;
             quiet.json) QUIET="$STATE_FROM/$name" ;;
             notifications.json) NOTIFICATIONS="$STATE_FROM/$name" ;;
+            power.json) POWER="$STATE_FROM/$name" ;;
         esac
     done
 else
     step "Reading Q2I's state from the headset"
     COPY_DIR="${TMPDIR:-/tmp}/q2i-restore-$(date +%Y%m%d-%H%M%S)"
-    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json power.json; do
         if ! adb_shell 30 "ls $STATE_DIR/$name"; then info "$name not found"; continue; fi
         mkdir -p "$COPY_DIR"
         local_file="$COPY_DIR/$name"
@@ -153,6 +157,7 @@ else
             updates.json) UPDATES=$local_file ;;
             quiet.json) QUIET=$local_file ;;
             notifications.json) NOTIFICATIONS=$local_file ;;
+            power.json) POWER=$local_file ;;
         esac
     done
 fi
@@ -377,6 +382,29 @@ if [ -n "$NOTIFICATIONS" ]; then
     done <"$W/notifications.tsv"
 fi
 
+# ---- power.json: keep-awake for downloads, the sleep guard, Android's battery saver
+# Fixed commands only; the file only decides which of them run.
+POWER_NOTE=""
+if [ -n "$POWER" ]; then
+    IFS="$(printf '\t')" read -r p_guard p_keep p_wifi p_bt p_saver <<EOF_POWER
+$(json_query power "$POWER" | head -n 1)
+EOF_POWER
+    if [ "$p_guard" = 1 ] && in_file "$PKG" "$W/installed.txt"; then
+        # Stops the sleep guard (and its alarms) until Q2I is opened again.
+        add_action "$PKG" "sleep guard: stop" "am force-stop $PKG"
+        POWER_NOTE="The sleep guard is stopped until you open Q2I. Switch its options off in Q2I > Settings > Sleep and downloads."
+    fi
+    [ "$p_keep" = 1 ] && add_action com.oculus.vrpowermanager "keep awake: let the headset sleep again" "am broadcast -a com.oculus.vrpowermanager.automation_disable"
+    [ "$p_bt" = 1 ] && add_action android "Bluetooth: back on" "cmd bluetooth_manager enable"
+    [ "$p_wifi" = 1 ] && add_action android "Wi-Fi: back on" "cmd wifi set-wifi-enabled enabled"
+    if [ "$p_saver" = 1 ]; then
+        adb_shell 30 "settings get global low_power"
+        if [ "$(printf '%s' "$ADB_OUT" | tr -d '\r\n ')" != 1 ]; then
+            add_action android "battery saver: back on" "cmd power set-mode 1"
+        fi
+    fi
+fi
+
 # ---- Shell mode: on while Q2I's starter component is enabled (the manifest leaves it disabled)
 # Fixed component and commands; nothing from a file reaches the shell.
 SHELL_STARTER="$PKG/dev.q2i.shell.ShellStarterReceiver"
@@ -407,6 +435,7 @@ fi
 [ -n "$AUTO_SLEEP_NOTE" ] && info "$AUTO_SLEEP_NOTE"
 [ -n "$QUIET_NOTE" ] && info "$QUIET_NOTE"
 [ -n "$SHELL_NOTE" ] && info "$SHELL_NOTE"
+[ -n "$POWER_NOTE" ] && info "$POWER_NOTE"
 if [ -n "$UPDATE_NOTES" ]; then
     info "System updates are allowed again. Q2I asks again the next time you pause them."
     info "Open Q2I once so it runs after restarts again (Android keeps a force-stopped app from starting by itself)."

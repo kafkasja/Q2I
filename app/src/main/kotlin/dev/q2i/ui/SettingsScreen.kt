@@ -75,6 +75,9 @@ fun SettingsScreen(
         PowerPanel()
         QuietModeRow()
 
+        SectionHeader("Sleep and downloads", "45 fps check, keep awake for downloads, and what happens while the headset sleeps.", Modifier.padding(top = Space.s))
+        PowerGuardsSettings()
+
         SectionHeader("Shell mode", "Make Q2I the headset's home instead of Horizon Home.", Modifier.padding(top = Space.s))
         ShellModePanel(state, onSwitch = { on -> if (on) confirmShell = true else vm.setShellEnabled(false) })
 

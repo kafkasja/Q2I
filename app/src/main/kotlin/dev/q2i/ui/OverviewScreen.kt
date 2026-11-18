@@ -131,6 +131,7 @@ fun OverviewScreen(
         item { Hero(state, health, healthVm, storage, nav) }
         if (updatesBannerCase(updates) != null) item { UpdatesBanner(updates, updatesVm) }
         health.guards?.alerts?.takeIf { it.isNotEmpty() }?.let { alerts -> item { HealthAlertsPanel(alerts, openHealth) } }
+        item { PowerGuardsHomePanel(standbyAbnormal = health.guards?.standby?.abnormal == true) }
 
         item {
             SectionHeader("Suggestions", "Each one does what it says, right here. Measured changes can be undone in Optimize.", Modifier.padding(top = Space.l)) {

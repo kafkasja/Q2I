@@ -492,6 +492,14 @@ elif q == "notifications":
             o = v.get("original") if isinstance(v.get("original"), dict) else {}
             fl = o.get("flags") if isinstance(o.get("flags"), list) else []
             out.append("\t".join([s(k), "1" if o.get("granted") is True else "0", ",".join(s(f) for f in fl)]).replace("\n", " "))
+elif q == "power":
+    c = d.get("config") if isinstance(d.get("config"), dict) else {}
+    h = c.get("powerOffHours")
+    on = any(c.get(k) is True for k in ("wifiOff", "bluetoothOff", "autoKeepAwake")) or (isinstance(h, int) and not isinstance(h, bool) and h > 0)
+    sl = d.get("sleep") if isinstance(d.get("sleep"), dict) else {}
+    out = ["\t".join(["1" if on else "0", "1" if isinstance(d.get("keepAwake"), dict) else "0",
+                      "1" if sl.get("wifiOffByQ2i") is True else "0", "1" if sl.get("bluetoothOffByQ2i") is True else "0",
+                      "1" if isinstance(d.get("saver"), dict) else "0"])]
 elif q == "components":
     c = d.get("components") or {}
     if isinstance(c, dict):
@@ -507,7 +515,8 @@ sys.stdout.write("".join(x + "\n" for x in out))
 # updmode (updates.json osMode, "off" when missing), components (updates.json: name TAB
 # original state, sorted by name), quietprev (quiet.json: the Do not disturb level to put back,
 # nothing when none is pending), notifications (notifications.json: pkg TAB 1|0 granted
-# before TAB original flags, comma-separated). Returns non-zero if the file can't be parsed.
+# before TAB original flags, comma-separated), power (power.json: guard-on TAB keep-awake TAB
+# Wi-Fi off by Q2I TAB Bluetooth off by Q2I TAB battery saver off by Q2I, each 1|0). Returns non-zero if the file can't be parsed.
 json_query() {
     local q=$1 f=$2 filter
     if [ "$JSON_TOOL" = jq ]; then
@@ -522,6 +531,7 @@ json_query() {
             updmode) filter='.osMode // "off" | tostring' ;;
             quietprev) filter='if (.journal | type) == "object" and .journal.previous != null then (.journal.previous | tostring) else empty end' ;;
             notifications) filter='(.blocked // {}) | to_entries | sort_by(.key)[] | [.key, (if .value.original.granted == true then "1" else "0" end), ((.value.original.flags // []) | map(tostring) | join(","))] | @tsv' ;;
+            power) filter='[(if ((.config | type) == "object") and (.config.wifiOff == true or .config.bluetoothOff == true or .config.autoKeepAwake == true or ((.config.powerOffHours | type) == "number" and .config.powerOffHours > 0)) then "1" else "0" end), (if (.keepAwake | type) == "object" then "1" else "0" end), (if (.sleep | type) == "object" and .sleep.wifiOffByQ2i == true then "1" else "0" end), (if (.sleep | type) == "object" and .sleep.bluetoothOffByQ2i == true then "1" else "0" end), (if (.saver | type) == "object" then "1" else "0" end)] | @tsv' ;;
             components) filter='(.components // {}) | to_entries | sort_by(.key)[] | [.key, (.value | tostring)] | @tsv' ;;
             optimizations) filter='(.records // [])[] | select(type == "object" and .id != null and .status != null) | [(.id | tostring), (.status | tostring), (.settingBefore // "" | tostring)] | @tsv' ;;
         esac
