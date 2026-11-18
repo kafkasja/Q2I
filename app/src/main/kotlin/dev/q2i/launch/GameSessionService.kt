@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -89,7 +88,7 @@ class GameSessionService : Service() {
                     return
                 }
                 val now = System.currentTimeMillis()
-                for (e in query(usm, window.fromMs, now)) {
+                for (e in usm.sessionEvents(window.fromMs, now)) {
                     if (!window.firstTime(e)) continue
                     if (e.pkg == pkg) Log.d(TAG, "${e.type.name} ${e.className} at ${e.atMs}")
                     tracker.onEvent(e)
@@ -106,7 +105,7 @@ class GameSessionService : Service() {
                         SessionSignal.BLOCKED -> c.sessions.report(LaunchProblem(pkg, ProblemKind.BLOCKED_BY_SYSTEM_MESSAGE))
                         SessionSignal.GAVE_UP -> {
                             // The game may be in front after all (an event the polls missed): check the whole session.
-                            val cls = resumedActivity(query(usm, launchedAtMs - EventWindow.OVERLAP_MS, now), pkg)
+                            val cls = resumedActivity(usm.sessionEvents(launchedAtMs - EventWindow.OVERLAP_MS, now), pkg)
                             if (cls != null) {
                                 Log.i(TAG, "Session $pkg: $cls is in front after all; still watching")
                                 tracker = SessionTracker(pkg, launchedAtMs).apply { onEvent(SessionEvent(SessionEventType.RESUMED, pkg, cls, now)) }
@@ -157,23 +156,6 @@ class GameSessionService : Service() {
             delay(wait)
             retry++
         }
-    }
-
-    private fun query(usm: UsageStatsManager, fromMs: Long, toMs: Long): List<SessionEvent> {
-        val out = ArrayList<SessionEvent>()
-        val events = usm.queryEvents(fromMs, toMs) ?: return out
-        val e = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(e)
-            val type = when (e.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> SessionEventType.RESUMED
-                UsageEvents.Event.ACTIVITY_PAUSED -> SessionEventType.PAUSED
-                UsageEvents.Event.ACTIVITY_STOPPED -> SessionEventType.STOPPED
-                else -> null
-            } ?: continue
-            out += SessionEvent(type, e.packageName, e.className.orEmpty(), e.timeStamp)
-        }
-        return out
     }
 
     /** False when Android refused the foreground start; the onResume restore path still works then. */

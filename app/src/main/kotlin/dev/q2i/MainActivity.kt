@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.result.contract.ActivityResultContracts
 import dev.q2i.core.ChangeKind
 import dev.q2i.core.LogEntry
+import dev.q2i.shell.ShellStarter
 import dev.q2i.ui.LibraryEvent
 import dev.q2i.ui.files.FilesEvent
 import dev.q2i.ui.files.FilesScreen
@@ -273,6 +274,16 @@ class MainActivity : ComponentActivity() {
         libraryVm.refresh()
         updatesVm.refresh()
         if (filesVisible) filesVm.onEnter()
+        // Shell mode: report a start as done (the crash guard counts starts that never show), and keep the watcher running.
+        val shellStart = intent?.getLongExtra(ShellStarter.EXTRA_SHELL_START, 0L) ?: 0L
+        if (shellStart != 0L) intent?.removeExtra(ShellStarter.EXTRA_SHELL_START)
+        val app = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (shellStart != 0L) ShellStarter.markReady(app, shellStart)
+                ShellStarter.ensureWatching(app)
+            }.onFailure { android.util.Log.w("Q2I", "Shell mode check failed", it) }
+        }
     }
 
     private fun uninstall(pkg: String) {

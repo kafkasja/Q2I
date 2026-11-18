@@ -141,6 +141,30 @@
                 android:value="game settings reset when a game ends" />
         </service>
 
+        <!-- Shell mode's on/off switch: disabled until the user switches Shell mode on in Settings. The PC restore
+             script switches Shell mode off by disabling it. Opens Q2I after a restart. -->
+        <receiver
+            android:name=".shell.ShellStarterReceiver"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Runs only while Shell mode is on: opens Q2I when you quit a game -->
+        <service
+            android:name=".shell.ShellWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="opens Q2I when you quit a game" />
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="dev.q2i.files"

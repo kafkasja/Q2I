@@ -45,7 +45,9 @@ import dev.q2i.core.ProfileAction
 import dev.q2i.core.ProfileDef
 import dev.q2i.core.Profiles
 import dev.q2i.core.Resolution
+import dev.q2i.core.ShellConfig
 import dev.q2i.core.SuggestedAction
+import dev.q2i.shell.ShellStarter
 import dev.q2i.data.AppIcons
 import dev.q2i.data.DeviceRepository.Companion.PERF
 import kotlinx.coroutines.CancellationException
@@ -169,6 +171,8 @@ data class UiState(
     val messages: List<UserMessage> = emptyList(),
     /** State files that can't be read, even from their backup: Q2I changes nothing until they are set aside. */
     val damagedFiles: List<String> = emptyList(),
+    /** Shell mode (shell.json, made to agree with the starter component), read with every load. */
+    val shell: ShellConfig = ShellConfig(),
 ) {
     val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null && damagedFiles.isEmpty()
 
@@ -280,12 +284,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     d to planBefore?.let { replan(it, d) }
                 }
                 val damaged = withContext(Dispatchers.IO) { damagedFiles() }
+                val shell = withContext(Dispatchers.IO) { readShell() }
                 landedGen = upTo
                 _state.update { s ->
                     val data = if (profilesVersion == profilesAt) d else d.withProfiles(s.data.customProfiles)
                     s.copy(
                         loading = false,
                         damagedFiles = damaged,
+                        shell = shell ?: s.shell,
                         data = data,
                         plan = if (s.plan === planBefore) replanned else s.plan?.let { replan(it, data) },
                     )
@@ -449,6 +455,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val updates = c.updates.restoreAll()
         val notifs = c.notifications.restoreAll()
         UpdatePause.sync(getApplication()).onFailure { message("Could not stop the update pause: ${it.message}") }
+        // Shell mode: Horizon Home is the headset's home again.
+        val shellLeftOn = runCatching { if (c.shell.read().enabled) ShellStarter.setEnabled(getApplication(), false) }.isFailure
         // Experimental "Let the headset sleep": Meta's installer goes back on the battery-saver exemption list.
         val doze = if (c.health.readOptimizations().current(OptId.DOZE_ALLOWLIST_OCMS)?.status == RecordStatus.APPLIED) {
             c.optimizer.revertDozeRemoval()
@@ -464,6 +472,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         message(
             when {
                 failed > 0 -> "$failed apps could not be restored.$props See Activity."
+                shellLeftOn -> "Apps are back.$props Shell mode couldn't be switched off; switch it off in Settings."
                 notifs.any { !it.ok } -> "Apps are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Activity."
                 !updates.ok -> "Apps are back.$props Update settings: ${updates.message}"
                 doze?.ok == false -> "Apps are back.$props Meta's installer: ${doze.message}"
@@ -699,6 +708,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         c.autoReapply = on
         _state.update { it.copy(autoReapply = on) }
     }
+
+    /** Shell mode switch. Errors are shown, never swallowed; the state is read back either way. */
+    fun setShellEnabled(on: Boolean): Job = viewModelScope.launch {
+        val app = getApplication<Application>()
+        val result = withContext(Dispatchers.IO) {
+            runCatching { ShellStarter.setEnabled(app, on) }.also { readShell()?.let { s -> _state.update { it.copy(shell = s) } } }
+        }
+        result.onSuccess {
+            message(
+                if (on) "Shell mode is on. Q2I opens after a restart and when you quit a game."
+                else "Shell mode is off. Horizon Home works as usual.",
+            )
+        }.onFailure {
+            if (it is CancellationException) throw it
+            message("Could not switch Shell mode ${if (on) "on" else "off"}: ${it.message ?: it::class.simpleName}")
+        }
+    }
+
+    /** Null when shell.json couldn't be read (the screen keeps what it showed). Not on the main thread. */
+    private fun readShell(): ShellConfig? = runCatching { ShellStarter.sync(getApplication()) }
+        .onFailure { Log.w(PERF, "Could not read Shell mode", it) }
+        .getOrNull()
 
     fun setAutoReconnect(on: Boolean) {
         c.autoReconnect = on

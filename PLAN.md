@@ -2,7 +2,7 @@
 
 Q2I is a Meta Quest 2 app that replaces the Horizon experience with a fast, clean shell. Every Meta feature (Store, social, Horizon Worlds, Link, Browser, TV) stays available, but nothing is forced on the user. Target: public release via SideQuest and GitHub.
 
-Status as of 2026-11-18: the 2D control panel (`app/`, Android Compose) and the system layer (`core/`) are built and run on the headset. The immersive Shell mode (Godot) is not started. Checks that still need someone wearing the headset are collected in [docs/device-test-plan.md](docs/device-test-plan.md).
+Status as of 2026-11-18: the 2D control panel (`app/`, Android Compose) and the system layer (`core/`) are built and run on the headset. Shell mode is built with the 2D panel as its target (off by default); its immersive VR view (Godot) is not started. Checks that still need someone wearing the headset are collected in [docs/device-test-plan.md](docs/device-test-plan.md).
 
 ## 1. Verified device constraints (Quest 2, Horizon OS on Android 14 / SDK 34)
 
@@ -50,7 +50,8 @@ Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build 
 | Capability | Result | Consequence |
 |---|---|---|
 | Boot auto-start | A `BOOT_COMPLETED` receiver ran at about 37 s of uptime (after the PIN unlock) and launched the app (tested 2026-11-18) | Shell mode auto-start works |
-| Watcher relaunch after an immersive app exits | Works: Horizon Home resumed, and the spike was back in front about 0.5 s later (tested 2026-11-18) | Shell mode is viable; a short flash of Home is unavoidable |
+| Watcher relaunch after an immersive app exits | Works: Horizon Home resumed, and the spike was back in front about 0.5 s later (tested 2026-11-18). The spike's `SYSTEM_ALERT_WINDOW` app-op was never granted (`appops get dev.q2i.spike SYSTEM_ALERT_WINDOW` → `default`, with a rejected check), so the background start worked without it | Shell mode is viable; a short flash of Home is unavoidable. Q2I still falls back to the bridge (`am start`) when a start doesn't show within 3 s |
+| Which receivers are enabled | `cmd package query-receivers --components -a android.intent.action.BOOT_COMPLETED -p dev.q2i` lists only enabled receivers (read-only, 2026-11-18) | The restore script uses it to see whether Shell mode is on |
 | Horizon Home while a 2D app is open | `vrshell` HomeActivity stays resumed next to 2D panel apps | The watcher only needs to act when an immersive app exits |
 | VR app launch while an OS dialog is open | Blocked ("a Reprojected OS dialog is currently showing") | The launcher shows a "hasn't started" banner instead of silently failing |
 | Screenshots while off-face | `screencap` is black when nobody wears the headset; controller input can't be injected | UI checks without the user are limited to `uiautomator dump` |
@@ -74,7 +75,7 @@ Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build 
    - Check access: connection, usage access and catalog, with "Continue read-only".
    - Choose a debloat profile: Minimal, Balanced, Stock or Decide later, with a live preview where each line can be unticked.
    - Confirm, including "Pause system updates (recommended)", on by default. "Skip, change nothing" is always possible.
-3. **Shell mode on (not built yet).** After boot and unlock, Q2I opens automatically in its own VR environment. Quitting a game returns you to Q2I, not to Horizon Home. Turning Shell mode off returns the headset to normal.
+3. **Shell mode on (off by default; Settings → Shell mode).** After boot and unlock, Q2I opens automatically. Quitting a game returns you to Q2I, not to Horizon Home. Turning Shell mode off returns the headset to normal. Today Q2I opens as its 2D panel; its own VR environment is planned.
 4. **Inside Q2I (the 2D panel today):**
    - Library: every app, including sideloaded ones, with search, favourites and sorting. No store rows, ads or Horizon promotions.
    - One-tap launch. Q2I applies that game's performance profile and can close background apps first.
@@ -85,17 +86,21 @@ Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build 
 
 ## 3. Components
 
-### 3.1 Shell mode ("runs like an OS") — not built
-- Q2I's VR app is an immersive Godot 4 OpenXR app, so it owns the full view in the same way a game does.
-- A `BOOT_COMPLETED` receiver starts a foreground watcher service, which launches Q2I.
-- The watcher reads app-switch events (UsageStats). When the user leaves an app and lands in Horizon Home, the watcher relaunches Q2I.
-- Horizon Home stays installed underneath as the system fallback. It is never disabled.
-- Crash guard: if Q2I fails to start 3 times within 2 minutes, Shell mode turns itself off.
+### 3.1 Shell mode ("runs like an OS") — built with the 2D panel as the target (device checks open); VR view planned
+- Settings → Shell mode switch, off by default, with a confirm dialog and "How to get back to Horizon Home". Needs usage access to switch on; switching off always works.
+- On/off lives in two places that must agree: `shell.json` (`enabled`) and the component `dev.q2i.shell.ShellStarterReceiver` (disabled in the manifest, enabled only while Shell mode is on). The PC restore script switches Shell mode off with one `pm disable` of that component; Q2I then writes `enabled=false` and logs "Shell mode was switched off from a PC". Every disagreement resolves to off.
+- `ShellStarterReceiver` (`BOOT_COMPLETED`) opens Q2I after unlock and starts the watcher; on `MY_PACKAGE_REPLACED` it only restarts the watcher. `BootReceiver` is unchanged and runs in parallel.
+- `ShellWatchService` (foreground, `specialUse`, minimal notification, sticky) reads app-switch events (UsageStats, shared reader `launch/UsageEvents.kt`). When Horizon Home resumes right after an immersive app other than Q2I (`ShellWatch` in core), it opens Q2I. Not after Q2I itself (quitting Q2I is the way out to Home), not after 2D apps, not for Meta's overlay, lock screen or Guardian, not when the user went on to another app in the same moment, and never for events older than 10 s.
+- Battery: no wake lock, no alarm. Events are read every 0.5 s while a game is in front, every 2 s otherwise while the screen is on, and not at all while it is off (the loop waits for the screen-on broadcast). Each read is one binder call. Measuring it is in the device test plan (section 10).
+- Opening: `MainActivity` with `REORDER_TO_FRONT` and the start id; if it doesn't report ready within 3 s, the bridge runs `am start -n dev.q2i/dev.q2i.MainActivity --activity-reorder-to-front --el shell_start <id>`.
+- Crash guard (`ShellGuard` in core): each start is written as pending before it happens; ready when `MainActivity` resumes with the id; failed after 15 s, or when Q2I's process crashed or froze after the start (`getHistoricalProcessExitReasons`). 3 failures within 2 minutes switch Shell mode off, disable the component, post one notification and show the reason in Settings. Two automatic starts are at least 3 s apart.
+- Horizon Home stays installed underneath as the system fallback. It is never disabled; Q2I never touches `com.oculus.vrshell`, `com.oculus.systemux` or the HOME role.
+- Planned: Q2I's own immersive VR view (Godot 4 OpenXR, its own process), replacing the panel as the target once its feasibility checks pass.
 - Limits we cannot change:
   - The Meta button still opens Meta's menu.
   - The boot logo, the lock screen, Guardian and system prompts stay Meta's.
   - Horizon Home briefly appears before Q2I opens.
-- Built pieces it will reuse: the boot receiver, the game session watcher (section 3.5) and the relaunch spike in `spikes/home-test`.
+- Reused: the game session watcher's event reader and query windows (section 3.5) and the relaunch spike in `spikes/home-test`.
 
 ### 3.2 Privileged bridge (shell access on the headset) — built
 - `app/.../bridge/Bridge.kt` with an embedded ADB client (libadb-android 3.1.1) and Q2I's own key in `files/adb/`.
@@ -164,6 +169,7 @@ Q2I does not need to stay open. Once a change is applied it stays in effect:
 | Performance defaults (`debug.oculus.*`) | Reset on reboot. `BootReceiver` reconnects and re-applies them within a 40 s budget without opening the UI. |
 | Per-game profiles | `GameSessionService` (foreground, minimal notification) puts the settings back when the game ends, independently of the UI. |
 | Battery and controller history | `SampleJobService` every 15 minutes (persisted) plus a receiver for level and plug changes. |
+| Shell mode | `ShellStarterReceiver` after a restart, `ShellWatchService` (foreground, minimal notification) while Shell mode is on. |
 
 - The UI is only needed to change settings.
 - After boot, `BootCheckJobService` runs the slower checks: drift, Meta's app-update components, and "downloaded while paused". If Meta re-enabled anything Q2I had disabled (for example after an OTA), Q2I reports it, and re-applies it when allowed (section 3.3).
@@ -249,7 +255,7 @@ The first screen of the control panel after Library. Clean and readable at a gla
 2. **Core without VR UI — done.** Kotlin layer + setup/restore scripts + the 2D control panel: debloat profiles, overrides, snapshot/restore, performance properties, Health. Memory measured; boot time against the baseline (Horizon Home resumed at ~9.5 s of uptime; 27 Meta processes; ~3.9 GB free memory) still open.
 3. **Library + performance profiles — done, device checks open.** Game launch handling, session watcher, clean launch, boot re-apply and drift check. Open: bundled presets, a real game session on the headset.
 4. **File manager — essentials done.** Open: save backup, mods, Wi-Fi transfer.
-5. **Shell mode — not started.** Godot VR environment, auto-start, watcher, crash guard.
+5. **Shell mode — panel target built, device checks open.** Auto-start, watcher, crash guard, Settings switch, PC restore. Open: the on-device checks in `docs/device-test-plan.md` section 10, then the Godot VR view.
 6. **Update control — built (Route B), device checks open.** Per-app VPN pause, Update now, final-update planner, app auto-update components, "What Meta changed". Open: the on-device checks in `docs/device-test-plan.md`, including the boot race.
 7. **Public release — open.**
    - Test across OS versions.
@@ -377,6 +383,14 @@ Each flow lists the entry point, the code path, the state files read (R) and wri
 - W `library.json` (last launched, launch count, last clean launch), `log.jsonl`.
 - End: the watcher sees the game leave → `GameLauncher.endSession` → `restoreGlobal` (`setprop`) → quiet end (`settings get global zen_mode`, `set_dnd <previous>`) → `SessionReporter` W `session-reports.json`, `controllers.csv`, `log.jsonl`.
 
+**Shell mode start and return**
+- Switch: Settings → Shell mode → confirm → `MainViewModel.setShellEnabled` → `ShellStarter.setEnabled`: on = enable `ShellStarterReceiver`, then W `shell.json` (`enabled`, guard cleared), then start `ShellWatchService`; off = W `shell.json`, then disable the component, stop the watcher. `restoreAll` switches it off too.
+- After a restart: `ShellStarterReceiver` (`BOOT_COMPLETED`, only while enabled) → `ShellStarter.checkGuard` → start the watcher → `ShellStarter.open(BOOT)`.
+- Return: `ShellWatchService` → `UsageStatsManager.sessionEvents` → `ShellWatch.onEvents` → `ShellStarter.open(RETURN, game)`.
+- `open`: `checkGuard` (settle pending starts, `getHistoricalProcessExitReasons`, trip) → skip if Q2I is in front or within 3 s of the last start → W `shell.json` (pending start) → `startActivity(MainActivity, shell_start=<id>)` → if not ready in 3 s, bridge `am start -n dev.q2i/dev.q2i.MainActivity --activity-reorder-to-front --el shell_start <id>` → if that fails, W `shell.json` (failed), log `error`.
+- Ready: `MainActivity.onResume` → `ShellStarter.markReady` → W `shell.json` (ready), log `info` "Opened Q2I after restart (0.4 s)" / "after you quit <game>".
+- R/W: `shell.json`, `log.jsonl`. Shell: only the fallback `am start` above. PC path: `tools/q2i-restore` → `cmd package query-receivers --components -a android.intent.action.BOOT_COMPLETED -p dev.q2i` → `pm disable dev.q2i/dev.q2i.shell.ShellStarterReceiver` when listed.
+
 **Safety rules check:** none of these flows contradicts the protected-package or reversibility rules. Protection is checked when planning, again in `apply`, and again in restore. The earlier gaps (doze allowlist and quiet mode outside in-app Restore everything, `quiet.json` ignored by the PC script, `restoreAll` outside the `GameLauncher` lock) are closed.
 
 ## 9. State files
@@ -402,6 +416,7 @@ Writes are atomic (temporary file, fsync, rename). "`.bak`" means the file's las
 | `controllers.csv` | private | no | CSV `epochS,side,pct,status`; a line on change or every 6 h; 35 days, about 120 KB at most | `ControllerSampler`, `SessionReporter` | bad lines skipped |
 | `session-reports.json` | private | no | `{schema, reports: [{pkg, startedAt, endedAt, durationS, close, exitDetail, maxThermalStatus, frames, cleanLaunch}]}`, newest 200 | `SessionReporter` | unreadable = empty |
 | `quiet.json` | private | yes (for the PC script) | `{schema, enabled, journal: {sessionId, pkg, previous: "off" \| "priority" \| "none" \| "alarms", setAt} \| null}`; the journal is written before Do not disturb is changed | `QuietMode` | unreadable = defaults |
+| `shell.json` | private | no (the PC script uses the starter component instead) | `{schema: 1, enabled, target: "panel" \| "vr", environment: "room" \| "passthrough" \| "dark", starts: [{id, reason: "boot" \| "return" \| "user", target, outcome: "pending" \| "ready" \| "failed", from}], guardTrippedAt}`; `id` = request time in ms, newest 10 kept; on/off counts only when the starter component agrees | `ShellStarter` (main process only, synchronized) | `.bad`; reads as off (a damaged file never keeps Shell mode on) |
 | `library.json` | private | no | `{schema, apps: {"<pkg>": {favourite, hidden, cleanLaunch, customCover, lastLaunchedAt, launchCount}}, cleanLaunch: {enabled, stopMetaApps, closeIdleApps, alsoStop}, sort, filter, lastCleanLaunch}`; preferences only | `LibraryViewModel`, `GameLauncher` | `.bad` |
 | `updates.json` | device-protected | yes | `{schema, osMode: "off" \| "paused" \| "updating", pausedSince, remindAfter, updatingSince, updatingFromBuild, appUpdatesPaused, components: {"<component>": "default" \| "enabled" \| "disabled"}, plan: "stay" \| "when_supported" \| "always" \| null, untilNewBuild}` | `UpdateControl` (main process only) | `.bak`; unreadable counts as off (never blocks updates on a guess) and refuses writes |
 | `update-pause-status.json` | device-protected | no | `{state: "stopped" \| "running" \| "needs_permission" \| "revoked" \| "error", since, refusedLookups, resetConnections, lastBlockedAt, error, at}` | `UpdatePauseService` only | unreadable = stopped |

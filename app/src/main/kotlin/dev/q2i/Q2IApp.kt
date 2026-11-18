@@ -13,6 +13,7 @@ import dev.q2i.core.Catalog
 import dev.q2i.core.DebloatEngine
 import dev.q2i.core.InsightsEngine
 import dev.q2i.core.NotificationControl
+import dev.q2i.core.ShellStore
 import dev.q2i.core.StateStore
 import dev.q2i.core.HealthStore
 import dev.q2i.core.OptimizationEngine
@@ -130,6 +131,9 @@ class AppContainer(context: Context) {
     // Update control: updates.json lives in device-protected storage (read before unlock), mirrored like the other state files.
     val updateStore = UpdateStore(UpdatePause.dir(context), context.getExternalFilesDir(null)?.let { File(it, "state") })
     val updates = UpdateControl(bridge, updateStore, engine, health, clock)
+
+    /** Shell mode: shell.json (private, not mirrored; the PC script switches Shell mode off through its component). */
+    val shell = ShellStore(store.dir, clock)
 
     /** Per-app notification blocking; notifications.json sits with the other state files and is mirrored the same way. */
     val notifications = NotificationControl(bridge, store.dir, store.log, clock, store.mirrorDir)

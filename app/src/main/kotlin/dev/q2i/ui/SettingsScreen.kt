@@ -41,6 +41,7 @@ fun SettingsScreen(
     showIntro: () -> Unit,
 ) {
     var confirmRestore by remember { mutableStateOf(false) }
+    var confirmShell by remember { mutableStateOf(false) }
     var metaPage by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (metaPage) {
@@ -110,6 +111,9 @@ fun SettingsScreen(
         SectionHeader("Headset", "Restart, power off and quiet games.", Modifier.padding(top = Space.s))
         PowerPanel()
         QuietModeRow()
+
+        SectionHeader("Shell mode", "Make Q2I the headset's home instead of Horizon Home.", Modifier.padding(top = Space.s))
+        ShellModePanel(state, onSwitch = { on -> if (on) confirmShell = true else vm.setShellEnabled(false) })
 
         SectionHeader("What Q2I does by itself", "After restarts and updates, and how to undo it all.", Modifier.padding(top = Space.s))
         SwitchRow(
@@ -183,12 +187,74 @@ fun SettingsScreen(
             lines = names + listOfNotNull(
                 "System updates: allowed again".takeIf { updates.config.osMode != dev.q2i.core.OsUpdateMode.OFF },
                 "Automatic app updates: back on".takeIf { updates.config.components.isNotEmpty() },
+                "Shell mode: off, Horizon Home is the home again".takeIf { state.shell.enabled },
             ),
             confirmLabel = if (total > 0) "Restore $total ${if (total == 1) "app" else "apps"}" else "Restore everything",
             danger = true,
             onConfirm = { confirmRestore = false; vm.restoreAll() },
             onDismiss = { confirmRestore = false },
         )
+    }
+
+    if (confirmShell) {
+        ConfirmDialog(
+            title = "Switch Shell mode on?",
+            summary = "Q2I opens by itself after you restart and unlock the headset, and comes back when you quit a game. " +
+                "Horizon Home stays installed underneath and still works.",
+            lines = listOf(
+                "Back to Horizon Home any time: quit Q2I from Meta's menu",
+                "Switch it off here, or run the Q2I restore script on a PC",
+                "If Q2I can't open 3 times in 2 minutes, Shell mode switches itself off",
+                "A silent notification shows while the watcher runs",
+            ),
+            confirmLabel = "Switch on",
+            onConfirm = { confirmShell = false; vm.setShellEnabled(true) },
+            onDismiss = { confirmShell = false },
+        )
+    }
+}
+
+/** Shell mode switch, the crash guard's status and how to get back to Horizon Home. */
+@Composable
+private fun ShellModePanel(state: UiState, onSwitch: (Boolean) -> Unit) {
+    val shell = state.shell
+    // Switching off always works; switching on needs usage access (the watcher has to see a game end).
+    val canSwitch = shell.enabled || state.usageAccess
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        SwitchRow(
+            "Open Q2I after restart and when you quit a game",
+            if (canSwitch) {
+                "After you unlock the headset, Q2I opens by itself, and when you quit a game you come back to Q2I instead of " +
+                    "Horizon Home. Off by default."
+            } else {
+                "Needs usage access: Q2I has to see when a game ends. Run the Q2I setup on your PC again to allow it."
+            },
+            on = shell.enabled, enabled = canSwitch, set = onSwitch,
+        )
+        val tripped = shell.guardTrippedAt?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+        if (!shell.enabled && tripped != null) {
+            Text(
+                "Shell mode turned itself off ${dev.q2i.core.relativeTime(tripped, java.time.Instant.now())}: Q2I couldn't open 3 times in " +
+                    "2 minutes. Horizon Home works as usual; switch it on again when you're ready.",
+                style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution,
+            )
+        }
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                Text("How to get back to Horizon Home", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Quit Q2I from Meta's menu: Horizon Home stays until your next game ends or the next restart. To stop " +
+                        "Shell mode, switch it off here, or run the Q2I restore script on a PC. Uninstalling Q2I also ends it.",
+                    style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
+                )
+                Text(
+                    "Meta's menu button, the start-up logo, the lock screen and Guardian stay Meta's. Horizon Home shows for a " +
+                        "moment before Q2I opens. While Shell mode is on, a small watcher runs in the background; it does nothing " +
+                        "while the headset is off your face.",
+                    style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
+                )
+            }
+        }
     }
 }
 

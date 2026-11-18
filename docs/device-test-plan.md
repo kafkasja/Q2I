@@ -19,6 +19,7 @@ them first and stop if anything in them fails. Later sessions can be done in any
 | 7. Overnight and 24 hours | Headset unplugged overnight | 2 mornings |
 | 8. After the next system update | Whenever Meta's next update installs | 10 min |
 | 9. Optional edge cases | Varies | as time allows |
+| 10. Shell mode | Headset on, the PIN, one VR game, an evening for the battery check | 40 min + 1 night |
 
 ## Conventions
 
@@ -454,3 +455,74 @@ next restart).
   the first open switches it on once; later opens don't.
 - **Brightness:** whether `settings put system screen_brightness_for_vr` moves the panel brightness
   (research item, `research/optimizations.md` section 5).
+
+---
+
+## 10. Shell mode (40 min, needs the PIN and one VR game)
+
+Shell mode opens Q2I after unlock and when you quit a game. It is off by default. The read-only checks below
+were done on 2026-11-18 without anyone wearing the headset: with Shell mode off, `ShellStarterReceiver` is not
+enabled (`cmd package query-receivers` lists only `dev.q2i/.BootReceiver`), no `ShellWatchService` runs, and
+both restore scripts' dry runs print "Shell mode is already off". Everything else needs you.
+
+First: if the relaunch spike is still installed (`adb shell pm list packages dev.q2i.spike`), uninstall it
+(`adb uninstall dev.q2i.spike`). On 2026-11-18 its watcher service was still running, and it would relaunch
+the spike after every game alongside Q2I.
+
+Useful commands for this session:
+
+```
+adb shell run-as dev.q2i cat files/state/shell.json
+adb shell cmd package query-receivers --components -a android.intent.action.BOOT_COMPLETED -p dev.q2i
+adb shell "dumpsys activity services dev.q2i | grep ShellWatch"
+adb shell "logcat -d | grep -E 'Q2I.*(Shell mode|ended; opening)'"
+```
+
+1. **Switch on:** Settings → Shell mode → "Open Q2I after restart and when you quit a game". Read the confirm
+   dialog (what happens, how to get back to Horizon Home), press Switch on.
+   Pass: snackbar "Shell mode is on…"; `shell.json` has `"enabled": true`; `query-receivers` lists
+   `dev.q2i/.shell.ShellStarterReceiver`; the services grep shows `ShellWatchService`; a silent "Shell mode"
+   notification exists; Activity has "Shell mode on: …".
+2. **Quit a game started from Q2I:** Library → Play VAIL (or any VR game), play 30 s, then Meta menu → Quit.
+   Pass: Horizon Home shows briefly, then Q2I's panel opens by itself; Activity "Opened Q2I after you quit VAIL
+   (x.x s)"; the game's settings are put back as before (session report present, `perf.json` has no
+   `session`). Write the x.x s into PLAN.md section 1.4.
+3. **Quit a game started from Meta's library:** start the same game from Meta's own library, quit it.
+   Pass: Q2I comes back the same way.
+4. **The way out:** with Q2I in front, quit Q2I from Meta's menu (or close its panel). Pass: Horizon Home
+   stays; Q2I does not come back. Then open Browser from Home and close it. Pass: Q2I does not open.
+5. **Restart:** Settings → Restart and power off → Restart, unlock with the PIN, touch nothing.
+   Pass: Q2I's panel opens by itself after unlock; Activity "Opened Q2I after restart (x.x s)";
+   `adb shell "logcat -b events -d | grep -E 'boot_progress_enable_screen|am_proc_start.*dev.q2i'"` and the
+   `MainActivity` displayed time give the unlock → Q2I time (target: Q2I usable within 1.5 s of the receiver
+   running). If a "Allow USB debugging?" or other OS prompt shows after the restart, note it: launches wait
+   until it is dismissed ("Launch is blocked because: a Reprojected OS dialog is currently showing" in logcat).
+6. **Battery cost of the watcher (needs an evening):** with Shell mode on, note
+   `adb shell "dumpsys batterystats dev.q2i | grep -iE 'cpu:|Total cpu'"`, use the headset normally for an hour
+   (Home, Q2I, one game), read it again. Pass: Q2I's CPU time grows by less than about 10 s per hour of use.
+   Then leave the headset unplugged overnight (session 7) and compare Health → While put away with an earlier
+   night with Shell mode off. Pass: no measurable difference (within 0.1 %/h). Memory:
+   `adb shell "dumpsys meminfo dev.q2i | grep 'TOTAL PSS'"` while Shell mode is on and a game runs; write it down.
+7. **Crash guard:** with Shell mode on, make Q2I's panel impossible to open:
+   `adb shell pm disable dev.q2i/dev.q2i.MainActivity`. Then start a short-loading VR game from Meta's library
+   and quit it, three times within two minutes. Each quit is a failed start (Activity: "Q2I couldn't open by
+   itself (after you quit …)").
+   Pass after the third: a notification "Shell mode is off: Q2I couldn't open 3 times in 2 minutes…";
+   `query-receivers` no longer lists `ShellStarterReceiver`; no `ShellWatchService`; Horizon Home works.
+   Undo: `adb shell pm enable dev.q2i/dev.q2i.MainActivity`, open Q2I: Settings shows "Shell mode turned itself
+   off … Q2I couldn't open 3 times in 2 minutes". Switch Shell mode on again for the next step.
+8. **Switched off from a PC:** `tools/q2i-restore.ps1 -DryRun` (or `tools/q2i-restore.sh --dry-run`).
+   Pass: the plan lists `dev.q2i  shell mode: off`. Then a real run (it also restores everything else Q2I
+   changed; answer `y`). Pass: `query-receivers` no longer lists `ShellStarterReceiver`; open Q2I: Activity has
+   "Shell mode was switched off from a PC" and the switch in Settings is off.
+9. **No usage access:** switch Shell mode on, then `adb shell cmd appops set dev.q2i GET_USAGE_STATS default`.
+   Within a minute (screen on): the watcher stops (services grep empty) and Activity says usage access is off.
+   Settings: the switch can still be switched off. Undo: `adb shell cmd appops set dev.q2i GET_USAGE_STATS allow`.
+10. **Damaged file:** `adb shell run-as dev.q2i sh -c 'echo x > files/state/shell.json'`, restart.
+    Pass: Q2I does not open by itself; `files/state/shell.json.bad` exists; `query-receivers` no longer lists
+    `ShellStarterReceiver` (it found the damaged file at boot and switched itself off); Settings shows Shell mode off.
+11. **Restore everything:** with Shell mode on, Settings → Restore everything. Pass: the list includes "Shell
+    mode: off, Horizon Home is the home again"; afterwards the switch is off and the component disabled.
+
+Undo for the whole session: Settings → Shell mode off (or `tools/q2i-restore`). Check:
+`query-receivers` lists only `dev.q2i/.BootReceiver`, no `ShellWatchService`, restart → Horizon Home only.

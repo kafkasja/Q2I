@@ -17,6 +17,8 @@
 #     with the permission flags they had before.
 #   * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
 #     switched it on for a game (only when it is still on as Q2I set it).
+#   * Shell mode: if it is on, switches it off (disables Q2I's starter component), so Horizon
+#     Home is the headset's home again. Q2I notices and shows that it was switched off from a PC.
 # Never reboots the headset and never touches packages that the snapshot, applied.json or
 # the catalog don't mention.
 #
@@ -348,6 +350,21 @@ if [ -n "$NOTIFICATIONS" ]; then
     done <"$W/notifications.tsv"
 fi
 
+# ---- Shell mode: on while Q2I's starter component is enabled (the manifest leaves it disabled)
+# Fixed component and commands; nothing from a file reaches the shell.
+SHELL_STARTER="$PKG/dev.q2i.shell.ShellStarterReceiver"
+SHELL_NOTE=""
+if in_file "$PKG" "$W/installed.txt"; then
+    if ! adb_shell 30 "cmd package query-receivers --components -a android.intent.action.BOOT_COMPLETED -p $PKG"; then
+        # Can't tell: disabling an already disabled component is harmless.
+        add_action "$PKG" "shell mode: off" "pm disable $SHELL_STARTER"
+    elif printf '%s' "$ADB_OUT" | grep -q 'ShellStarterReceiver'; then
+        add_action "$PKG" "shell mode: off" "pm disable $SHELL_STARTER"
+    else
+        SHELL_NOTE="Shell mode is already off."
+    fi
+fi
+
 # ---- plan
 step "Plan ($MODE)"
 COUNT=$(awk 'END { print NR }' "$PLAN")
@@ -362,6 +379,7 @@ if [ -n "$APPLIED" ]; then
 fi
 [ -n "$AUTO_SLEEP_NOTE" ] && info "$AUTO_SLEEP_NOTE"
 [ -n "$QUIET_NOTE" ] && info "$QUIET_NOTE"
+[ -n "$SHELL_NOTE" ] && info "$SHELL_NOTE"
 if [ -n "$UPDATE_NOTES" ]; then
     info "System updates are allowed again. Q2I asks again the next time you pause them."
     info "Open Q2I once so it runs after restarts again (Android keeps a force-stopped app from starting by itself)."
