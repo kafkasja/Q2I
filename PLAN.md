@@ -10,10 +10,12 @@ Tested on a retail Quest 2 on 2026-11-17. Every change was reverted afterwards.
 |---|---|---|
 | `pm disable-user` from the ADB shell | Works on most Meta packages (Horizon Worlds, Explore, Store, Social, Assistant, promotions, metrics, ad ID) | Debloat is feasible and reversible |
 | Disabling `com.oculus.vrshell` | **Allowed. That is dangerous** | Hard-coded protected list is required |
-| Disabling `com.oculus.updater` | Blocked (protected package) | Update control needs another route (section 3.4) |
+| Disabling `com.oculus.updater` | Blocked (protected package) | Update control uses a VPN that only applies to the updater (section 3.4) |
+| How updates arrive (read-only, 2026-11-18) | `com.oculus.updater` (uid 10027) runs its check job every 4 h and about 15 s after boot. If it finds an update, `update_engine` (root) downloads it in the background into the inactive slot: uid 1061 received 216 MB on 11-17 and 1.1 GB on 11-07. The next restart installs it (boot reason `reboot,ota`). No setting, property or Meta key switches updates off | Q2I keeps the updater itself offline; a download that already started still installs at the next restart, and Q2I shows it |
+| Host-name blocking | OS updates, the Store, login, social and casting share `graph.oculus.com` and Meta's CDNs (`*.oculuscdn.com`, `*.fbcdn.net`) | A DNS blocklist cannot stop OS updates alone; it would break the Store and login |
 | `setprop debug.oculus.*`, `settings put` | Works from the shell; properties reset on reboot | Performance profiles are feasible; they must be re-applied after boot |
 | Third-party HOME app | **Blocked.** Meta filters third-party HOME activities; the HOME role is locked to `com.oculus.systemux` | Q2I cannot replace Horizon Home; it runs on top of it (section 3.1) |
-| Device owner (`dpm set-device-owner`) | **Refused:** "there are already some accounts on the device" (tested 2026-11-18) | Update control uses Route B (DNS block) |
+| Device owner (`dpm set-device-owner`) | **Refused:** "there are already some accounts on the device" (tested 2026-11-18) | Update control uses a per-app VPN (section 3.4) |
 | Boot auto-start | A `BOOT_COMPLETED` receiver ran at about 37 s of uptime (after the PIN unlock) and launched the app (tested 2026-11-18) | Shell mode auto-start works |
 | Deep sleep (`am set-standby-bucket <pkg> restricted` + `RUN_ANY_IN_BACKGROUND ignore`) | Works from the shell; fully reversible (tested 2026-11-18) | A softer option than disabling: the app still opens on demand but can't run in the background |
 | Usage access (`GET_USAGE_STATS` appop) | An app granted it can read app-switch events and usage stats (tested 2026-11-18) | Enables the watcher and "you never use this app" insights |
@@ -74,9 +76,15 @@ Tested on a retail Quest 2 on 2026-11-17. Every change was reverted afterwards.
 - Protected list, which can never be disabled: `vrshell`, `systemux`, `systemdriver`, `guardian*`, `vrruntimeservice`, the input, tracking and permission services, plus anything the catalog marks `protected`. Packages missing from the catalog are blocked by default.
 
 ### 3.4 Update control
-- **Route A (ruled out 2026-11-18: device owner is refused while accounts exist):** Q2I as device owner, applying Android's `SystemUpdatePolicy` (postpone/freeze). "Update now" clears the policy. This only works if `set-device-owner` succeeds despite the Meta accounts on the device and Meta's updater honours the policy. **To test.**
-- **Route B (fallback):** block the update download servers with a local DNS filter (VpnService) while updates are paused. "Update now" lifts the block.
-- Updates are paused by default, and Q2I shows a notice when an update is available.
+- **Route A (ruled out 2026-11-18):** Q2I as device owner applying Android's `SystemUpdatePolicy`. Device owner is refused while accounts exist.
+- **Route B (chosen): a local VPN that only applies to `com.oculus.updater`.** Q2I's VPN service lists the updater as its only app (`addAllowedApplication`), so no other app, the Store, login, casting or Air Link goes through it. Every packet the updater sends is answered at once with a failure: lookups get "no such name", connections get a reset. Q2I refuses to start when the updater shares its uid with other apps (only its own app uid of 10000 or more qualifies). If Q2I stops, Android removes the VPN and updates are allowed again (fail-open; no always-on or lockdown mode).
+- **Paused by default:** onboarding offers "Pause system updates (recommended)", switched on; existing installs get one question on Overview.
+- **Update now:** stops the pause for 24 hours, asks the updater to check at once (with the system connection: `cmd jobscheduler run -f com.oculus.updater 1`) and opens Meta's Software update page. Q2I pauses again when the build fingerprint changed after a restart, or after 24 hours, and says why in Activity.
+- **Reminder:** after 30 days paused, Overview reminds the user that updates include security fixes (Update now, or remind again in 30 days). The security patch date is always shown in Settings > Updates.
+- **Known gap:** a download that started before the pause, or in the seconds after a restart before the VPN is up, still installs at the next restart (`update_engine` runs as root, outside any VPN). Q2I reads uid 1061's download bytes (`dumpsys netstats --full --uid`) and tells the user plainly; it can't cancel it. The VPN starts from a direct-boot `LOCKED_BOOT_COMPLETED` receiver to narrow the window. The boot race result is recorded in section 1 after device check D5.
+- **App auto-updates:** with the system connection, Q2I disables exactly three components of Meta's installer (`com.oculus.ocms/.updates.auto.AutoUpdateJobService`, `.AutoUpdateWhenChargingJobService`, `.AutoUpdateOnScreenOffAlarmReceiver`) and records their original state; undo runs `pm default-state` (or `pm enable`). The installer itself stays enabled, so the Store still installs and updates apps on request. Without the connection, the guided card asks the user to switch it off in Meta's settings.
+- **Measured:** both are optimization records (`pause_os_updates`, `auto_update_apps`) with a baseline; Health shows the updater's background time and the number of automatic update runs before and after.
+- **Later option ("strict mode"):** a DNS-only VPN for all apps that refuses lookups by owner uid (including root), only if D5 shows that the boot window leaks in practice.
 
 ### 3.5 Library / launcher
 - Indexes every launchable app, including VR, 2D and sideloaded apps.
@@ -96,7 +104,7 @@ Q2I does not need to stay open. Once a change is applied it stays in effect:
 | Change | How it persists |
 |---|---|
 | Disabled packages | Stored by Android's package manager. Survives closing Q2I and rebooting. |
-| Update pause | Device-owner policy is stored by Android. With the DNS fallback, a lightweight background VPN service keeps the block in place. |
+| Update pause | A small VPN service (its own process) keeps the updater offline; it starts before unlock after a restart. If Q2I stops, updates are allowed again. The disabled app auto-update components are stored by the package manager. |
 | Performance defaults (`debug.oculus.*`) | Reset on reboot. A background boot receiver re-applies them through the bridge without opening the UI. |
 | Per-game profiles, Shell mode watcher | A foreground background service applies profiles on game launch. It runs independently of the UI and has a minimal notification. |
 
@@ -120,7 +128,7 @@ A built-in file manager modelled on KFM, the user's existing file manager for mo
 ### 3.9 Safety and recovery
 - A dry-run preview before any change is applied.
 - A full action log, exportable for bug reports.
-- A PC rescue script (`q2i-restore`) that re-enables every package, clears Q2I's update policy and device-owner status, and uninstalls Q2I, without needing the headset's UI.
+- A PC rescue script (`q2i-restore`) that re-enables every package, stops the update pause (removes Q2I's VPN permission and stops Q2I), turns Meta's automatic app updates back on, and uninstalls Q2I, without needing the headset's UI.
 - A factory reset always fully reverts everything Q2I does.
 
 ### 3.10 Overview page ("what Q2I did for you")

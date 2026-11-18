@@ -14,6 +14,8 @@
         already disabled on a stock headset), after asking.
       * optimizations.json (if present): puts Meta's App Manager back on the battery-saver
         exemption list if Q2I took it off (experimental "let the headset sleep").
+      * updates.json (if present): allows system updates again (stops Q2I's update pause) and
+        turns Meta's automatic app updates back on.
 
     Never reboots the headset and never touches packages that the snapshot, applied.json
     or the catalog don't mention.
@@ -35,7 +37,7 @@
 .PARAMETER Yes
     Don't ask for confirmation.
 .PARAMETER StateFrom
-    Folder with snapshot.json / applied.json / optimizations.json saved earlier (every run saves a copy and
+    Folder with snapshot.json / applied.json / optimizations.json / updates.json saved earlier (every run saves a copy and
     prints where). Use it when Q2I's files on the headset are gone.
 
 .NOTES
@@ -90,7 +92,8 @@ Select-Quest -Address $Address -Serial $Serial
 $snapshot = $null
 $applied = $null
 $optimizations = $null
-$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json')
+$updates = $null
+$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json')
 if ($StateFrom) {
     Write-Step "Reading saved state from $StateFrom"
     if (-not (Test-Path -LiteralPath $StateFrom -PathType Container)) { Exit-WithError "Folder not found: $StateFrom" }
@@ -104,6 +107,7 @@ if ($StateFrom) {
             'snapshot.json' { $snapshot = $j }
             'applied.json' { $applied = $j }
             'optimizations.json' { $optimizations = $j }
+            'updates.json' { $updates = $j }
         }
     }
 } else {
@@ -127,6 +131,7 @@ if ($StateFrom) {
             'snapshot.json' { $snapshot = $j }
             'applied.json' { $applied = $j }
             'optimizations.json' { $optimizations = $j }
+            'updates.json' { $updates = $j }
         }
     }
 }
@@ -258,6 +263,35 @@ if ($null -ne $autoSleep -and [string]$autoSleep.status -ne 'reverted' -and (Tes
     $autoSleepNote = "Auto sleep was $before before; set it back in Settings > System > Power if you want."
 }
 
+# ---- updates.json: system update pause and Meta's automatic app updates
+# Fixed components and commands: nothing from the file reaches the shell.
+$OcmsAutoUpdate = @(
+    'com.oculus.ocms/.updates.auto.AutoUpdateJobService',
+    'com.oculus.ocms/.updates.auto.AutoUpdateWhenChargingJobService',
+    'com.oculus.ocms/.updates.auto.AutoUpdateOnScreenOffAlarmReceiver'
+)
+$updateNotes = $false
+if ($null -ne $updates -and $updates -is [System.Management.Automation.PSCustomObject]) {
+    $osMode = if ((Test-Has $updates 'osMode') -and $null -ne $updates.osMode) { [string]$updates.osMode } else { 'off' }
+    if ($osMode -ceq 'paused' -or $osMode -ceq 'updating') {
+        Add-Action $Pkg 'update pause: stop' "cmd appops set $Pkg ACTIVATE_VPN default"
+        Add-Action $Pkg 'update pause: stop' "am force-stop $Pkg"
+        $updateNotes = $true
+    }
+    if ((Test-Has $updates 'components') -and $updates.components -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($prop in @($updates.components.PSObject.Properties | Sort-Object Name)) {
+            $comp = [string]$prop.Name
+            if ($OcmsAutoUpdate -cnotcontains $comp) { Write-Warn "Skipping an unknown component in updates.json: $comp"; continue }
+            switch -CaseSensitive ([string]$prop.Value) {
+                'default' { Add-Action 'com.oculus.ocms' 'app auto-updates: back on' "pm default-state --user 0 $comp" }
+                'enabled' { Add-Action 'com.oculus.ocms' 'app auto-updates: back on' "pm enable --user 0 $comp" }
+                'disabled' { }
+                default { Write-Warn "Skipping ${comp}: unknown original state in updates.json" }
+            }
+        }
+    }
+}
+
 # ---- plan
 Write-Step "Plan ($mode)"
 if ($plan.Count -eq 0) {
@@ -272,6 +306,10 @@ if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.
     }
 }
 if ($autoSleepNote) { Write-Info $autoSleepNote }
+if ($updateNotes) {
+    Write-Info 'System updates are allowed again. Q2I asks again the next time you pause them.'
+    Write-Info 'Open Q2I once so it runs after restarts again (Android keeps a force-stopped app from starting by itself).'
+}
 if ($Uninstall) { Write-Info "Then uninstall $Pkg." }
 
 if (($plan.Count -gt 0 -or $Uninstall) -and -not $script:Q2iDryRun -and -not $Yes) {

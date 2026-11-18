@@ -316,13 +316,22 @@ elif q == "optimizations":
     for r in (d.get("records") or []):
         if isinstance(r, dict) and r.get("id") and r.get("status"):
             out.append("\t".join([s(r.get("id")), s(r.get("status")), s(r.get("settingBefore"))]).replace("\n", " "))
+elif q == "updmode":
+    out = [s(d.get("osMode") or "off").replace("\n", " ").replace("\t", " ")]
+elif q == "components":
+    c = d.get("components") or {}
+    if isinstance(c, dict):
+        for k in sorted(c):
+            out.append(s(k).replace("\n", " ").replace("\t", " ") + "\t" + s(c[k]).replace("\n", " ").replace("\t", " "))
 sys.stdout.write("".join(x + "\n" for x in out))
 '
 
 # json_query <query> <file>: prints lines. Queries: snapshot (pkg TAB enabled TAB bucket
 # TAB runAnyInBackground), disabled, sleeping, props, catalog (osBuild TAB device TAB
 # vrosBuild, then
-# ids), takenAt, haspackages, optimizations (id TAB status TAB settingBefore, file order). Returns non-zero if the file can't be parsed.
+# ids), takenAt, haspackages, optimizations (id TAB status TAB settingBefore, file order),
+# updmode (updates.json osMode, "off" when missing), components (updates.json: name TAB
+# original state, sorted by name). Returns non-zero if the file can't be parsed.
 json_query() {
     local q=$1 f=$2 filter
     if [ "$JSON_TOOL" = jq ]; then
@@ -334,6 +343,8 @@ json_query() {
             catalog) filter='([(.osBuild // "" | tostring), (.device // "" | tostring), (.vrosBuild // "" | tostring)] | @tsv), ((.packages // [])[] | (.id // empty) | tostring)' ;;
             takenAt) filter='.takenAt // "" | tostring' ;;
             haspackages) filter='if has("packages") then "1" else "0" end' ;;
+            updmode) filter='.osMode // "off" | tostring' ;;
+            components) filter='(.components // {}) | to_entries | sort_by(.key)[] | [.key, (.value | tostring)] | @tsv' ;;
             optimizations) filter='(.records // [])[] | select(type == "object" and .id != null and .status != null) | [(.id | tostring), (.status | tostring), (.settingBefore // "" | tostring)] | @tsv' ;;
         esac
         jq -r "$filter" <"$f" | tr -d '\r'

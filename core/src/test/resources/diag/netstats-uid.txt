@@ -1,0 +1,19 @@
+Dev stats:
+  Pending bytes: 0
+UID stats:
+  Pending bytes: 4105145
+  Complete history:
+  ident=[{type=1, ratType=COMBINED, wifiNetworkKey="TestNet"wpa2-psk, metered=false, defaultNetwork=true, oemManaged=OEM_NONE, subId=-1}] uid=1061 set=DEFAULT tag=0x0
+    NetworkStatsHistory: bucketDuration=7200
+      st=1794074400 rb=1110043758 rp=775889 tb=3494355 tp=66644 op=0
+      st=1794952800 rb=216813013 rp=151696 tb=1280837 tp=24572 op=0
+  ident=[{type=1, ratType=COMBINED, wifiNetworkKey="TestNet"wpa2-psk, metered=false, defaultNetwork=true, oemManaged=OEM_NONE, subId=-1}] uid=1061 set=DEFAULT tag=0x1
+    NetworkStatsHistory: bucketDuration=7200
+      st=1794952800 rb=216813013 rp=151696 tb=1280837 tp=24572 op=0
+  ident=[{type=1, ratType=COMBINED, wifiNetworkKey="TestNet"wpa2-psk, metered=false, defaultNetwork=true, oemManaged=OEM_NONE, subId=-1}] uid=10027 set=DEFAULT tag=0x0
+    NetworkStatsHistory: bucketDuration=7200
+      st=1794988800 rb=7611 rp=25 tb=5174 tp=28 op=0
+UID tag stats:
+  ident=[{type=1}] uid=1061 set=DEFAULT tag=0x0
+    NetworkStatsHistory: bucketDuration=7200
+      st=1794952800 rb=999 rp=1 tb=1 tp=1 op=0

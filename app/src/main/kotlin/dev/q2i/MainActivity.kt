@@ -74,6 +74,8 @@ import dev.q2i.ui.QuietButton
 import dev.q2i.ui.SettingsScreen
 import dev.q2i.ui.Space
 import dev.q2i.ui.UiPrefs
+import dev.q2i.ui.UpdatesEvent
+import dev.q2i.ui.UpdatesViewModel
 import dev.q2i.ui.exportText
 import dev.q2i.ui.readOnlyReason
 import dev.q2i.ui.selectableSurface
@@ -99,6 +101,10 @@ class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val healthVm: HealthViewModel by viewModels()
     private val libraryVm: LibraryViewModel by viewModels()
+    private val updatesVm: UpdatesViewModel by viewModels()
+    private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        updatesVm.vpnConsentResult(it.resultCode == RESULT_OK)
+    }
     private val pickCover = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> libraryVm.coverPicked(uri) }
     private val prefs by lazy { UiPrefs(applicationContext) }
 
@@ -111,6 +117,8 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalUiPrefs provides prefs) {
                     val state by vm.state.collectAsStateWithLifecycle()
                     val health by healthVm.state.collectAsStateWithLifecycle()
+                    val updates by updatesVm.state.collectAsStateWithLifecycle()
+                    var pauseUpdates by rememberSaveable { mutableStateOf(true) }
                     val libraryMsg by remember { libraryVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
                     var tab by rememberSaveable { mutableStateOf(Tab.LIBRARY) }
                     var appsFilter by rememberSaveable { mutableStateOf(AppFilter.CAN_CHANGE) }
@@ -127,6 +135,10 @@ class MainActivity : ComponentActivity() {
                         )
                         if (r == SnackbarResult.ActionPerformed) m.action?.invoke()
                         libraryVm.clearMessage(m.id)
+                    }
+                    LaunchedEffect(Unit) { updatesVm.events.collect(::onUpdatesEvent) }
+                    LaunchedEffect(updates.message) {
+                        updates.message?.let { snackbar.showSnackbar(it); updatesVm.clearMessage() }
                     }
                     LaunchedEffect(health.message) {
                         health.message?.let { snackbar.showSnackbar(it); healthVm.clearMessage() }
@@ -160,7 +172,11 @@ class MainActivity : ComponentActivity() {
                         val onboarded = prefs.onboarded ?: return@Scaffold
                         if (!onboarded) {
                             Box(Modifier.fillMaxSize().padding(pad)) {
-                                OnboardingScreen(state, vm) { _ ->
+                                OnboardingScreen(state, vm, pauseUpdates, { pauseUpdates = it }) { _, sawUpdates ->
+                                    // Only an answer the user saw counts; skipping earlier leaves the Overview question.
+                                    if (sawUpdates) {
+                                        if (pauseUpdates) updatesVm.setOsPaused(true) else updatesVm.dismissAsk()
+                                    }
                                     prefs.markOnboarded(true)
                                     tab = Tab.OVERVIEW
                                 }
@@ -184,6 +200,8 @@ class MainActivity : ComponentActivity() {
                                         health = health,
                                         healthVm = healthVm,
                                         openHealth = { tab = Tab.HEALTH },
+                                        updates = updates,
+                                        updatesVm = updatesVm,
                                     )
                                     Tab.HEALTH -> HealthScreen(
                                         healthVm, health, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),
@@ -191,7 +209,7 @@ class MainActivity : ComponentActivity() {
                                     Tab.APPS -> AppsScreen(state, vm, ::uninstall, appsFilter, { appsFilter = it }, appsSort, { appsSort = it })
                                     Tab.PROFILES -> ProfilesScreen(state, vm)
                                     Tab.ACTIVITY -> ActivityScreen(state, vm, ::share)
-                                    Tab.SETTINGS -> SettingsScreen(state, vm, ::openSettings) { prefs.markOnboarded(false) }
+                                    Tab.SETTINGS -> SettingsScreen(state, vm, updates, updatesVm, ::openSettings) { prefs.markOnboarded(false) }
                                 }
                             }
                         }
@@ -207,6 +225,7 @@ class MainActivity : ComponentActivity() {
         healthVm.onReturnFromSettings()
         libraryVm.restoreIfNoSession()
         libraryVm.refresh()
+        updatesVm.refresh()
     }
 
     private fun uninstall(pkg: String) {
@@ -246,6 +265,19 @@ class MainActivity : ComponentActivity() {
             }
             is HealthEvent.Share -> shareText("q2i-health.txt", "Export health report", { e.text }) { healthVm.message(it) }
             HealthEvent.PackagesChanged -> vm.refresh()
+        }
+    }
+
+    private fun onUpdatesEvent(e: UpdatesEvent) {
+        when (e) {
+            is UpdatesEvent.NeedVpnConsent -> runCatching { vpnConsent.launch(e.intent) }
+                .onFailure { updatesVm.vpnConsentResult(false) }
+            // The platform constant is hidden; on Quest this action opens Meta's Software update page.
+            UpdatesEvent.OpenSoftwareUpdate -> runCatching { startActivity(Intent("android.settings.SYSTEM_UPDATE_SETTINGS")) }
+                .onFailure {
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                    updatesVm.message("Open Settings > System > Software update")
+                }
         }
     }
 

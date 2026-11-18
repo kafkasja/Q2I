@@ -30,6 +30,7 @@ import dev.q2i.core.OptimizationCard
 import dev.q2i.core.OptimizationEngine
 import dev.q2i.core.PerfProfile
 import dev.q2i.core.PropResult
+import dev.q2i.core.RecordStatus
 import dev.q2i.core.SourceKind
 import dev.q2i.core.ThermalSnapshot
 import dev.q2i.core.durationText
@@ -319,16 +320,20 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
                 awaitingSettings = true
                 _events.emit(HealthEvent.OpenSettings(listOf(BATTERY_SAVER_SETTINGS, android.provider.Settings.ACTION_SETTINGS)))
             }
-            OptId.AUTO_UPDATE_APPS -> run("Saving…") {
-                c.optimizer.startGuided(OptId.AUTO_UPDATE_APPS, null, baseline())
-                message("Thanks. Q2I will measure the difference over the next days.")
+            OptId.AUTO_UPDATE_APPS -> if (state.value.bridgeConnected) {
+                run("Pausing app updates…") { report(c.updates.pauseAppUpdates(baseline())) }
+            } else {
+                run("Saving…") {
+                    c.optimizer.startGuided(OptId.AUTO_UPDATE_APPS, null, baseline())
+                    message("Thanks. Q2I will measure the difference over the next days.")
+                }
             }
             OptId.SLEEP_BACKGROUND -> sleep(card.offenders.mapNotNull { it.sleepablePkg })
             OptId.CLEAR_CACHES -> run("Clearing caches…") { report(c.optimizer.clearCaches { c.healthRepo.freeBytes() }) }
             OptId.CLEAN_FILES, OptId.CLEAN_LEFTOVERS -> openCleanup(card.def.id)
             OptId.PERF_PROFILE -> openPerf()
             OptId.DOZE_ALLOWLIST_OCMS -> run("Working…") { report(c.optimizer.applyDozeRemoval(baseline())) }
-            OptId.PROXIMITY_WARNING -> Unit
+            OptId.PROXIMITY_WARNING, OptId.PAUSE_OS_UPDATES -> Unit
         }
     }
 
@@ -351,10 +356,19 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
             }
             OptId.DOZE_ALLOWLIST_OCMS -> run("Undoing…") { report(c.optimizer.revertDozeRemoval()) }
             OptId.PERF_PROFILE -> clearPerf()
-            OptId.AUTO_SLEEP, OptId.AUTO_UPDATE_APPS -> run("Saving…") {
+            OptId.AUTO_SLEEP -> run("Saving…") {
                 c.optimizer.markReverted(card.def.id)
                 message("Noted. ${card.def.revertText}")
             }
+            OptId.AUTO_UPDATE_APPS -> run("Saving…") {
+                if (c.health.readOptimizations().current(OptId.AUTO_UPDATE_APPS)?.status == RecordStatus.APPLIED) {
+                    report(c.updates.resumeAppUpdates())
+                } else {
+                    c.optimizer.markReverted(OptId.AUTO_UPDATE_APPS)
+                    message("Noted. ${card.def.revertText}")
+                }
+            }
+            OptId.PAUSE_OS_UPDATES -> Unit
             else -> Unit
         }
     }

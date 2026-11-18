@@ -181,7 +181,8 @@ GRANTS="1|Usage access (GET_USAGE_STATS)|appops set $PKG GET_USAGE_STATS allow|Q
 0|Diagnostics (DUMP)|pm grant $PKG android.permission.DUMP|Health reads heat, controllers and the sleep list only while the system connection is on.
 0|Battery statistics (BATTERY_STATS)|pm grant $PKG android.permission.BATTERY_STATS|Some battery details need the system connection.
 0|File access (MANAGE_EXTERNAL_STORAGE)|appops set $PKG MANAGE_EXTERNAL_STORAGE allow|Health cannot find old recordings, downloads and duplicate APKs to clean up.
-0|Notifications|pm grant $PKG android.permission.POST_NOTIFICATIONS|Q2I cannot show notifications."
+0|Notifications|pm grant $PKG android.permission.POST_NOTIFICATIONS|Q2I cannot show notifications.
+0|VPN permission (system update pause)|appops set $PKG ACTIVATE_VPN allow|Q2I asks for the update pause permission in the headset when needed."
 while IFS='|' read -r required name cmd without; do
     [ -n "$cmd" ] || continue
     if adb_change 30 shell "$cmd" && ! printf '%s' "$ADB_OUT" | grep -Eq 'Exception|Error|Security'; then
@@ -240,6 +241,9 @@ EOF
     adb_shell 30 "appops get $PKG MANAGE_EXTERNAL_STORAGE"
     if printf '%s' "$ADB_OUT" | grep -q 'MANAGE_EXTERNAL_STORAGE: allow'; then ok "File access (MANAGE_EXTERNAL_STORAGE)"
     else warn "File access not allowed. Health cannot find old recordings, downloads and duplicate APKs to clean up."; fi
+    adb_shell 30 "appops get $PKG ACTIVATE_VPN"
+    if printf '%s' "$ADB_OUT" | grep -q 'ACTIVATE_VPN: allow'; then ok "Update pause permission"
+    else info "Q2I asks for the update pause permission in the headset when needed"; fi
 else
     fail "Q2I is not installed"
     PROBLEMS=$((PROBLEMS + 1))

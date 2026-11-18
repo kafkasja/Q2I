@@ -274,12 +274,22 @@ change is needed. Measure: Wi-Fi `disconn` share and `qcom_rx_wakelock` / `wlan`
   3. Deep sleep (`am set-standby-bucket … restricted`) has no effect on exempted packages; Q2I must not
      claim savings for ocms, updater or horizon via deep sleep. Use it for non-exempt Meta apps (explore,
      store, socialplatform, metacam, guidebook, identitymanagement …), where it is verified to work.
+  4. Disable only ocms' three auto-update components (bridge): `pm disable --user 0` on
+     `com.oculus.ocms/.updates.auto.AutoUpdateJobService`, `.AutoUpdateWhenChargingJobService` and
+     `.AutoUpdateOnScreenOffAlarmReceiver` (all three exist in the v210 OCMS manifest). JobScheduler skips jobs
+     whose component is disabled (`readyComponentEnabled: false`); ocms itself stays enabled, so manual installs
+     and updates keep working. Reversible with `pm default-state --user 0 <component>`. Not tested on the device
+     yet (device check D6 of the update-control task).
 - Measure: per-uid partial wakelock time and CPU time per 24 h from batterystats; job counts per package
   from `dumpsys jobscheduler`; deep-doze mA from 1.1.
 
 **B5. Updater.** `com.oculus.updater` holds ~245 s/day of Wi-Fi wakelock plus 13 `OSUpdateCheckJobService`
-runs. Cannot be disabled (protected). Update pause via DNS block (PLAN 3.4) also removes this download
-activity. Measure the same way as B4.
+runs. Cannot be disabled (protected). The update pause (PLAN 3.4) puts only the updater (uid 10027) in a local
+VPN that answers every lookup with "no such name" and every connection with a reset, so its checks fail at once.
+The payload itself is downloaded by `update_engine` as root and tagged with uid 1061 (`AID_OTA_UPDATE`):
+`dumpsys netstats --full --uid` showed 216.8 MB on 11-17 and 1.11 GB on 11-07 for uid 1061, and only a few KB a
+day for uid 10027. A download that started before the pause still installs at the next restart; Q2I reports it
+from the uid 1061 counter. Measure the same way as B4 (record `pause_os_updates`, packages = updater).
 
 **B6. Brightness.** `screen_brightness=10`, `screen_brightness_for_vr=86`, `dumpsys display` Display
 Brightness 0.035 (Android display state while off-face). Batterystats books all screen time as "dark". Whether
@@ -387,7 +397,7 @@ bytes (app with usage access).
 | 3 | Clean shared storage: old recordings, duplicate APKs, version-switcher backups | 7.2 + 1.4 + 1.8 GB here | `du` | no (app) | permanent | user decides |
 | 4 | Reduce ocms auto-update work (auto-update off, optionally drop from doze allowlist) | ocms is #1 Meta CPU (640 s/day) and Wi-Fi wakelock (924 s/day) user; lower deep-doze mA | batterystats | setting: user; allowlist: yes | permanent | low / medium |
 | 5 | Deep sleep for non-exempt Meta apps (store, explore, socialplatform, metacam, guidebook…) | fewer jobs and cached processes; store GraphQL prefetch 57 runs/5 days | jobscheduler, batterystats | yes | yes | low |
-| 6 | Pause OS updates (DNS route) | removes updater Wi-Fi wakelocks (245 s/day) and check alarms | batterystats | no (VPN) | while active | medium |
+| 6 | Pause OS updates (per-app VPN) | removes updater Wi-Fi wakelocks (245 s/day) and check alarms | batterystats | no (VPN) | while active | medium |
 | 7 | Per-game refresh / CPU / GPU / texture / foveation | smoother heavy games or longer play time | Meta docs; current props unset | yes | until reboot (re-applied) | low-medium |
 | 8 | Leftover folders of uninstalled apps | 87 MB here | `pm list packages -u` vs folders | yes | permanent | low |
 | 9 | Warn on virtual proximity / disabled auto-sleep left on by other tools | prevents all-night drain | rc provider, vrpowermanager | yes (read) | - | none |

@@ -53,10 +53,17 @@ private enum class Pick(val title: String, val profile: Profile?, val text: Stri
 
 /**
  * First run: four steps, nothing is applied until "Apply N changes" on the last one.
- * [finish] lands on Overview; [applied] is true when the user pressed Apply.
+ * [finish] lands on Overview; [applied] is true when the user pressed Apply. [sawUpdates] is true when the user
+ * finished on the last step, where the "Pause system updates" switch is (skipping earlier leaves that question open).
  */
 @Composable
-fun OnboardingScreen(state: UiState, vm: MainViewModel, finish: (applied: Boolean) -> Unit) {
+fun OnboardingScreen(
+    state: UiState,
+    vm: MainViewModel,
+    pauseUpdates: Boolean,
+    setPauseUpdates: (Boolean) -> Unit,
+    finish: (applied: Boolean, sawUpdates: Boolean) -> Unit,
+) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var pick by rememberSaveable { mutableStateOf<Pick?>(null) }
 
@@ -64,7 +71,7 @@ fun OnboardingScreen(state: UiState, vm: MainViewModel, finish: (applied: Boolea
         pick = p
         if (p.profile != null) vm.previewProfile(p.profile) else vm.dismissPlan()
     }
-    fun skip() { vm.dismissPlan(); finish(false) }
+    fun skip() { vm.dismissPlan(); finish(false, step == 3) }
 
     Column(Modifier.fillMaxSize().background(Q2IColors.bg).padding(horizontal = 48.dp, vertical = Space.xxl)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +87,7 @@ fun OnboardingScreen(state: UiState, vm: MainViewModel, finish: (applied: Boolea
                 0 -> Intro()
                 1 -> Access(state, vm)
                 2 -> ChooseProfile(state, vm, pick, ::choose)
-                else -> Confirm(state, pick)
+                else -> Confirm(state, pick, pauseUpdates, setPauseUpdates)
             }
         }
         Gap(Space.xl)
@@ -99,7 +106,7 @@ fun OnboardingScreen(state: UiState, vm: MainViewModel, finish: (applied: Boolea
                         QuietButton("Skip, change nothing", color = Q2IColors.textDim, onClick = ::skip)
                         PrimaryButton(applyLabel(n), enabled = state.canWrite && state.idle) {
                             vm.applyPlan()
-                            finish(true)
+                            finish(true, true)
                         }
                     } else {
                         PrimaryButton("Finish", onClick = ::skip)
@@ -273,13 +280,13 @@ private fun ChooseProfile(state: UiState, vm: MainViewModel, pick: Pick?, choose
 }
 
 @Composable
-private fun Confirm(state: UiState, pick: Pick?) {
+private fun Confirm(state: UiState, pick: Pick?, pauseUpdates: Boolean, setPauseUpdates: (Boolean) -> Unit) {
     val plan = state.plan
     val included = plan?.changes?.filter { it.pkg !in state.planExcluded }.orEmpty()
     Column(Modifier.widthIn(max = 900.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.xl)) {
         when {
             pick?.profile == null || included.isEmpty() -> {
-                Text("You're set. Nothing on your headset changes.", style = MaterialTheme.typography.displaySmall)
+                Text("You're set. Q2I doesn't change any apps.", style = MaterialTheme.typography.displaySmall)
                 Text(
                     "Overview shows what's running in the background and suggests what to change. Profiles and Apps let you decide.",
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
@@ -307,5 +314,6 @@ private fun Confirm(state: UiState, pick: Pick?) {
                 }
             }
         }
+        PauseUpdatesRow(pauseUpdates, setPauseUpdates)
     }
 }

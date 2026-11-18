@@ -22,6 +22,7 @@ enum class OptId {
     @SerialName("clean_leftovers") CLEAN_LEFTOVERS,
     @SerialName("perf_profile") PERF_PROFILE,
     @SerialName("doze_allowlist_ocms") DOZE_ALLOWLIST_OCMS,
+    @SerialName("pause_os_updates") PAUSE_OS_UPDATES,
 }
 
 /** `applied` = in effect (for a guided change: started, not verified yet); `done` = finished or verified. */

@@ -30,7 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
 @Composable
-fun SettingsScreen(state: UiState, vm: MainViewModel, openSettings: (String) -> Unit, showIntro: () -> Unit) {
+fun SettingsScreen(
+    state: UiState,
+    vm: MainViewModel,
+    updates: UpdatesUiState,
+    updatesVm: UpdatesViewModel,
+    openSettings: (String) -> Unit,
+    showIntro: () -> Unit,
+) {
     var confirmRestore by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
@@ -87,6 +94,9 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, openSettings: (String) -> 
             }
         }
 
+        SectionHeader("Updates", "Pause Meta's system updates and choose how apps update.", Modifier.padding(top = Space.s))
+        UpdatesPanel(updates, updatesVm)
+
         SwitchRow(
             "Reconnect automatically after restart",
             "After a restart, Q2I switches wireless debugging back on so it can reconnect without a PC. This keeps " +
@@ -100,7 +110,8 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, openSettings: (String) -> 
             state.autoReapply, vm::setAutoReapply,
         )
 
-        UndoAllPanel(state) { confirmRestore = true }
+        val updatesChanged = updates.config.osMode != dev.q2i.core.OsUpdateMode.OFF || updates.config.components.isNotEmpty()
+        UndoAllPanel(state, updatesChanged) { confirmRestore = true }
 
         Panel {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
@@ -150,7 +161,10 @@ fun SettingsScreen(state: UiState, vm: MainViewModel, openSettings: (String) -> 
                 asleep.takeIf { it > 0 }?.let { "wakes ${if (it == 1) "1 app" else "$it apps"}" },
             ).joinToString(" and ").ifEmpty { "Puts every app Q2I touched back the way it was" }.replaceFirstChar { it.uppercase() } +
                 ". Your choices in Apps are kept, so a profile you apply later still respects them.",
-            lines = names,
+            lines = names + listOfNotNull(
+                "System updates: allowed again".takeIf { updates.config.osMode != dev.q2i.core.OsUpdateMode.OFF },
+                "Automatic app updates: back on".takeIf { updates.config.components.isNotEmpty() },
+            ),
             confirmLabel = if (total > 0) "Restore $total ${if (total == 1) "app" else "apps"}" else "Restore everything",
             danger = true,
             onConfirm = { confirmRestore = false; vm.restoreAll() },
@@ -166,43 +180,21 @@ private fun changedApps(state: UiState): List<String> {
 }
 
 @Composable
-private fun UndoAllPanel(state: UiState, onClick: () -> Unit) {
-    val changedSomething = state.applied.disabled.isNotEmpty() || state.applied.sleeping.isNotEmpty() ||
+private fun UndoAllPanel(state: UiState, updatesChanged: Boolean, onClick: () -> Unit) {
+    val changedSomething = updatesChanged || state.applied.disabled.isNotEmpty() || state.applied.sleeping.isNotEmpty() ||
         state.log.any { it.ok && (it.kind == LogKind.disable || it.kind == LogKind.sleep) }
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
             Column(Modifier.weight(1f)) {
                 Text("Undo everything Q2I did", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    if (changedSomething) "Puts every app back exactly as it was before Q2I changed anything. You'll see the list first."
+                    if (changedSomething) "Puts every app back exactly as it was before Q2I changed anything. It also allows system updates again and " +
+                        "turns automatic app updates back on. You'll see the list first."
                     else "Q2I hasn't changed anything, so there's nothing to undo.",
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
                 )
             }
             DangerButton("Restore everything…", enabled = changedSomething && state.canWrite && state.idle, onClick = onClick)
         }
-    }
-}
-
-@Composable
-internal fun SwitchRow(title: String, body: String, on: Boolean, set: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = TouchTarget)
-            .toggleableSurface(on, RoundedCornerShape(Radius.panel), Q2IColors.surface, role = Role.Switch, onValueChange = set)
-            .padding(Space.xl),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.xl),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(body, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
-        }
-        Switch(
-            on, onCheckedChange = null,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = Q2IColors.action, checkedThumbColor = Q2IColors.onAction,
-                uncheckedTrackColor = Q2IColors.surfaceRaised, uncheckedBorderColor = Q2IColors.outline, uncheckedThumbColor = Q2IColors.textDim,
-            ),
-        )
     }
 }

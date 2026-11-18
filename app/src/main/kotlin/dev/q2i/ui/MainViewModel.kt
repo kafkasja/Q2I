@@ -13,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.q2i.bridge.BridgeState
 import dev.q2i.container
+import dev.q2i.updates.UpdatePause
 import dev.q2i.core.ActionKind
 import dev.q2i.core.AppInfo
 import dev.q2i.core.AppState
@@ -430,8 +431,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun restoreAll() = run("Restoring everything…") {
         val results = c.engine.restoreAll()
+        val updates = c.updates.restoreAll()
+        UpdatePause.sync(getApplication()).onFailure { message("Could not stop the update pause: ${it.message}") }
         val failed = results.count { !it.ok }
-        message(if (failed == 0) "Everything is back to how it was before Q2I" else "$failed packages could not be restored. See Activity.")
+        message(
+            when {
+                failed > 0 -> "$failed packages could not be restored. See Activity."
+                !updates.ok -> "Packages are back. Update settings: ${updates.message}"
+                else -> "Everything is back to how it was before Q2I"
+            },
+        )
     }
 
     fun reapply(pkg: String?) {

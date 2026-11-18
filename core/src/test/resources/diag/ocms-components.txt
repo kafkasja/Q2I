@@ -1,0 +1,27 @@
+Packages:
+  Package [com.oculus.ocms] (61ebeef):
+    appId=10009
+    pkg=Package{1d1b7c com.oculus.ocms}
+    codePath=/system_ext/priv-app/OCMS
+    User 0: ceDataInode=1537 installed=true hidden=false suspended=false distractionFlags=0 stopped=false notLaunched=false enabled=0 instant=false virtual=false
+      installReason=0
+      overlay paths:
+        /product/overlay/ThemeRRO.apk
+      
+horizonos.supplement.meta.ndk.libraryapk overlay paths:
+          /product/overlay/ThemeRRO.apk
+        
+      lastDisabledCaller: com.oculus.updater
+      gids=[3003, 1023]
+      disabledComponents:
+        com.oculus.ocms.updates.auto.AutoUpdateJobService
+        com.oculus.library.job.LibraryJobService
+      enabledComponents:
+        androidx.work.impl.background.systemjob.SystemJobService
+
+  Queries:
+    system apps queryable: false
+  Other:
+    User 0:
+      disabledComponents:
+        com.oculus.ocms.updates.auto.AutoUpdateWhenChargingJobService

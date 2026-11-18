@@ -68,6 +68,8 @@ fun OverviewScreen(
     health: HealthUiState,
     healthVm: HealthViewModel,
     openHealth: () -> Unit,
+    updates: UpdatesUiState,
+    updatesVm: UpdatesViewModel,
 ) {
     val prefs = LocalUiPrefs.current
     // Battery facts and the top optimizations come from the Health data (cached for 2 minutes).
@@ -106,6 +108,7 @@ fun OverviewScreen(
         }
         state.applying?.let { p -> item { ApplyingPanel(p) } }
         item { Hero(state, health, storage, openProfiles, openHealth) }
+        if (updatesBannerCase(updates) != null) item { UpdatesBanner(updates, updatesVm) }
 
         item { SectionHeader("Suggestions", modifier = Modifier.padding(top = Space.l)) }
         when {

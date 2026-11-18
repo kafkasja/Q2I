@@ -62,6 +62,10 @@ object Optimizations {
             OptId.DOZE_ALLOWLIST_OCMS, OptKind.AUTOMATIC, true, Risk.MEDIUM, true, Metric.BACKGROUND_TIME,
             "Let the headset sleep through Meta's installer (experimental)", "Undo puts Meta's installer back on the always-awake list.", 8,
         ),
+        OptimizationDef(
+            OptId.PAUSE_OS_UPDATES, OptKind.AUTOMATIC, false, Risk.LOW, false, Metric.BACKGROUND_TIME,
+            "System update pause", "Allow automatic updates in Settings > Updates.", 9,
+        ),
     )
 
     fun def(id: OptId): OptimizationDef = all.first { it.id == id }
@@ -182,6 +186,7 @@ class OptimizationEngine(
             autoSleepCard(snapshot, records.current(OptId.AUTO_SLEEP), effectOf(OptId.AUTO_SLEEP)),
             sleepBackgroundCard(snapshot, records.current(OptId.SLEEP_BACKGROUND), effectOf(OptId.SLEEP_BACKGROUND), label),
             autoUpdateCard(snapshot, records.current(OptId.AUTO_UPDATE_APPS), effectOf(OptId.AUTO_UPDATE_APPS)),
+            pauseUpdatesCard(records.current(OptId.PAUSE_OS_UPDATES), effectOf(OptId.PAUSE_OS_UPDATES)),
             clearCachesCard(snapshot, records.current(OptId.CLEAR_CACHES), label),
             cleanFilesCard(snapshot, records.current(OptId.CLEAN_FILES)),
             cleanLeftoversCard(snapshot, records.current(OptId.CLEAN_LEFTOVERS)),
@@ -297,6 +302,13 @@ class OptimizationEngine(
     }
 
     private fun autoUpdateCard(s: DiagnosticsSnapshot, rec: OptimizationRecord?, effect: MeasuredEffect?): OptimizationCard {
+        if (rec != null && rec.status == RecordStatus.APPLIED) {
+            return card(
+                OptId.AUTO_UPDATE_APPS, appliedStatus(effect), "Automatic app updates are paused",
+                "Q2I switched off Meta's automatic app updates. Apps update when you press Update in the Store. Q2I measures the difference.",
+                undo = "Turn them back on", effect = effect,
+            )
+        }
         if (rec != null && rec.status == RecordStatus.DONE) {
             return card(
                 OptId.AUTO_UPDATE_APPS, appliedStatus(effect), "Automatic app updates are off",
@@ -325,9 +337,24 @@ class OptimizationEngine(
         return card(
             OptId.AUTO_UPDATE_APPS, OptStatus.AVAILABLE, "Automatic app updates keep the headset busy",
             "Meta's installer kept the headset awake ${fmt0(awake)} min a day" + (if (biggest) " and is the biggest background user" else "") +
-                ". If you turn off automatic app updates in Meta's settings, you update apps yourself in the Store. " +
-                "Q2I will measure the difference.",
-            primary = "I've turned it off",
+                if (s.bridgeConnected) {
+                    ". If you pause automatic app updates, apps only update when you press Update in the Store. " +
+                        "Q2I will measure the difference."
+                } else {
+                    ". If you turn off automatic app updates in Meta's settings, you update apps yourself in the Store. " +
+                        "Q2I will measure the difference."
+                },
+            primary = if (s.bridgeConnected) "Pause app updates" else "I've turned it off",
+        )
+    }
+
+    private fun pauseUpdatesCard(rec: OptimizationRecord?, effect: MeasuredEffect?): OptimizationCard? {
+        if (rec == null || rec.status != RecordStatus.APPLIED) return null
+        return card(
+            OptId.PAUSE_OS_UPDATES, appliedStatus(effect), "System updates are paused",
+            "Meta's updater can't go online, so it can't download or install updates. Q2I measures how much less it " +
+                "runs in the background. Change this in Settings > Updates.",
+            effect = effect,
         )
     }
 
@@ -549,7 +576,8 @@ class OptimizationEngine(
 
     /**
      * GUIDED: records the start with the current value; the UI then opens Settings. AUTO_SLEEP stays `applied`
-     * until [verifyGuided] sees the new value; AUTO_UPDATE_APPS can't be read back, so the user's word marks it done.
+     * until [verifyGuided] sees the new value; AUTO_UPDATE_APPS can't be read back, so the user's word marks it `done`
+     * on this guided route. Q2I's own route (UpdateControl.pauseAppUpdates, with the system connection) records `applied`.
      */
     fun startGuided(id: OptId, current: String?, baseline: Baseline): OptimizationRecord {
         require(Optimizations.def(id).kind == OptKind.GUIDED) { "$id is not a guided optimization" }

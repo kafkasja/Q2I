@@ -17,6 +17,9 @@ import dev.q2i.core.HealthStore
 import dev.q2i.core.OptimizationEngine
 import dev.q2i.core.PerfEngine
 import dev.q2i.core.SampleReason
+import dev.q2i.core.UpdateControl
+import dev.q2i.core.UpdateStore
+import dev.q2i.updates.UpdatePause
 import dev.q2i.health.AppDumpReader
 import dev.q2i.health.BatterySampler
 import dev.q2i.health.BridgeReader
@@ -43,6 +46,8 @@ class Q2IApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The update-pause process only runs the VPN service and its starter: no container, sampler or receivers.
+        if (Application.getProcessName().endsWith(UpdatePause.VPN_PROCESS_SUFFIX)) return
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             // Debug builds log disk access on the main thread (tag StrictMode).
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build())
@@ -109,6 +114,15 @@ class AppContainer(context: Context) {
         context.applicationContext, bridge, perf, cleanLaunch, diagnostics, library, libraryRepo, sessions, health, store, catalog,
         { isUserApp(context, it) }, clock,
     )
+
+    // Update control: updates.json lives in device-protected storage (read before unlock), mirrored like the other state files.
+    val updateStore = UpdateStore(UpdatePause.dir(context), context.getExternalFilesDir(null)?.let { File(it, "state") })
+    val updates = UpdateControl(bridge, updateStore, engine, health, clock)
+
+    /** The first-run question "Pause system updates?" was answered (or onboarding covered it). */
+    var updatesAsked: Boolean
+        get() = prefs.getBoolean("updatesAsked", false)
+        set(v) = prefs.edit().putBoolean("updatesAsked", v).apply()
 
     /** Show experimental optimizations (off by default). */
     var showExperimental: Boolean

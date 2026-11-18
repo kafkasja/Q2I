@@ -199,7 +199,9 @@ $grants = @(
     @{ Cmd = "appops set $Pkg MANAGE_EXTERNAL_STORAGE allow"; Name = 'File access (MANAGE_EXTERNAL_STORAGE)'; Required = $false
        Without = 'Health cannot find old recordings, downloads and duplicate APKs to clean up.' },
     @{ Cmd = "pm grant $Pkg android.permission.POST_NOTIFICATIONS"; Name = 'Notifications'; Required = $false
-       Without = 'Q2I cannot show notifications.' }
+       Without = 'Q2I cannot show notifications.' },
+    @{ Cmd = "appops set $Pkg ACTIVATE_VPN allow"; Name = 'VPN permission (system update pause)'; Required = $false
+       Without = 'Q2I asks for the update pause permission in the headset when needed.' }
 )
 foreach ($g in $grants) {
     $r = Invoke-AdbChange -Arguments @('shell', $g.Cmd) -TimeoutSec 30
@@ -252,6 +254,9 @@ if ($path.ExitCode -eq 0 -and $path.Output -match 'package:') {
     $files = (Invoke-AdbShell "appops get $Pkg MANAGE_EXTERNAL_STORAGE" 30).Output
     if ($files -match 'MANAGE_EXTERNAL_STORAGE: allow') { Write-Ok 'File access (MANAGE_EXTERNAL_STORAGE)' }
     else { Write-Warn 'File access not allowed. Health cannot find old recordings, downloads and duplicate APKs to clean up.' }
+    $vpn = (Invoke-AdbShell "appops get $Pkg ACTIVATE_VPN" 30).Output
+    if ($vpn -match 'ACTIVATE_VPN: allow') { Write-Ok 'Update pause permission' }
+    else { Write-Info 'Q2I asks for the update pause permission in the headset when needed' }
 } else {
     Write-Fail 'Q2I is not installed'
     $problems++

@@ -1,0 +1,507 @@
+package dev.q2i.core
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Serializable
+enum class OsUpdateMode { @SerialName("off") OFF, @SerialName("paused") PAUSED, @SerialName("updating") UPDATING }
+
+/** A component's state before Q2I changed it, as `dumpsys package` lists it for user 0. */
+@Serializable
+enum class ComponentState { @SerialName("default") DEFAULT, @SerialName("enabled") ENABLED, @SerialName("disabled") DISABLED }
+
+/** updates.json. Times are ISO-8601 instants. */
+@Serializable
+data class UpdatesConfig(
+    val schema: Int = 1,
+    val osMode: OsUpdateMode = OsUpdateMode.OFF,
+    val pausedSince: String? = null,
+    val remindAfter: String? = null,
+    val updatingSince: String? = null,
+    /** Build fingerprint when Update now was pressed. */
+    val updatingFromBuild: String? = null,
+    val appUpdatesPaused: Boolean = false,
+    /** Component -> its state before Q2I disabled it. Only names from [UpdateCommands.OCMS_AUTO_UPDATE] are acted on. */
+    val components: Map<String, ComponentState> = emptyMap(),
+)
+
+@Serializable
+enum class PauseServiceState {
+    @SerialName("stopped") STOPPED,
+    @SerialName("running") RUNNING,
+    @SerialName("needs_permission") NEEDS_PERMISSION,
+    @SerialName("revoked") REVOKED,
+    @SerialName("error") ERROR,
+}
+
+/** update-pause-status.json, written only by the pause service. */
+@Serializable
+data class PauseStatus(
+    val state: PauseServiceState = PauseServiceState.STOPPED,
+    val since: String? = null,
+    val refusedLookups: Long = 0,
+    val resetConnections: Long = 0,
+    val lastBlockedAt: String? = null,
+    val error: String? = null,
+    /** When the service wrote this status; lets a caller ignore a status written before its request. */
+    val at: String? = null,
+)
+
+/**
+ * updates.json and update-pause-status.json in [dir] (device-protected storage on the headset). updates.json is
+ * copied to [mirrorDir] after every write for the PC scripts and never read back from there. Pass a null
+ * [mirrorDir] in the pause service process: it never writes updates.json.
+ */
+class UpdateStore(val dir: File, private val mirrorDir: File? = null) {
+    private val configFile = File(dir, CONFIG)
+    private val statusFile = File(dir, STATUS)
+
+    @Volatile
+    var lastMirrorError: String? = null
+        private set
+
+    /** Null when the file exists but can't be parsed (the caller decides; nothing is renamed). */
+    @Synchronized
+    fun readConfigOrNull(): UpdatesConfig? =
+        if (!configFile.isFile) UpdatesConfig() else parse(configFile, UpdatesConfig.serializer())
+
+    /** Unreadable counts as OFF: Q2I never blocks updates on a guess. */
+    fun readConfig(): UpdatesConfig = readConfigOrNull() ?: UpdatesConfig()
+
+    @Synchronized
+    fun updateConfig(change: (UpdatesConfig) -> UpdatesConfig): UpdatesConfig {
+        val next = change(readConfig())
+        val text = Json.encodeToString(UpdatesConfig.serializer(), next)
+        writeAtomically(dir, configFile, text)
+        mirrorDir?.let { m ->
+            lastMirrorError = runCatching { writeAtomically(m, File(m, CONFIG), text) }
+                .exceptionOrNull()?.let { "Could not copy $CONFIG for PC scripts: ${it.message}" }
+        }
+        return next
+    }
+
+    fun readStatus(): PauseStatus =
+        if (statusFile.isFile) parse(statusFile, PauseStatus.serializer()) ?: PauseStatus() else PauseStatus()
+
+    @Synchronized
+    fun writeStatus(status: PauseStatus) =
+        writeAtomically(dir, statusFile, Json.encodeToString(PauseStatus.serializer(), status))
+
+    private fun <T> parse(file: File, s: KSerializer<T>): T? =
+        runCatching { Json.decodeFromString(s, file.readText()) }.getOrNull()
+
+    companion object {
+        const val CONFIG = "updates.json"
+        const val STATUS = "update-pause-status.json"
+    }
+}
+
+enum class UpdateEvent { UPDATED, WINDOW_ENDED }
+
+/** Pure state changes for updates.json. Unparseable instants count as "due" so the safe path wins. */
+object UpdatePolicy {
+    val REMIND_AFTER: Duration = Duration.ofDays(30)
+    val UPDATE_WINDOW: Duration = Duration.ofHours(24)
+
+    /** Below this, uid 1061 traffic is metadata or noise, not a downloaded update. */
+    const val STAGED_MIN_BYTES = 20_000_000L
+
+    fun blocks(c: UpdatesConfig): Boolean = c.osMode == OsUpdateMode.PAUSED
+
+    fun pause(c: UpdatesConfig, now: Instant): UpdatesConfig = c.copy(
+        osMode = OsUpdateMode.PAUSED,
+        pausedSince = now.toString(),
+        remindAfter = now.plus(REMIND_AFTER).toString(),
+        updatingSince = null,
+        updatingFromBuild = null,
+    )
+
+    fun resume(c: UpdatesConfig): UpdatesConfig =
+        c.copy(osMode = OsUpdateMode.OFF, pausedSince = null, remindAfter = null, updatingSince = null, updatingFromBuild = null)
+
+    /** Only from PAUSED; anything else is returned unchanged. */
+    fun updateNow(c: UpdatesConfig, now: Instant, build: String): UpdatesConfig =
+        if (c.osMode != OsUpdateMode.PAUSED) c
+        else c.copy(osMode = OsUpdateMode.UPDATING, updatingSince = now.toString(), updatingFromBuild = build)
+
+    fun snooze(c: UpdatesConfig, now: Instant): UpdatesConfig =
+        if (c.osMode != OsUpdateMode.PAUSED) c else c.copy(remindAfter = now.plus(REMIND_AFTER).toString())
+
+    fun reminderDue(c: UpdatesConfig, now: Instant): Boolean {
+        if (c.osMode != OsUpdateMode.PAUSED) return false
+        val at = c.remindAfter?.let(::instant) ?: return true
+        return !now.isBefore(at)
+    }
+
+    /** When the Update now window ends, or null when not UPDATING (or the start time can't be read). */
+    fun windowEndsAt(c: UpdatesConfig): Instant? =
+        if (c.osMode != OsUpdateMode.UPDATING) null else c.updatingSince?.let(::instant)?.plus(UPDATE_WINDOW)
+
+    /** UPDATING ends when the build changed (an update was installed) or the window is over. */
+    fun settle(c: UpdatesConfig, now: Instant, build: String): Pair<UpdatesConfig, UpdateEvent?> {
+        if (c.osMode != OsUpdateMode.UPDATING) return c to null
+        if (c.updatingFromBuild != null && c.updatingFromBuild != build) return pause(c, now) to UpdateEvent.UPDATED
+        val end = windowEndsAt(c)
+        if (end == null || !now.isBefore(end)) return pause(c, now) to UpdateEvent.WINDOW_ENDED
+        return c to null
+    }
+
+    fun pausedDays(c: UpdatesConfig, now: Instant): Long? =
+        c.pausedSince?.let(::instant)?.let { Duration.between(it, now).toDays().coerceAtLeast(0) }
+
+    fun instant(s: String): Instant? = runCatching { Instant.parse(s) }.getOrNull()
+}
+
+/** Every shell command update control issues. Nothing from a file or the UI reaches a command line. */
+object UpdateCommands {
+    const val UPDATER = "com.oculus.updater"
+    const val OCMS = "com.oculus.ocms"
+
+    /** AID_OTA_UPDATE: update_engine tags its payload downloads with this uid. */
+    const val OTA_UID = 1061
+
+    val OCMS_AUTO_UPDATE: List<String> = listOf(
+        "com.oculus.ocms/.updates.auto.AutoUpdateJobService",
+        "com.oculus.ocms/.updates.auto.AutoUpdateWhenChargingJobService",
+        "com.oculus.ocms/.updates.auto.AutoUpdateOnScreenOffAlarmReceiver",
+    )
+    private val componentName = Regex("""^com\.oculus\.ocms/\.[A-Za-z0-9_.]+$""")
+
+    fun requireKnown(component: String): String {
+        require(component in OCMS_AUTO_UPDATE && componentName.matches(component)) { "Not an allowed component: $component" }
+        return component
+    }
+
+    fun disable(component: String) = "pm disable --user 0 ${requireKnown(component)}"
+    fun enable(component: String) = "pm enable --user 0 ${requireKnown(component)}"
+    fun defaultState(component: String) = "pm default-state --user 0 ${requireKnown(component)}"
+
+    /** Puts a component back to [original]; null when nothing needs to run. */
+    fun restore(component: String, original: ComponentState): String? = when (original) {
+        ComponentState.DEFAULT -> defaultState(component)
+        ComponentState.ENABLED -> enable(component)
+        ComponentState.DISABLED -> null
+    }
+
+    const val OCMS_DUMP = "dumpsys package $OCMS"
+
+    /** Runs the updater's check job now (job id 1, seen in dumpsys jobscheduler on v210). */
+    const val RUN_UPDATE_CHECK = "cmd jobscheduler run -f $UPDATER 1"
+    const val NETSTATS_UID = "dumpsys netstats --full --uid"
+    const val ALLOW_VPN = "cmd appops set dev.q2i ACTIVATE_VPN allow"
+}
+
+object UpdateParsers {
+    private val identRow = Regex("""\buid=(-?\d+) set=\S+ tag=0x0\b""")
+    private val bucketDuration = Regex("""bucketDuration=(\d+)""")
+    private val bucketStart = Regex("""\bst=(\d+)""")
+    private val bucketRx = Regex("""\brb=(\d+)""")
+
+    /**
+     * `dumpsys package com.oculus.ocms` → state of each [UpdateCommands.OCMS_AUTO_UPDATE] component for user 0.
+     * Lists under `disabledComponents:` / `enabledComponents:` hold full class names, one per line, indented deeper
+     * than the header. Components in neither list are DEFAULT. Returns null when no `User 0:` block is found.
+     *
+     * Android 14 prints `<library> overlay paths:` lines at column 0 inside the user block (seen on Horizon OS
+     * v210); they are skipped so they don't end the block early.
+     */
+    fun componentStates(dump: String): Map<String, ComponentState>? {
+        val lines = dump.lines()
+        val user = lines.indexOfFirst { it.trimStart().startsWith("User 0:") }
+        if (user < 0) return null
+        val userIndent = indent(lines[user])
+        val disabled = mutableSetOf<String>()
+        val enabled = mutableSetOf<String>()
+        var target: MutableSet<String>? = null
+        var headerIndent = 0
+        for (line in lines.drop(user + 1)) {
+            if (line.isBlank()) continue
+            val t = line.trim()
+            if (t.endsWith("overlay paths:")) { target = null; continue }
+            val ind = indent(line)
+            if (ind <= userIndent) break
+            when {
+                t == "disabledComponents:" -> { target = disabled; headerIndent = ind }
+                t == "enabledComponents:" -> { target = enabled; headerIndent = ind }
+                target != null && ind > headerIndent -> target.add(t)
+                else -> target = null
+            }
+        }
+        return UpdateCommands.OCMS_AUTO_UPDATE.associateWith { c ->
+            when (UpdateCommands.OCMS + c.substringAfter('/')) {
+                in disabled -> ComponentState.DISABLED
+                in enabled -> ComponentState.ENABLED
+                else -> ComponentState.DEFAULT
+            }
+        }
+    }
+
+    /**
+     * `dumpsys netstats --full --uid` → bytes received by [uid] in buckets that end after [sinceEpochS], summed over
+     * all networks, `tag=0x0` rows only (tagged rows repeat the same bytes). Only the `UID stats:` section is read.
+     * Returns null when that section is missing (format changed).
+     */
+    fun rxBytesSince(dump: String, uid: Int, sinceEpochS: Long): Long? {
+        val lines = dump.lines()
+        val start = lines.indexOfFirst { it.trim() == "UID stats:" && !it[0].isWhitespace() }
+        if (start < 0) return null
+        var inUid = false
+        var duration = 0L
+        var total = 0L
+        for (line in lines.drop(start + 1)) {
+            if (line.isNotEmpty() && !line[0].isWhitespace()) break // next section, e.g. "UID tag stats:"
+            val t = line.trim()
+            when {
+                t.startsWith("ident=") -> inUid = identRow.find(t)?.groupValues?.get(1) == uid.toString()
+                inUid && t.startsWith("NetworkStatsHistory:") ->
+                    duration = bucketDuration.find(t)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                inUid && t.startsWith("st=") -> {
+                    val st = bucketStart.find(t)?.groupValues?.get(1)?.toLongOrNull() ?: continue
+                    val rb = bucketRx.find(t)?.groupValues?.get(1)?.toLongOrNull() ?: continue
+                    if (st + duration > sinceEpochS) total += rb
+                }
+            }
+        }
+        return total
+    }
+
+    private fun indent(s: String) = s.length - s.trimStart().length
+}
+
+data class AppUpdateState(val components: Map<String, ComponentState>) {
+    /** Paused = every auto-update component is disabled. */
+    val paused: Boolean get() = UpdateCommands.OCMS_AUTO_UPDATE.all { components[it] == ComponentState.DISABLED }
+}
+
+/**
+ * System-update pause bookkeeping and app auto-update control. The VPN itself is started and stopped by the app
+ * (it reads updates.json); this class only changes the config, the ocms components, and the records. One action at a
+ * time ([lock]); every action logs and returns an [OptResult], never throws (except cancellation).
+ */
+class UpdateControl(
+    private val shell: Shell,
+    val store: UpdateStore,
+    private val debloat: DebloatEngine,
+    private val health: HealthStore,
+    private val clock: Clock,
+) {
+    private val lock = Mutex()
+
+    fun config(): UpdatesConfig = store.readConfig()
+
+    suspend fun pauseOs(baseline: Baseline): OptResult = guarded("Pause system updates") {
+        val c = store.updateConfig { UpdatePolicy.pause(it, now()) }
+        val rec = health.append(
+            OptimizationRecord(
+                OptId.PAUSE_OS_UPDATES, RecordStatus.APPLIED, now().toString(),
+                packages = listOf(UpdateCommands.UPDATER), before = baseline,
+            ),
+        )
+        debloat.log(LogKind.info, UpdateCommands.UPDATER, "Paused system updates (reminder on ${day(c.remindAfter)})", LogBy.user, true)
+        OptResult(true, "System updates are paused", rec)
+    }
+
+    suspend fun resumeOs(by: LogBy = LogBy.user): OptResult = guarded("Allow system updates") {
+        store.updateConfig(UpdatePolicy::resume)
+        val rec = health.readOptimizations().current(OptId.PAUSE_OS_UPDATES)?.takeIf { it.status == RecordStatus.APPLIED }
+            ?.let { health.append(it.copy(status = RecordStatus.REVERTED, revertedAt = now().toString())) }
+        debloat.log(LogKind.info, UpdateCommands.UPDATER, "System updates are allowed again", by, true)
+        OptResult(true, "Meta can install system updates again", rec)
+    }
+
+    /** PAUSED -> UPDATING (config only). The app then stops the tunnel and, with the bridge, calls [requestCheck]. */
+    suspend fun updateNow(build: String): OptResult = guarded("Update now") {
+        if (store.readConfig().osMode != OsUpdateMode.PAUSED) return@guarded OptResult(false, "System updates aren't paused", null)
+        val c = store.updateConfig { UpdatePolicy.updateNow(it, now(), build) }
+        val until = "Updates allowed until ${time(UpdatePolicy.windowEndsAt(c))}"
+        debloat.log(LogKind.info, UpdateCommands.UPDATER, until, LogBy.user, true)
+        OptResult(true, until, null)
+    }
+
+    /** Bridge: runs the updater's check job now. Call only after the tunnel is down. */
+    suspend fun requestCheck(): OptResult = guarded("Check for updates") {
+        val r = shell.run(UpdateCommands.RUN_UPDATE_CHECK)
+        if (r.ok) debloat.log(LogKind.info, UpdateCommands.UPDATER, "Asked Meta's updater to check now", LogBy.user, true)
+        else debloat.log(LogKind.error, UpdateCommands.UPDATER, "Could not start the check: ${r.message}", LogBy.user, false)
+        OptResult(r.ok, if (r.ok) "Checking for updates…" else "Press Check for updates on the next page.", null)
+    }
+
+    /** UPDATING -> PAUSED early ("Pause now"). */
+    suspend fun pauseNow(): OptResult = guarded("Pause now") {
+        store.updateConfig { if (it.osMode == OsUpdateMode.UPDATING) UpdatePolicy.pause(it, now()) else it }
+        debloat.log(LogKind.info, UpdateCommands.UPDATER, "System updates are paused again", LogBy.user, true)
+        OptResult(true, "System updates are paused", null)
+    }
+
+    suspend fun snoozeReminder(): OptResult = guarded("Remind me later") {
+        val c = store.updateConfig { UpdatePolicy.snooze(it, now()) }
+        OptResult(true, "Q2I will remind you on ${day(c.remindAfter)}", null)
+    }
+
+    /** Called at boot and on every refresh. Returns the event that changed the mode, if any. */
+    suspend fun settle(build: String, by: LogBy): UpdateEvent? = lock.withLock {
+        val (next, event) = UpdatePolicy.settle(store.readConfig(), now(), build)
+        if (event == null) return@withLock null // nothing changed: no write, no mirror copy
+        store.updateConfig { c -> if (c.osMode == OsUpdateMode.UPDATING) next else c }
+        when (event) {
+            UpdateEvent.UPDATED -> debloat.log(LogKind.info, UpdateCommands.UPDATER, "System updated; system updates are paused again", by, true)
+            UpdateEvent.WINDOW_ENDED -> debloat.log(LogKind.info, UpdateCommands.UPDATER, "No update was installed within 24 hours; system updates are paused again", by, true)
+        }
+        event
+    }
+
+    /** Bytes update_engine downloaded since the pause (or Update now) started. Null without a pause, the bridge, or a parsable dump. */
+    suspend fun downloadedWhilePaused(): Long? {
+        val c = store.readConfig()
+        val since = when (c.osMode) {
+            OsUpdateMode.PAUSED -> c.pausedSince
+            OsUpdateMode.UPDATING -> c.updatingSince
+            OsUpdateMode.OFF -> null
+        }?.let(UpdatePolicy::instant) ?: return null
+        val r = runShell(UpdateCommands.NETSTATS_UID) ?: return null
+        if (!r.ok) return null
+        return UpdateParsers.rxBytesSince(r.stdout, UpdateCommands.OTA_UID, since.epochSecond)
+    }
+
+    /** Null when the shell fails or the dump can't be read. */
+    suspend fun readAppUpdates(): AppUpdateState? {
+        val r = runShell(UpdateCommands.OCMS_DUMP) ?: return null
+        if (!r.ok) return null
+        return UpdateParsers.componentStates(r.stdout)?.let(::AppUpdateState)
+    }
+
+    /**
+     * Saves each component's original state first (so a crash mid-way can still be undone), then disables each one,
+     * then verifies with a fresh dump. Partial success is reported and kept (undo restores what was changed).
+     */
+    suspend fun pauseAppUpdates(baseline: Baseline): OptResult = guarded("Pause app updates") {
+        val before = readAppUpdates() ?: return@guarded OptResult(false, "Could not read Meta's installer state", null)
+        val newlyRecorded = before.components.keys - store.readConfig().components.keys
+        // Right side wins: an original recorded by an earlier, interrupted pause is kept.
+        store.updateConfig { c -> c.copy(components = before.components + c.components) }
+        val failed = UpdateCommands.OCMS_AUTO_UPDATE
+            .filter { before.components[it] != ComponentState.DISABLED }
+            .mapNotNull { comp ->
+                val r = runShell(UpdateCommands.disable(comp))
+                when {
+                    r == null -> comp to "connection lost"
+                    !r.ok -> comp to r.message
+                    else -> null
+                }
+            }
+        val after = readAppUpdates()
+        val ok = after?.paused == true
+        // Paused (for undo and drift) as soon as Q2I changed at least one component; an unknown after-state counts as changed.
+        val changedAny = after == null || UpdateCommands.OCMS_AUTO_UPDATE.any {
+            after.components[it] == ComponentState.DISABLED && before.components[it] != ComponentState.DISABLED
+        }
+        store.updateConfig { c ->
+            if (changedAny) c.copy(appUpdatesPaused = true) else c.copy(components = c.components - newlyRecorded)
+        }
+        val rec = if (ok && changedAny) {
+            health.append(
+                OptimizationRecord(
+                    OptId.AUTO_UPDATE_APPS, RecordStatus.APPLIED, now().toString(),
+                    packages = listOf(UpdateCommands.OCMS), before = baseline,
+                ),
+            )
+        } else null
+        val detail = when {
+            ok -> "Paused automatic app updates; the Store still installs and updates apps when you ask"
+            failed.isEmpty() -> "Could not confirm that automatic app updates are paused"
+            else -> "Could not pause every automatic app update: " +
+                failed.joinToString("; ") { "${it.first.substringAfterLast('.')}: ${it.second}" }
+        }
+        debloat.log(if (ok) LogKind.info else LogKind.error, UpdateCommands.OCMS, detail, LogBy.user, ok)
+        OptResult(ok, if (ok) "Automatic app updates are off" else detail, rec)
+    }
+
+    /** Puts every recorded component back to its original state; forgets the ones that worked. */
+    suspend fun resumeAppUpdates(by: LogBy = LogBy.user): OptResult = guarded("Turn app updates back on") {
+        val recorded = store.readConfig().components
+        val results = recorded.map { (comp, orig) ->
+            // An unknown name in the file is dropped, never run.
+            if (comp !in UpdateCommands.OCMS_AUTO_UPDATE) return@map comp to true
+            val cmd = UpdateCommands.restore(comp, orig) ?: return@map comp to true
+            comp to (runShell(cmd)?.ok == true)
+        }
+        val done = results.filter { it.second }.map { it.first }.toSet()
+        val ok = done.size == results.size
+        store.updateConfig { c -> c.copy(appUpdatesPaused = !ok && c.appUpdatesPaused, components = c.components - done) }
+        if (ok) {
+            health.readOptimizations().current(OptId.AUTO_UPDATE_APPS)?.takeIf { it.status == RecordStatus.APPLIED }
+                ?.let { health.append(it.copy(status = RecordStatus.REVERTED, revertedAt = now().toString())) }
+        }
+        debloat.log(
+            if (ok) LogKind.info else LogKind.error, UpdateCommands.OCMS,
+            if (ok) "Automatic app updates are on again" else "Could not turn every automatic app update back on", by, ok,
+        )
+        OptResult(ok, if (ok) "Automatic app updates are on" else "Some parts could not be turned back on. See Activity.", null)
+    }
+
+    /** Components Meta switched back on while app updates are paused (empty when not paused or unreadable). */
+    suspend fun appUpdateDrift(): List<String> {
+        if (!store.readConfig().appUpdatesPaused) return emptyList()
+        val s = readAppUpdates() ?: return emptyList()
+        return UpdateCommands.OCMS_AUTO_UPDATE.filter { s.components[it] != ComponentState.DISABLED }
+    }
+
+    suspend fun reapplyAppUpdates(items: List<String>, by: LogBy): OptResult = guarded("Re-apply app update pause") {
+        val failed = items.filter { runShell(UpdateCommands.disable(it))?.ok != true }
+        debloat.log(
+            LogKind.drift, UpdateCommands.OCMS,
+            "Meta switched automatic app updates back on; " + if (failed.isEmpty()) "turned them off again" else "could not turn them all off",
+            by, failed.isEmpty(),
+        )
+        OptResult(failed.isEmpty(), if (failed.isEmpty()) "Done" else "Could not turn them all off", null)
+    }
+
+    /** Restore everything: allow system updates and turn app updates back on. Not [guarded]: each step takes the lock. */
+    suspend fun restoreAll(): OptResult {
+        val os = if (store.readConfig().osMode != OsUpdateMode.OFF) resumeOs(LogBy.restore) else OptResult(true, "Done", null)
+        val apps = if (store.readConfig().components.isNotEmpty()) resumeAppUpdates(LogBy.restore) else OptResult(true, "Done", null)
+        val failed = listOf(os, apps).firstOrNull { !it.ok }
+        return OptResult(failed == null, failed?.message ?: "Done", null)
+    }
+
+    /** Runs [cmd]; a lost connection (any non-cancellation exception) is null. */
+    private suspend fun runShell(cmd: String): ShellResult? = try {
+        shell.run(cmd)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    private suspend fun guarded(what: String, block: suspend () -> OptResult): OptResult = lock.withLock {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message ?: e::class.simpleName.orEmpty()
+            runCatching { debloat.log(LogKind.error, null, "$what failed: $msg", LogBy.user, false) }
+            OptResult(false, "$what failed: $msg", null)
+        }
+    }
+
+    private fun now(): Instant = clock.instant()
+    private fun day(iso: String?): String =
+        iso?.let(UpdatePolicy::instant)?.let { DAY.withZone(clock.zone).format(it) } ?: "?"
+    private fun time(at: Instant?): String = at?.let { DAY_TIME.withZone(clock.zone).format(it) } ?: "?"
+
+    private companion object {
+        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+        val DAY_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH)
+    }
+}

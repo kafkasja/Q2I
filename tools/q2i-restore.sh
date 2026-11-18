@@ -11,6 +11,8 @@
 #     already disabled on a stock headset), after asking.
 #   * optimizations.json (if present): puts Meta's App Manager back on the battery-saver
 #     exemption list if Q2I took it off (experimental "let the headset sleep").
+#   * updates.json (if present): allows system updates again (stops Q2I's update pause)
+#     and turns Meta's automatic app updates back on.
 # Never reboots the headset and never touches packages that the snapshot, applied.json or
 # the catalog don't mention.
 #
@@ -23,7 +25,7 @@ Usage: q2i-restore.sh [options]
   --dry-run           print the commands instead of running them
   --uninstall         also uninstall Q2I after restoring
   --yes               don't ask for confirmation
-  --state-from <dir>  use snapshot.json / applied.json / optimizations.json saved earlier
+  --state-from <dir>  use snapshot.json / applied.json / optimizations.json / updates.json saved earlier
                       (every run saves a copy and prints where) instead of reading them
                       from the headset
   --address <ip[:port]>
@@ -79,11 +81,11 @@ init_adb "$ADB_PATH"
 select_quest "$ADDRESS" "$SERIAL"
 
 # ---- state files
-SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""
+SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""; UPDATES=""
 if [ -n "$STATE_FROM" ]; then
     step "Reading saved state from $STATE_FROM"
     [ -d "$STATE_FROM" ] || die "Folder not found: $STATE_FROM"
-    for name in snapshot.json applied.json optimizations.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json; do
         if [ ! -f "$STATE_FROM/$name" ]; then info "$name not found"; continue; fi
         require_json_tool
         if ! json_query takenAt "$STATE_FROM/$name" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
@@ -92,12 +94,13 @@ if [ -n "$STATE_FROM" ]; then
             snapshot.json) SNAPSHOT="$STATE_FROM/$name" ;;
             applied.json) APPLIED="$STATE_FROM/$name" ;;
             optimizations.json) OPTIMIZATIONS="$STATE_FROM/$name" ;;
+            updates.json) UPDATES="$STATE_FROM/$name" ;;
         esac
     done
 else
     step "Reading Q2I's state from the headset"
     COPY_DIR="${TMPDIR:-/tmp}/q2i-restore-$(date +%Y%m%d-%H%M%S)"
-    for name in snapshot.json applied.json optimizations.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json; do
         if ! adb_shell 30 "ls $STATE_DIR/$name"; then info "$name not found"; continue; fi
         mkdir -p "$COPY_DIR"
         local_file="$COPY_DIR/$name"
@@ -112,6 +115,7 @@ else
             snapshot.json) SNAPSHOT=$local_file ;;
             applied.json) APPLIED=$local_file ;;
             optimizations.json) OPTIMIZATIONS=$local_file ;;
+            updates.json) UPDATES=$local_file ;;
         esac
     done
 fi
@@ -260,6 +264,34 @@ if [ -n "$OPTIMIZATIONS" ]; then
     done <"$W/opt.tsv"
 fi
 
+# ---- updates.json: system update pause and Meta's automatic app updates
+# Fixed components and commands: nothing from the file reaches the shell.
+UPDATE_NOTES=""
+if [ -n "$UPDATES" ]; then
+    case "$(json_query updmode "$UPDATES" | head -n 1)" in
+        paused|updating)
+            add_action "$PKG" "update pause: stop" "cmd appops set $PKG ACTIVATE_VPN default"
+            add_action "$PKG" "update pause: stop" "am force-stop $PKG"
+            UPDATE_NOTES=1 ;;
+    esac
+    json_query components "$UPDATES" >"$W/components.tsv"
+    while IFS="$(printf '\t')" read -r comp orig; do
+        [ -n "$comp" ] || continue
+        case "$comp" in
+            com.oculus.ocms/.updates.auto.AutoUpdateJobService) ;;
+            com.oculus.ocms/.updates.auto.AutoUpdateWhenChargingJobService) ;;
+            com.oculus.ocms/.updates.auto.AutoUpdateOnScreenOffAlarmReceiver) ;;
+            *) warn "Skipping an unknown component in updates.json: $comp"; continue ;;
+        esac
+        case "$orig" in
+            default) add_action com.oculus.ocms "app auto-updates: back on" "pm default-state --user 0 $comp" ;;
+            enabled) add_action com.oculus.ocms "app auto-updates: back on" "pm enable --user 0 $comp" ;;
+            disabled) ;;
+            *) warn "Skipping $comp: unknown original state in updates.json" ;;
+        esac
+    done <"$W/components.tsv"
+fi
+
 # ---- plan
 step "Plan ($MODE)"
 COUNT=$(awk 'END { print NR }' "$PLAN")
@@ -273,6 +305,10 @@ if [ -n "$APPLIED" ]; then
     [ -n "$PROPS" ] && info "Performance properties set by Q2I ($PROPS) reset at the next headset restart."
 fi
 [ -n "$AUTO_SLEEP_NOTE" ] && info "$AUTO_SLEEP_NOTE"
+if [ -n "$UPDATE_NOTES" ]; then
+    info "System updates are allowed again. Q2I asks again the next time you pause them."
+    info "Open Q2I once so it runs after restarts again (Android keeps a force-stopped app from starting by itself)."
+fi
 [ "$UNINSTALL" = 1 ] && info "Then uninstall $PKG."
 
 if { [ "$COUNT" -gt 0 ] || [ "$UNINSTALL" = 1 ]; } && [ "$Q2I_DRY_RUN" != 1 ] && [ "$YES" != 1 ]; then

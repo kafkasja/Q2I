@@ -74,6 +74,29 @@
             </intent-filter>
         </receiver>
 
+        <!-- System update pause: a VPN that only applies to Meta's updater. Separate small process, starts before unlock. -->
+        <service
+            android:name=".updates.UpdatePauseService"
+            android:process=":vpn"
+            android:directBootAware="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".updates.UpdatePauseStarter"
+            android:process=":vpn"
+            android:directBootAware="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Battery history: one sample every 15 minutes -->
         <service
             android:name=".health.SampleJobService"

@@ -42,6 +42,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -596,6 +598,35 @@ object Q2IIcons {
         materialIcon(
             "Battery",
             "M15.67,4H14V2h-4v2H8.33C7.6,4 7,4.6 7,5.33v15.33C7,21.4 7.6,22 8.33,22h7.33c0.74,0 1.34,-0.6 1.34,-1.33V5.33C17,4.6 16.4,4 15.67,4z",
+        )
+    }
+}
+
+/** A setting with a switch. The whole row toggles. */
+@Composable
+fun SwitchRow(title: String, body: String, on: Boolean, set: (Boolean) -> Unit) = SwitchRow(title, body, on, enabled = true, set = set)
+
+/** [SwitchRow] that can be greyed out ([enabled] false; the body says why). */
+@Composable
+fun SwitchRow(title: String, body: String, on: Boolean, enabled: Boolean, set: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = TouchTarget)
+            .toggleableSurface(on, RoundedCornerShape(Radius.panel), Q2IColors.surface, enabled = enabled, role = Role.Switch, onValueChange = set)
+            .padding(Space.xl),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.xl),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+        }
+        Switch(
+            on, onCheckedChange = null, enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Q2IColors.action, checkedThumbColor = Q2IColors.onAction,
+                uncheckedTrackColor = Q2IColors.surfaceRaised, uncheckedBorderColor = Q2IColors.outline, uncheckedThumbColor = Q2IColors.textDim,
+                disabledCheckedTrackColor = Q2IColors.action.copy(alpha = 0.35f), disabledUncheckedTrackColor = Q2IColors.surfaceRaised,
+            ),
         )
     }
 }
