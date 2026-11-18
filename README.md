@@ -43,14 +43,13 @@ Setup takes about 15 minutes the first time. Most of that is step 1, which you o
 
 Developer mode is a switch from Meta that lets a computer talk to the headset. Q2I needs it.
 
-**Developer mode requirements.** Meta decides who can turn on developer mode. Meta's developer
-documentation (checked November 2026) says:
+**What Meta requires.** Meta requires a verified developer account to turn on developer mode (checked
+November 2026):
 
 - Your Meta account must be **registered as a developer** and **verified**. You verify once, with either a
-  phone number that can get text messages (SMS) or a payment card. PayPal is not accepted.
+  phone number that can get text messages (SMS) or a payment card. Nothing is charged; PayPal is not accepted.
 - You must be **in a developer "team"** (Meta also calls it an organization). You can make your own; it is
   free and the name can be anything.
-- You must be **at least 18**. If you are younger, ask a parent or guardian to do this step with you.
 
 Do this:
 

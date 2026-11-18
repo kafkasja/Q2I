@@ -69,6 +69,7 @@ double-click `tools/Q2I-Setup`):
 ```
 Q2I-<version>.zip
   Q2I.apk            the signed release APK (app-release.apk, renamed)
+  README.md          a copy of README.md
   catalog/           a copy of catalog/ (the setup checks the headset's build against it)
   tools/             a copy of tools/: Q2I-Setup.cmd/.command, Q2I-Restore.cmd/.command,
                      q2i-*.ps1, q2i-*.sh
@@ -82,6 +83,47 @@ Google's platform-tools there on the user's computer when adb is missing (it is 
 
 Without `-Apk` / `--apk`, the setup installs, in this order: `app/build/outputs/apk/release/app-release.apk`,
 then `Q2I*.apk` next to the `tools` folder or inside it (the newest), then the debug build.
+
+The release workflow (`.github/workflows/release.yml`) builds this zip for you; see the next section.
+
+## Publishing a release
+
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. It runs the tests, builds the
+signed APK, checks its signature, builds `Q2I-<version>.zip` and publishes a GitHub Release with
+`Q2I.apk` and the zip. Then it redeploys the web setup page, which serves the new `Q2I.apk`. Without
+the signing secrets it stops and publishes nothing.
+
+One time:
+
+1. Create a keystore (see "Release signing" above) and keep it and a backup outside the repository:
+   `keytool -genkeypair -keystore q2i-release.jks -alias q2i -keyalg RSA -keysize 4096 -validity 10000`
+2. Encode it as base64 on one line:
+   `base64 -w0 q2i-release.jks > q2i-release.b64` (Linux, Git Bash), `base64 -i q2i-release.jks -o q2i-release.b64`
+   (macOS) or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("q2i-release.jks")) > q2i-release.b64`
+   (PowerShell). Delete the `.b64` file once the secret is saved.
+3. On GitHub, Settings > Secrets and variables > Actions > New repository secret, add:
+
+   | Secret                  | Value                                   |
+   |-------------------------|-----------------------------------------|
+   | `Q2I_KEYSTORE_BASE64`   | Contents of `q2i-release.b64`           |
+   | `Q2I_KEYSTORE_PASSWORD` | Keystore password                       |
+   | `Q2I_KEY_ALIAS`         | Key alias (`q2i` above)                 |
+   | `Q2I_KEY_PASSWORD`      | Key password                            |
+
+4. Settings > Pages > Build and deployment > Source: **GitHub Actions**.
+
+Each release:
+
+1. Raise `versionCode` and set `versionName` in `app/build.gradle.kts`, then commit and push. The tag
+   must match `versionName` (tag `v0.1.0` for `versionName = "0.1.0"`), or the workflow stops.
+2. Tag and push the tag:
+
+   ```
+   git tag v0.1.0 && git push origin v0.1.0
+   ```
+
+A tag with a hyphen (`v0.2.0-beta1`) makes a pre-release; the web setup page keeps serving the latest
+full release. To rerun a release, use Actions > Release > Run workflow with the tag.
 
 ## Install on the headset
 
