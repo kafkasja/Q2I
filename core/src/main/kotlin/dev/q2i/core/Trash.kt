@@ -17,6 +17,11 @@ data class TrashEntry(
     val bytes: Long,
     /** ISO-8601 instant. */
     val deletedAt: String,
+    /**
+     * Written before the move starts, so a crash or a lost connection mid-move still knows where the item came
+     * from. Kept while its folder is still empty (a slow move across storage areas) for [Trash.PENDING_KEEP].
+     */
+    val pending: Boolean = false,
 ) {
     val path: String get() = Trash.itemPath(id, name)
 }
@@ -27,6 +32,18 @@ data class TrashIndex(val format: Int = 1, val items: List<TrashEntry> = emptyLi
 object Trash {
     const val KEEP_DAYS = 7L
     const val INDEX_NAME = "index.json"
+
+    /** A pending entry whose item never arrived is dropped after this long. */
+    val PENDING_KEEP: Duration = Duration.ofDays(1)
+
+    /**
+     * Clocks before this are wrong (a headset that lost its time starts in the past): nothing is purged, and a
+     * deletion date before it is not trusted.
+     */
+    val MIN_PLAUSIBLE: Instant = Instant.parse("2025-01-01T00:00:00Z")
+
+    /** A deletion date this far after now means the clock was ahead then (or is behind now). */
+    private val FUTURE_SLACK: Duration = Duration.ofDays(1)
     private val idPattern = Regex("""^\d{1,19}-[0-9a-f]{8}$""")
 
     fun newId(nowMs: Long, random: Long): String = "%d-%08x".format(nowMs, random and 0xffffffffL)
@@ -49,22 +66,38 @@ object Trash {
     /** When [e] is removed for good; an unreadable date counts as now (kept a full period from the next reconcile). */
     fun expiresAt(e: TrashEntry): Instant? = deletedAt(e)?.plus(Duration.ofDays(KEEP_DAYS))
 
-    fun expired(index: TrashIndex, now: Instant): List<TrashEntry> =
-        index.items.filter { e -> expiresAt(e)?.let { it <= now } == true }
+    /** A date Q2I can count from: not before [MIN_PLAUSIBLE] and not more than a day after [now]. */
+    private fun plausible(at: Instant, now: Instant) = !at.isBefore(MIN_PLAUSIBLE) && !at.isAfter(now.plus(FUTURE_SLACK))
+
+    /** Nothing while the clock itself is implausible; never an entry with an implausible date or still moving in. */
+    fun expired(index: TrashIndex, now: Instant): List<TrashEntry> {
+        if (now.isBefore(MIN_PLAUSIBLE)) return emptyList()
+        return index.items.filter { e ->
+            val at = deletedAt(e)
+            !e.pending && at != null && plausible(at, now) && expiresAt(e)?.let { it <= now } == true
+        }
+    }
 
     /**
-     * Drops entries whose folder is gone or empty; adds an originalPath=null entry for each folder without one
-     * (deleted now, so it is kept the full period). [onDisk]: trash folder id → the item inside it (null when empty).
-     * Entries with an unreadable date get [now].
+     * Drops entries whose folder is gone or empty (a pending one only after [PENDING_KEEP]); adds an
+     * originalPath=null entry for each folder without one (deleted now, so it is kept the full period). [onDisk]:
+     * trash folder id → the item inside it (null when empty). Entries with an unreadable or implausible date get
+     * [now] (when the clock itself is plausible), so they are kept a full period from here.
      */
     fun reconcile(index: TrashIndex, onDisk: Map<String, FileEntry?>, now: Instant): TrashIndex {
-        val known = index.items.filter { e -> onDisk[e.id] != null }.map { e ->
-            val item = onDisk.getValue(e.id) ?: return@map e
+        val clockOk = !now.isBefore(MIN_PLAUSIBLE)
+        val known = index.items.filter { e ->
+            onDisk[e.id] != null || (e.pending && deletedAt(e)?.let { now.isBefore(it.plus(PENDING_KEEP)) && plausible(it, now) } == true)
+        }.map { e ->
+            val at = deletedAt(e)
+            val date = if (clockOk && (at == null || !plausible(at, now))) now.toString() else e.deletedAt
+            val item = onDisk[e.id] ?: return@map e.copy(deletedAt = date)
             e.copy(
                 name = item.name,
                 isDir = item.isDir,
                 bytes = if (item.isDir) e.bytes else item.bytes,
-                deletedAt = if (deletedAt(e) == null) now.toString() else e.deletedAt,
+                deletedAt = date,
+                pending = false,
             )
         }
         val knownIds = known.map { it.id }.toSet()
@@ -126,7 +159,8 @@ class TrashStore(private val dir: File) {
     fun scan(): Map<String, FileEntry?> = dir.listFiles().orEmpty()
         .filter { it.isDirectory && Trash.isValidId(it.name) }
         .associate { d ->
-            val item = d.listFiles().orEmpty().firstOrNull { FilePaths.isValidName(it.name) }
+            // A partial is a move still under way (or an interrupted one), not the item.
+            val item = d.listFiles().orEmpty().firstOrNull { FilePaths.isValidName(it.name) && !Partials.isPartial(it.name) }
             d.name to item?.let {
                 val isDir = it.isDirectory
                 FileEntry(Trash.itemPath(d.name, it.name), isDir, if (isDir) LocalFileOps.treeSize(it) else it.length(), it.lastModified() / 1000)

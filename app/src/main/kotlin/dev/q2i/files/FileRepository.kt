@@ -26,6 +26,7 @@ import dev.q2i.core.LogBy
 import dev.q2i.core.LogEntry
 import dev.q2i.core.LogKind
 import dev.q2i.core.ShellFileOps
+import dev.q2i.core.Staging
 import dev.q2i.core.StateStore
 import dev.q2i.core.Trash
 import dev.q2i.core.TrashEntry
@@ -129,15 +130,23 @@ class FileRepository(
             }
             val id = Trash.newId(clock.millis(), random.nextLong())
             val dest = Trash.itemPath(id, FilePaths.name(p))
-            when (val r = ops(p).moveTo(p, dest)) {
-                is FileOpResult.Ok -> {
-                    withContext(Dispatchers.IO) {
-                        trash.update { idx ->
-                            idx.copy(items = listOf(TrashEntry(id, p, FilePaths.name(p), isDir, bytes, clock.instant().toString())) + idx.items)
-                        }
+            // Recorded before the move: if Q2I stops mid-way (a large move out of Android/data is a copy), the
+            // entry still knows where the item goes back to.
+            val entry = TrashEntry(id, p, FilePaths.name(p), isDir, bytes, clock.instant().toString(), pending = true)
+            withContext(Dispatchers.IO) { trash.update { idx -> idx.copy(items = listOf(entry) + idx.items) } }
+            val r = ops(p).moveTo(p, dest)
+            withContext(Dispatchers.IO) {
+                trash.update { idx ->
+                    when {
+                        r is FileOpResult.Ok -> idx.copy(items = idx.items.map { if (it.id == id) it.copy(pending = false) else it })
+                        // Still moving on the headset: the entry stays pending and the trash shows the item once it arrives.
+                        r is FileOpResult.Failed && r.detail == ShellFileOps.STILL_RUNNING -> idx
+                        else -> idx.copy(items = idx.items.filterNot { it.id == id })
                     }
-                    FileOpResult.Ok(id)
                 }
+            }
+            when (r) {
+                is FileOpResult.Ok -> FileOpResult.Ok(id)
                 is FileOpResult.Failed -> r
             }
         }
@@ -193,6 +202,10 @@ class FileRepository(
     /** The trash as it is on disk (index reconciled with the folders). */
     suspend fun trashItems(): List<TrashEntry> = withContext(Dispatchers.IO) {
         if (!File(FilePaths.TRASH_DIR).isDirectory) return@withContext emptyList()
+        // Partials of interrupted moves into the trash (a day old; never one being written).
+        File(FilePaths.TRASH_DIR).listFiles().orEmpty()
+            .filter { it.isDirectory && Trash.isValidId(it.name) }
+            .forEach { LocalFileOps.sweepStalePartials(it, clock.millis()) }
         val onDisk = trash.scan()
         trash.update { Trash.reconcile(it, onDisk, clock.instant()) }.items
     }
@@ -232,7 +245,16 @@ class FileRepository(
         out
     }
 
-    /** A file Q2I can read with java.io: shared files as they are, APP_DATA files copied into Q2I/.Staging first. */
+    /**
+     * Where APP_DATA files are copied to be opened: Q2I's own app folder (Android/data/dev.q2i/cache/staging), which
+     * other apps can't list and which is on the same storage area as the file. Q2I/.Staging when that is unavailable.
+     */
+    private val stagingRoot: String = context.externalCacheDir
+        ?.let { File(it, "staging").path }
+        ?.let(FilePaths::checked)
+        ?: FilePaths.STAGING_DIR
+
+    /** A file Q2I can read with java.io: shared files as they are, APP_DATA files copied into [stagingRoot] first. */
     suspend fun stageForReading(path: String, maxBytes: Long = 200_000_000): FileOpResult<File> {
         if (FilePaths.zone(path) == FileZone.SHARED) return FileOpResult.Ok(File(path))
         if (needsBridge(path)) return noBridge
@@ -242,16 +264,30 @@ class FileRepository(
         }
         if (size > maxBytes) return FileOpResult.Failed(FileFailure.NOT_ALLOWED, "Too large to open here")
         val id = Trash.newId(clock.millis(), random.nextLong())
-        val dir = "${FilePaths.STAGING_DIR}/$id"
+        val dir = "$stagingRoot/$id"
         withContext(Dispatchers.IO) { File(dir).mkdirs() }
         val dest = FilePaths.child(dir, FilePaths.name(path))
         val r = bridge.run("cp -- ${FilePaths.sh(path)} ${FilePaths.sh(dest)}", ShellFileOps.COPY_MS)
         return if (r.exitCode == 0) FileOpResult.Ok(File(dest)) else FileOpResult.Failed(FileFailure.IO, r.message)
     }
 
-    /** Empties Q2I/.Staging (on Files open and after a viewer closes). */
+    /** Removes the staged copy [file] (its own folder): Q2I's viewer is done with it. */
+    suspend fun unstage(file: File) = withContext(Dispatchers.IO) {
+        val dir = file.parentFile ?: return@withContext
+        val inStaging = listOf(stagingRoot, FilePaths.STAGING_DIR).any { dir.parent == it } && Trash.isValidId(dir.name)
+        if (inStaging) LocalFileOps.deleteTree(dir)
+    }
+
+    /**
+     * Removes staged copies older than [Staging.KEEP_MS] (on Files open). A copy handed to another app may still be
+     * open there, so it is never removed right away. Both locations (older versions staged in Q2I/.Staging).
+     */
     suspend fun clearStaging() = withContext(Dispatchers.IO) {
-        File(FilePaths.STAGING_DIR).listFiles().orEmpty().forEach { LocalFileOps.deleteTree(it) }
+        listOf(stagingRoot, FilePaths.STAGING_DIR).distinct().forEach { root ->
+            File(root).listFiles().orEmpty()
+                .filter { Staging.isExpired(it.name, it.lastModified(), clock.millis()) }
+                .forEach { LocalFileOps.deleteTree(it) }
+        }
     }
 
     fun space(): StorageSpace = StatFs(FilePaths.ROOT).let { StorageSpace(it.availableBytes, it.totalBytes) }

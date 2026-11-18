@@ -18,7 +18,7 @@ import dev.q2i.core.PowerAction
 
 /** Settings: Restart and Power off, with what happens explained and the reason when they're unavailable. */
 @Composable
-fun PowerPanel(updateStaged: Boolean = false) {
+fun PowerPanel() {
     val vm: ControlsViewModel = viewModel()
     val s by vm.state.collectAsStateWithLifecycle()
     Panel {
@@ -43,7 +43,7 @@ fun PowerPanel(updateStaged: Boolean = false) {
             s.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution) }
         }
     }
-    PowerDialog(s, vm, updateStaged)
+    PowerDialog(s, vm)
 }
 
 /** Health: the same two actions as compact buttons for the title row. Hidden reasons live in Settings. */
@@ -54,7 +54,7 @@ fun PowerQuickActions() {
     PowerProgress(s)
     QuietButton("Restart…", enabled = s.bridgeConnected && !s.busy) { vm.ask(PowerAction.RESTART) }
     QuietButton("Power off…", enabled = s.bridgeConnected && !s.busy, color = Q2IColors.danger) { vm.ask(PowerAction.POWER_OFF) }
-    PowerDialog(s, vm, updateStaged = false)
+    PowerDialog(s, vm)
 }
 
 @Composable
@@ -69,7 +69,7 @@ private fun PowerProgress(s: ControlsUiState) {
 }
 
 @Composable
-private fun PowerDialog(s: ControlsUiState, vm: ControlsViewModel, updateStaged: Boolean) {
+private fun PowerDialog(s: ControlsUiState, vm: ControlsViewModel) {
     val action = s.confirm ?: return
     val lines = listOfNotNull(
         "Anything you haven't saved in a game or app is lost.",
@@ -78,7 +78,7 @@ private fun PowerDialog(s: ControlsUiState, vm: ControlsViewModel, updateStaged:
         "To turn it on again, hold the power button until the logo appears. If it has an unlock PIN or pattern, you need to enter it."
             .takeIf { action == PowerAction.POWER_OFF },
         "Q2I reconnects by itself after the headset starts again.",
-        "Meta has downloaded a system update. It installs during this restart.".takeIf { updateStaged },
+        "Meta has downloaded a system update. It installs during this restart.".takeIf { action == PowerAction.RESTART && s.updateStaged },
     )
     ConfirmDialog(
         title = if (action == PowerAction.RESTART) "Restart the headset?" else "Power off the headset?",

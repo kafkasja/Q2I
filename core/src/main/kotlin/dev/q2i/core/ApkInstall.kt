@@ -13,10 +13,11 @@ object ApkInstall {
     const val OBB_COPY_MS = 600_000L
 
     /**
-     * Q2I itself (the install would kill the running panel mid-operation; Q2I updates go through q2i-setup) and
-     * hard-protected packages are never installed from Files. Re-checked here, not only in the sheet.
+     * Q2I itself (the install would kill the running panel mid-operation; Q2I updates go through q2i-setup),
+     * hard-protected and Meta packages ([FilePaths.isLockedPackage]: an APK named like a system app would replace
+     * or shadow it) are never installed from Files. Re-checked here, not only in the sheet.
      */
-    fun mayInstall(pkg: String): Boolean = Commands.isValidPackage(pkg) && pkg != "dev.q2i" && !Protection.isHardProtected(pkg)
+    fun mayInstall(pkg: String): Boolean = Commands.isValidPackage(pkg) && !FilePaths.isLockedPackage(pkg)
 
     /** SHARED .apk only. No -g (never grants all runtime permissions silently), no -d (downgrades are refused). */
     fun installCommand(apkPath: String, pkg: String): String {

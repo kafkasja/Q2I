@@ -20,6 +20,8 @@ import dev.q2i.core.BatterySample
 import dev.q2i.core.SampleReason
 import dev.q2i.core.LogBy
 import dev.q2i.core.OsUpdateMode
+import dev.q2i.core.QuietMode
+import dev.q2i.bridge.BridgeState
 import dev.q2i.updates.UpdateCheck
 import dev.q2i.updates.UpdatePause
 import kotlinx.coroutines.CancellationException
@@ -29,6 +31,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /**
  * Battery history: one sample every 15 minutes (JobScheduler), at boot, at app start and when the level or the
@@ -169,6 +173,14 @@ class SampleJobService : JobService() {
                 val updating = runCatching { UpdatePause.serviceStore(applicationContext).readConfig().osMode == OsUpdateMode.UPDATING }
                     .getOrDefault(false)
                 if (updating) UpdateCheck.settle(applicationContext, LogBy.drift)
+                // Do not disturb left on by a game whose session is gone (Q2I stopped mid-game): put it back.
+                if (QuietMode.pendingIn(File(applicationContext.filesDir, "state"))) {
+                    val c = applicationContext.container
+                    if (c.bridge.state.value !is BridgeState.Connected) {
+                        withTimeoutOrNull(QUIET_CONNECT_MS) { c.bridge.connect(enableWireless = false) }
+                    }
+                    c.launcher.repairQuiet()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -185,5 +197,9 @@ class SampleJobService : JobService() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val QUIET_CONNECT_MS = 30_000L
     }
 }

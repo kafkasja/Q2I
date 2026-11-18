@@ -5,6 +5,7 @@ import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TrashTest {
@@ -69,5 +70,47 @@ class TrashTest {
         val scan = store.scan()
         assertEquals(setOf("1-00000001"), scan.keys)
         assertEquals(5, scan.getValue("1-00000001")?.bytes)
+    }
+
+    @Test fun implausibleClocksNeverPurge() {
+        val old = entry("1-00000001", 30)
+        val index = TrashIndex(items = listOf(old))
+        assertEquals(listOf(old), Trash.expired(index, now))
+        // The clock fell back to 1970 (or 2000): nothing is purged.
+        assertEquals(emptyList(), Trash.expired(index, java.time.Instant.parse("1970-01-02T00:00:00Z")))
+        // An entry dated in 1970 (deleted while the clock was wrong) isn't purged; reconcile restarts its period.
+        val wrong = TrashEntry("2-00000002", "$r/a", "a", false, 1, "1970-01-01T00:00:00Z")
+        val future = TrashEntry("3-00000003", "$r/b", "b", false, 1, now.plus(Duration.ofDays(400)).toString())
+        val both = TrashIndex(items = listOf(wrong, future))
+        assertEquals(emptyList(), Trash.expired(both, now))
+        val disk = mapOf("2-00000002" to FileEntry("${Trash.itemDir("2-00000002")}/a", false, 1, 0), "3-00000003" to FileEntry("${Trash.itemDir("3-00000003")}/b", false, 1, 0))
+        val fixed = Trash.reconcile(both, disk, now)
+        assertTrue(fixed.items.all { it.deletedAt == now.toString() }, fixed.toString())
+    }
+
+    @Test fun pendingEntryOutlivesAnEmptyFolderForADay() {
+        val p = entry("1-00000001", 0).copy(pending = true)
+        assertEquals(listOf(p.id), Trash.reconcile(TrashIndex(items = listOf(p)), emptyMap(), now).items.map { it.id })
+        assertEquals(emptyList(), Trash.expired(TrashIndex(items = listOf(p.copy(deletedAt = now.minus(Duration.ofDays(9)).toString()))), now))
+        val old = p.copy(deletedAt = now.minus(Duration.ofDays(2)).toString())
+        assertEquals(emptyList(), Trash.reconcile(TrashIndex(items = listOf(old)), emptyMap(), now).items)
+        // Once the item arrived the entry is an ordinary one.
+        val disk = mapOf(p.id to FileEntry(p.path, false, 10, 0))
+        assertEquals(false, Trash.reconcile(TrashIndex(items = listOf(p)), disk, now).items.single().pending)
+    }
+
+    @Test fun scanIgnoresPartials() {
+        val dir = TestSupport.tempDir()
+        File(dir, "1-00000001").mkdirs()
+        File(dir, "1-00000001/.q2ipart-0000000000000001").writeText("half")
+        assertEquals(mapOf("1-00000001" to null), TrashStore(dir).scan())
+    }
+
+    @Test fun stagingKeepsCopiesForHours() {
+        val made = 1_700_000_000_000L
+        val name = Trash.newId(made, 1)
+        assertFalse(Staging.isExpired(name, made, made + 60_000), "a copy handed to another app may still be open")
+        assertTrue(Staging.isExpired(name, made, made + Staging.KEEP_MS + 1))
+        assertFalse(Staging.isExpired("other", made + Staging.KEEP_MS, made + Staging.KEEP_MS + 1))
     }
 }

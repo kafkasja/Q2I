@@ -40,7 +40,23 @@ object ZipSafe {
         return path
     }
 
-    /** Zip bombs: the uncompressed total (sum of entry sizes; unknown sizes count as [unknownAs]) must leave [RESERVE_BYTES] free. */
-    fun fits(entrySizes: List<Long>, freeBytes: Long, unknownAs: Long = 0): Boolean =
-        entrySizes.size <= MAX_ENTRIES && entrySizes.sumOf { if (it < 0) unknownAs else it } <= freeBytes - RESERVE_BYTES
+    /**
+     * Zip bombs: the uncompressed total (sum of entry sizes; unknown sizes count as [unknownAs]) must leave
+     * [RESERVE_BYTES] free. The sum saturates, so huge declared sizes can't wrap around to a small number.
+     *
+     * The declared sizes come from the archive and can lie: an extractor must also count the bytes it actually
+     * writes and stop once that total passes the allowance checked here (free space minus [RESERVE_BYTES]).
+     */
+    fun fits(entrySizes: List<Long>, freeBytes: Long, unknownAs: Long = 0): Boolean {
+        if (entrySizes.size > MAX_ENTRIES) return false
+        val allowance = freeBytes - RESERVE_BYTES
+        if (allowance < 0) return false
+        var total = 0L
+        for (size in entrySizes) {
+            val n = if (size < 0) unknownAs.coerceAtLeast(0) else size
+            if (n > allowance - total) return false
+            total += n
+        }
+        return true
+    }
 }

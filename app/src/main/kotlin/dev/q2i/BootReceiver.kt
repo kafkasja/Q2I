@@ -150,6 +150,8 @@ class BootCheckJobService : JobService() {
                     if (!connected) {
                         c.engine.log(LogKind.info, null, "Bridge unavailable after restart", LogBy.boot, false)
                     } else {
+                        // Do not disturb survives a restart; a game that left it on has no session any more.
+                        c.launcher.repairQuiet()
                         BootChecks.driftAndUpdates(c)
                     }
                 }

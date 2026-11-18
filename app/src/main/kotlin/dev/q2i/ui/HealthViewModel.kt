@@ -20,6 +20,8 @@ import dev.q2i.core.DiskStats
 import dev.q2i.core.DrainAnalyzer
 import dev.q2i.core.DrainSummary
 import dev.q2i.core.HealthReport
+import dev.q2i.core.ReportExtras
+import dev.q2i.core.UpdatePlanner
 import dev.q2i.core.LogBy
 import dev.q2i.core.MemoryNow
 import dev.q2i.core.MetaProcessCount
@@ -52,6 +54,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Duration
+import java.time.ZoneId
 import kotlin.math.abs
 
 enum class HistoryRange(val days: Long, val title: String) { DAY(1, "24 hours"), WEEK(7, "7 days") }
@@ -579,8 +582,32 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
             message("Wait until the health check has finished.")
             return
         }
-        val text = HealthReport.text(snap, _state.value.cards, ::label, c.clock.instant())
-        _events.tryEmit(HealthEvent.Share(text))
+        val st = _state.value
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                val guards = st.guards
+                val extras = ReportExtras(
+                    standby = guards?.standby,
+                    controllerHistory = guards?.controllerHistory.orEmpty(),
+                    controllerAlerts = guards?.controllerAlerts.orEmpty(),
+                    sessions = guards?.sessions.orEmpty(),
+                    wifi = when (val w = st.wifi) {
+                        is Section.Ready -> w.value
+                        else -> null
+                    },
+                    updates = runCatching { c.updateStore.readConfigOrNull() }.getOrNull(),
+                    vros = c.vrosBuild,
+                    supportedTarget = UpdatePlanner.supportedTarget(
+                        c.catalogs.filter { it.file.device.isEmpty() || it.file.device == android.os.Build.DEVICE }.mapNotNull { it.file.vrosBuild },
+                        c.vrosBuild,
+                    ),
+                    quiet = runCatching { c.launcher.quiet.read() }.getOrNull(),
+                    zone = ZoneId.systemDefault(),
+                )
+                HealthReport.text(snap, st.cards, ::label, c.clock.instant(), extras)
+            }
+            _events.emit(HealthEvent.Share(text))
+        }
     }
 
     fun message(text: String) = _state.update { it.copy(message = text) }

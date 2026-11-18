@@ -138,4 +138,16 @@ class UpdatePolicyTest {
         assertEquals(UpdatesConfig(), store.readConfigOrNull())
         assertEquals(PauseStatus(), store.readStatus())
     }
+
+    @Test fun windowEndsWhenTheClockGoesBack() {
+        val u = UpdatePolicy.updateNow(paused, t0, "B1")
+        val (after, e) = UpdatePolicy.settle(u, Instant.parse("2026-01-01T00:00:00Z"), "B1")
+        assertEquals(UpdateEvent.WINDOW_ENDED, e)
+        assertEquals(OsUpdateMode.PAUSED, after.osMode)
+        // A small correction (network time) keeps it open.
+        assertEquals(u to null, UpdatePolicy.settle(u, t0.minus(Duration.ofMinutes(2)), "B1"))
+        // Also for a window that waits for the new build.
+        val untilBuild = u.copy(untilNewBuild = true)
+        assertEquals(UpdateEvent.WINDOW_ENDED, UpdatePolicy.settle(untilBuild, t0.minus(Duration.ofDays(3)), "B1").second)
+    }
 }

@@ -30,4 +30,12 @@ class ZipSafeTest {
         assertFalse(ZipSafe.fits(listOf(600_000_000), 1_000_000_000))
         assertFalse(ZipSafe.fits(List(ZipSafe.MAX_ENTRIES + 1) { 0L }, Long.MAX_VALUE))
     }
+
+    @Test fun fitsCannotOverflow() {
+        assertFalse(ZipSafe.fits(listOf(Long.MAX_VALUE, Long.MAX_VALUE, 10), 1_000_000_000))
+        assertFalse(ZipSafe.fits(listOf(Long.MAX_VALUE - 5, 10), Long.MAX_VALUE))
+        assertFalse(ZipSafe.fits(listOf(-1, -1), 1_000_000_000, unknownAs = Long.MAX_VALUE))
+        assertTrue(ZipSafe.fits(listOf(-1), 1_000_000_000, unknownAs = Long.MIN_VALUE), "a negative stand-in counts as 0")
+        assertFalse(ZipSafe.fits(emptyList(), 100), "less than the reserve free")
+    }
 }

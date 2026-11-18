@@ -14,6 +14,8 @@ import androidx.lifecycle.viewModelScope
 import dev.q2i.bridge.BridgeState
 import dev.q2i.container
 import dev.q2i.updates.UpdatePause
+import dev.q2i.core.RecordStatus
+import dev.q2i.core.OptId
 import dev.q2i.core.ActionKind
 import dev.q2i.core.AppInfo
 import dev.q2i.core.AppState
@@ -31,6 +33,9 @@ import dev.q2i.core.InsightReport
 import dev.q2i.core.LogBy
 import dev.q2i.core.LogEntry
 import dev.q2i.core.LogKind
+import dev.q2i.core.NotificationPolicy
+import dev.q2i.core.NotificationState
+import dev.q2i.core.NotificationStatus
 import dev.q2i.core.Override
 import dev.q2i.core.Parsers
 import dev.q2i.core.Plan
@@ -439,17 +444,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restoreAll() = run("Restoring everything…") {
-        val results = c.engine.restoreAll(c.perf)
+        // Under the launch lock: game settings and Do not disturb can't change under a game starting or ending.
+        val results = c.launcher.restoreEverything { c.engine.restoreAll(c.perf) }
         val updates = c.updates.restoreAll()
+        val notifs = c.notifications.restoreAll()
         UpdatePause.sync(getApplication()).onFailure { message("Could not stop the update pause: ${it.message}") }
+        // Experimental "Let the headset sleep": Meta's installer goes back on the battery-saver exemption list.
+        val doze = if (c.health.readOptimizations().current(OptId.DOZE_ALLOWLIST_OCMS)?.status == RecordStatus.APPLIED) {
+            c.optimizer.revertDozeRemoval()
+        } else {
+            null
+        }
         val failed = results.count { !it.ok }
         // Game settings that couldn't be cleared stay listed in applied.json.
         val propsLeft = readAppliedOrEmpty().props.keys
         val props = if (propsLeft.isEmpty()) "" else " ${propsLeft.size} game ${if (propsLeft.size == 1) "setting" else "settings"} couldn't be cleared; they reset at the next restart."
+        val quietLeft = c.launcher.quiet.pending
+        _notifications.value = emptyMap()
         message(
             when {
                 failed > 0 -> "$failed packages could not be restored.$props See Activity."
+                notifs.any { !it.ok } -> "Packages are back.$props Notifications for ${notifs.count { !it.ok }} apps couldn't be put back. See Activity."
                 !updates.ok -> "Packages are back.$props Update settings: ${updates.message}"
+                doze?.ok == false -> "Packages are back.$props Meta's installer: ${doze.message}"
+                quietLeft -> "Packages are back.$props Do not disturb is still on; switch it off in the headset's quick settings."
                 propsLeft.isNotEmpty() -> "Packages are back.$props"
                 else -> "Everything is back to how it was before Q2I"
             },
@@ -521,6 +539,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Override.KEEP_ON -> "$name stays on"
         Override.SLEEP -> "Put $name to deep sleep"
         Override.OFF -> "Turned off $name"
+    }
+
+    // ---- Notifications ----
+
+    private val _notifications = MutableStateFlow<Map<String, NotificationStatus>>(emptyMap())
+
+    /** POST_NOTIFICATIONS state per package, read when its detail pane opens (needs the system connection). */
+    val notifications: StateFlow<Map<String, NotificationStatus>> = _notifications
+
+    private fun mayBlockNotifications(pkg: String): Boolean {
+        val app = _state.value.data.byPkg[pkg]
+        return NotificationPolicy.mayBlock(pkg, c.catalog?.get(pkg), app?.isUserApp == true)
+    }
+
+    /** Reads [pkg]'s notification state; quietly does nothing without the system connection. */
+    fun loadNotifications(pkg: String) {
+        if (_state.value.bridge !is BridgeState.Connected) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val st = c.notifications.status(pkg, mayBlockNotifications(pkg)) ?: return@launch
+            _notifications.update { it + (pkg to st) }
+        }
+    }
+
+    /** Blocks [pkg]'s notifications ([blocked]) or puts back what it had before Q2I blocked them. */
+    fun setNotificationsBlocked(pkg: String, blocked: Boolean, undoable: Boolean = true) {
+        val d = _state.value.data
+        val app = d.byPkg[pkg]
+        run(if (blocked) "Blocking notifications…" else "Allowing notifications…") {
+            val r = if (blocked) c.notifications.block(pkg, c.catalog?.get(pkg), app?.isUserApp == true) else c.notifications.restore(pkg)
+            val st = r.status
+            if (st == null) {
+                loadNotifications(pkg)
+            } else {
+                // The core answers as if blocking were allowed; the policy decides for this app.
+                val shown = if (st.state == NotificationState.ALLOWED) st.copy(mayChange = mayBlockNotifications(pkg)) else st
+                _notifications.update { it + (pkg to shown) }
+            }
+            val name = d.label(pkg)
+            val undo: (() -> Unit)? = if (undoable && r.ok) ({ setNotificationsBlocked(pkg, !blocked, undoable = false) }) else null
+            message(
+                if (!r.ok) r.message
+                else if (blocked) "Blocked notifications from $name"
+                else "Notifications from $name are back to how they were",
+                undo?.let { "Undo" }, undo,
+            )
+        }
     }
 
     /** Undo for a profile apply: each changed package back to its original state, and the previous profile name. */

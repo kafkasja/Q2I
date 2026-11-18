@@ -318,6 +318,17 @@ elif q == "optimizations":
             out.append("\t".join([s(r.get("id")), s(r.get("status")), s(r.get("settingBefore"))]).replace("\n", " "))
 elif q == "updmode":
     out = [s(d.get("osMode") or "off").replace("\n", " ").replace("\t", " ")]
+elif q == "quietprev":
+    j = d.get("journal")
+    out = [s(j.get("previous")).replace("\n", " ").replace("\t", " ")] if isinstance(j, dict) and j.get("previous") else []
+elif q == "notifications":
+    b = d.get("blocked") or {}
+    if isinstance(b, dict):
+        for k in sorted(b):
+            v = b[k] if isinstance(b[k], dict) else {}
+            o = v.get("original") if isinstance(v.get("original"), dict) else {}
+            fl = o.get("flags") if isinstance(o.get("flags"), list) else []
+            out.append("\t".join([s(k), "1" if o.get("granted") is True else "0", ",".join(s(f) for f in fl)]).replace("\n", " "))
 elif q == "components":
     c = d.get("components") or {}
     if isinstance(c, dict):
@@ -331,7 +342,9 @@ sys.stdout.write("".join(x + "\n" for x in out))
 # vrosBuild, then
 # ids), takenAt, haspackages, optimizations (id TAB status TAB settingBefore, file order),
 # updmode (updates.json osMode, "off" when missing), components (updates.json: name TAB
-# original state, sorted by name). Returns non-zero if the file can't be parsed.
+# original state, sorted by name), quietprev (quiet.json: the Do not disturb level to put back,
+# nothing when none is pending), notifications (notifications.json: pkg TAB 1|0 granted
+# before TAB original flags, comma-separated). Returns non-zero if the file can't be parsed.
 json_query() {
     local q=$1 f=$2 filter
     if [ "$JSON_TOOL" = jq ]; then
@@ -344,6 +357,8 @@ json_query() {
             takenAt) filter='.takenAt // "" | tostring' ;;
             haspackages) filter='if has("packages") then "1" else "0" end' ;;
             updmode) filter='.osMode // "off" | tostring' ;;
+            quietprev) filter='if (.journal | type) == "object" and .journal.previous != null then (.journal.previous | tostring) else empty end' ;;
+            notifications) filter='(.blocked // {}) | to_entries | sort_by(.key)[] | [.key, (if .value.original.granted == true then "1" else "0" end), ((.value.original.flags // []) | map(tostring) | join(","))] | @tsv' ;;
             components) filter='(.components // {}) | to_entries | sort_by(.key)[] | [.key, (.value | tostring)] | @tsv' ;;
             optimizations) filter='(.records // [])[] | select(type == "object" and .id != null and .status != null) | [(.id | tostring), (.status | tostring), (.settingBefore // "" | tostring)] | @tsv' ;;
         esac

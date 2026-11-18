@@ -421,13 +421,14 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
     fun closeViewer() {
         val v = _state.value.viewer
         _state.update { it.copy(viewer = null) }
+        // Only the copies this viewer read; a copy handed to another app is left for the age-based cleanup.
         val staged = when (v) {
-            is ViewerTarget.Image -> v.files != v.paths
-            is ViewerTarget.Video -> v.file != v.path
-            is ViewerTarget.Text -> v.file != v.path
-            null -> false
+            is ViewerTarget.Image -> v.files.filterIndexed { i, f -> f != v.paths.getOrNull(i) }
+            is ViewerTarget.Video -> listOf(v.file).filter { it != v.path }
+            is ViewerTarget.Text -> listOf(v.file).filter { it != v.path }
+            null -> emptyList()
         }
-        if (staged) viewModelScope.launch { opLock.withLock { repo.clearStaging() } }
+        if (staged.isNotEmpty()) viewModelScope.launch { opLock.withLock { staged.forEach { repo.unstage(File(it)) } } }
     }
 
     // ---- Dialogs ----
@@ -705,6 +706,11 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
             val free = repo.space().freeBytes
             if (free < info.bytes + info.obbBytes + 500_000_000) {
                 return@op message("Not enough free space to install ${info.label}: it needs ${formatBytes(info.bytes + info.obbBytes)} plus 500 MB to spare.")
+            }
+            // The file may have been replaced since the sheet read it: read its package again right before installing.
+            val now = withContext(Dispatchers.IO) { c.apks.read(info.path, File(info.path).length()) }
+            if (now == null || now.pkg != info.pkg || !ApkInstall.mayInstall(now.pkg)) {
+                return@op message("${info.label} changed since it was opened. Open it again to install it.")
             }
             val outcome = ApkInstall.parse(c.bridge.run(ApkInstall.installCommand(info.path, info.pkg), ApkInstall.INSTALL_MS))
             if (!outcome.ok) {

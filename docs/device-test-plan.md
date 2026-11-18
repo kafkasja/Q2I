@@ -127,6 +127,38 @@ Overrides you set are kept (by design).
 
 Undo if it fails: run `tools/q2i-restore.sh` (no `--dry-run`) from the PC, then compare again.
 
+Also check (Restore everything covers more than packages):
+1. Settings → Show experimental optimizations → Health → "Let the headset sleep" → apply it. Then Settings →
+   Undo everything. Pass: `adb shell "cmd deviceidle whitelist | grep ocms"` matches `before/doze.txt` again,
+   and `optimizations.json` has a `doze_allowlist_ocms` record with status `reverted`.
+2. Quiet mode on (Settings), start a VR game from the Library, return to Q2I with the game still open
+   (Meta menu → Q2I), Settings → Undo everything. Pass: `zen_mode` is `0` again, `quiet.json` has
+   `"enabled": false` and no `journal`, and the Quiet mode switch is off.
+3. Run Undo everything while a game started from Q2I is just ending (quit the game and press Restore within a
+   second or two). Pass: no error; `getprop | grep debug.oculus` matches `before/props.txt` afterwards
+   (Restore everything now waits for the game end to finish, and the other way round).
+
+### 1.6 Block an app's notifications and undo it
+Steps:
+1. Apps → an app that may notify (a user game that asked for notifications, or `com.oculus.socialplatform`)
+   → Notifications → Blocked. Read `adb shell "dumpsys package <pkg> | grep POST_NOTIFICATIONS:"` and
+   `adb shell run-as dev.q2i cat files/state/notifications.json`.
+2. Choose Allowed again. Read both again.
+3. Block it again and press Undo in the snackbar.
+4. Block it once more, then on the PC: `tools/q2i-restore.sh --dry-run` (or `-DryRun`). Then Settings →
+   Undo everything.
+5. Look at `com.oculus.vrshell`, the Store and `com.oculus.systemux` in Apps.
+
+Pass: step 1 shows `granted=false` with USER_SET|USER_FIXED, and `notifications.json` holds the original grant
+and flags; the app doesn't ask for notifications on its next start. Step 2 shows exactly the original line
+again, the entry is gone from `notifications.json`, and Activity has both lines. Step 3 works like step 2.
+Step 4: the dry run lists `pm clear-permission-flags`, `pm grant` and (if the app had flags)
+`pm set-permission-flags` for that app only, and Undo everything restores it. Step 5: "kept on by the headset"
+or the protected line, without choices. Write down whether Meta's in-headset social notifications really stop
+while blocked (some may come through vrshell or systemux, which Q2I never touches).
+
+Undo: Apps → the app → Notifications → Allowed, or `tools/q2i-restore.sh`.
+
 ---
 
 ## 2. Update pause and quiet mode (25 min, safety-critical)
@@ -211,6 +243,22 @@ Pass: step 3 shows `1` and a `journal` with `"previous": "off"`. Step 4 shows `0
 shows `0` after reopening. In step 6 Q2I leaves your choice alone. Write down the result of step 7: it is
 unknown whether Meta's VR pop-ups respect Do not disturb.
 
+More quiet-mode checks:
+8. **Repair without opening Q2I:** start the game, end Q2I's process the way a crash would (not force-stop,
+   which also stops Q2I's scheduled jobs): `adb shell run-as dev.q2i kill -9 <pid>` with the pid from
+   `adb shell pidof dev.q2i`. Quit the game and don't open Q2I. Wait for the next periodic battery sample (up to about 30 min; `adb shell dumpsys jobscheduler |
+   grep -A3 dev.q2i` shows when it runs). Pass: `zen_mode` goes back to `0` by itself.
+9. **Repair after a restart:** start the game, end Q2I's process as in step 8, then restart from Meta's
+   power menu (needs the PIN, so do this in session 6 if you prefer). Pass: after unlock and the check after
+   restart, `zen_mode` is `0`.
+10. **No usage access:** in Android's settings take usage access away from Q2I, then Play a VR game. Pass:
+    the start note says quiet mode needs usage access, and `zen_mode` stays `0`. Give usage access back.
+11. **Second game without quiet:** start game A from the Library (quiet on), go back to Q2I, switch Quiet mode
+    off, start game B. Pass: `zen_mode` is `0` as soon as B starts.
+12. **PC rescue:** start a game with quiet on, `adb shell am force-stop dev.q2i`, then
+    `tools/q2i-restore.sh --dry-run`. Pass: the plan shows "Do not disturb: back to off" with
+    `cmd notification set_dnd off`. Run it without `--dry-run`; `zen_mode` becomes `0`.
+
 Undo: Settings → Quiet mode off; if `zen_mode` is not `0`: `adb shell cmd notification set_dnd off`.
 
 ---
@@ -228,7 +276,8 @@ Undo: Settings → Quiet mode off; if `zen_mode` is not `0`: `adb shell cmd noti
    opens Health.
 5. **Health:** Pass: the battery chart is readable (plugged-in band, no broken lines), and the four newer
    sections show: While put away, Controller batteries, Wi-Fi and streaming, and the charging reminder switch.
-   The Restart / Power off quick actions fit next to Export and Refresh.
+   The Restart / Power off quick actions fit next to Export and Refresh. If Settings → Updates says Meta has
+   downloaded an update, Health → Restart… must show "It installs during this restart" too (then Cancel).
 6. **Auto sleep card:** Open Power settings. Pass: Meta's Power page opens. Don't change anything yet (session 7).
 7. **Meta settings shortcuts:** Settings → Meta settings → press each Open. Pass: each lands on the right page
    (Software update, Storage, Wi-Fi, Bluetooth, Quick settings, Settings).
@@ -259,6 +308,16 @@ Undo: Settings → Quiet mode off; if `zen_mode` is not `0`: `adb shell cmd noti
 6. **Launcher entry:** in Meta's app library look for "Q2I Files". Pass: it opens Q2I on the Files tab.
 7. **Apps' data:** Files → Apps' data → Beat Saber → files. Pass: the list shows PlayerData.dat; folders you
    may not change show a lock and the reason.
+8. **Apps' data to the trash and back:** in a game's data folder copy a file (Copy → same folder), then move
+   the copy to the trash, open Trash and Restore it. Pass: the copy is named "… (1)…", the trash item shows
+   where it came from and Restore puts it back in the game's folder (not Download). No `.q2ipart-` entry stays
+   behind (`adb shell ls -a <folder>` and `adb shell ls -aR /sdcard/Q2I/.Trash`).
+9. **Open a game's file in another app:** Apps' data → a `.txt` or `.json` file → it opens in Q2I's viewer.
+   Close it, open the same file with another app (⋮ → Open with), switch back to Files and reopen the Files
+   tab. Pass: the other app still shows the file; the copy is in
+   `/sdcard/Android/data/dev.q2i/cache/staging/` and is removed only hours later.
+10. **Meta APK refused:** if you have an APK of a Meta app (package `com.oculus.*`), tap it. Pass: the sheet
+    says Q2I can't install it; no Install button.
 
 ---
 

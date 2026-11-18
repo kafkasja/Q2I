@@ -57,7 +57,14 @@ data class QuietResult(val outcome: QuietOutcome, val message: String = "")
  * ends. The previous level is journalled in quiet.json before anything changes, so a crash or a lost connection is
  * repaired on the next end call (the app calls [end] with no session when Q2I comes back to the front).
  */
-class QuietMode(private val shell: Shell, private val dir: File, private val log: ActionLog?, private val clock: Clock) {
+class QuietMode(
+    private val shell: Shell,
+    private val dir: File,
+    private val log: ActionLog?,
+    private val clock: Clock,
+    /** The PC-readable copy (q2i-restore puts Do not disturb back from it); never read back. */
+    private val mirrorDir: File? = null,
+) {
     private val file = File(dir, FILE)
     private val lock = Mutex()
 
@@ -101,12 +108,17 @@ class QuietMode(private val shell: Shell, private val dir: File, private val log
 
     /**
      * Puts Do not disturb back for session [sessionId], or for any session when null (Q2I is in front and no game
-     * is watched). Leaves it alone when the user changed it during the game. Keeps the journal on failure.
+     * is watched). [current]: the newest launch Q2I knows of. A journal written for a session that is neither
+     * [sessionId] nor [current] is orphaned (its watcher was replaced or never ran) and is ended too, so Do not
+     * disturb can't stay on with no session left to put it back. Leaves it alone when the user changed it during
+     * the game. Keeps the journal on failure.
      */
-    suspend fun end(sessionId: Long?): QuietResult = lock.withLock {
+    suspend fun end(sessionId: Long?, current: Long? = null): QuietResult = lock.withLock {
         guard {
             val j = read().journal ?: return@guard QuietResult(QuietOutcome.SKIPPED)
-            if (sessionId != null && j.sessionId != sessionId) return@guard QuietResult(QuietOutcome.SKIPPED)
+            if (sessionId != null && j.sessionId != sessionId && (current == null || j.sessionId == current)) {
+                return@guard QuietResult(QuietOutcome.SKIPPED)
+            }
             val now = readMode() ?: return@guard QuietResult(QuietOutcome.FAILED, "Q2I couldn't read Do not disturb")
             if (now != DndMode.PRIORITY) {
                 write(read().copy(journal = null))
@@ -143,7 +155,11 @@ class QuietMode(private val shell: Shell, private val dir: File, private val log
         null
     }
 
-    private fun write(c: QuietConfig) = writeAtomically(dir, file, Json.encodeToString(QuietConfig.serializer(), c))
+    private fun write(c: QuietConfig) {
+        val text = Json.encodeToString(QuietConfig.serializer(), c)
+        writeAtomically(dir, file, text)
+        mirrorDir?.let { m -> runCatching { writeAtomically(m, File(m, FILE), text) } }
+    }
 
     private fun log(pkg: String, detail: String, ok: Boolean) {
         runCatching { log?.append(LogEntry(clock.instant().toString(), LogKind.info, pkg, detail, LogBy.user, ok)) }
@@ -159,6 +175,9 @@ class QuietMode(private val shell: Shell, private val dir: File, private val log
 
     companion object {
         const val FILE = "quiet.json"
+
+        /** A cheap check for the periodic job: quiet.json in [dir] still holds a level to put back. */
+        fun pendingIn(dir: File): Boolean = parseFile(File(dir, FILE), QuietConfig.serializer())?.journal != null
         const val VERIFY_TRIES = 4
         const val VERIFY_DELAY_MS = 250L
     }

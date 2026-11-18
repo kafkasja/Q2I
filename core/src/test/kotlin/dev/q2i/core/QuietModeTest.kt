@@ -128,4 +128,24 @@ class QuietModeTest {
         File(dir, QuietMode.FILE).writeText("{")
         assertFalse(QuietMode(shell, dir, log, TestSupport.clock).enabled)
     }
+
+    @Test fun orphanedJournalEndsWithTheCurrentSession() = runBlocking {
+        // Session 1 switched it on; a newer launch (2) did not take it over (quiet off for it, or unwatched).
+        quiet.start(1, game)
+        assertEquals(QuietOutcome.SKIPPED, quiet.end(2, current = 1).outcome, "session 1 is still the newest: left alone")
+        assertEquals(1, shell.zen)
+        assertEquals(QuietOutcome.RESTORED, quiet.end(2, current = 2).outcome, "session 1 was replaced: its journal is orphaned")
+        assertEquals(0, shell.zen)
+        assertNull(quiet.read().journal)
+    }
+
+    @Test fun journalIsMirroredForThePcScripts() = runBlocking {
+        val mirror = File(dir, "mirror")
+        val q = QuietMode(shell, dir, log, TestSupport.clock, mirror)
+        q.start(1, game)
+        val copy = Json.decodeFromString(QuietConfig.serializer(), File(mirror, QuietMode.FILE).readText())
+        assertEquals(DndMode.OFF, assertNotNull(copy.journal).previous)
+        q.end(1)
+        assertNull(Json.decodeFromString(QuietConfig.serializer(), File(mirror, QuietMode.FILE).readText()).journal)
+    }
 }

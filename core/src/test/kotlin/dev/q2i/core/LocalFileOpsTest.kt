@@ -99,4 +99,32 @@ class LocalFileOpsTest {
         write("$r/Download/Mods/b/c.txt", "de")
         assertEquals(5L, ok(ops.sizeOf("$r/Download/Mods")))
     }
+
+    @Test fun copyNeverTouchesAUsersPartNamedFile() = runBlocking {
+        write("$r/Download/song.ogg", "new")
+        write("$r/Music/song.ogg.q2ipart", "USER DATA")
+        assertEquals("$r/Music/song.ogg", ok(ops.copy("$r/Download/song.ogg", "$r/Music")))
+        assertEquals("USER DATA", real("$r/Music/song.ogg.q2ipart").readText())
+        assertEquals(setOf("song.ogg", "song.ogg.q2ipart"), real("$r/Music").list().orEmpty().toSet())
+    }
+
+    @Test fun copyOfAMaxLengthNameWorks() = runBlocking {
+        val name = "a".repeat(251) + ".bin"
+        write("$r/Download/$name", "x")
+        real("$r/Music").mkdirs()
+        assertEquals("$r/Music/$name", ok(ops.copy("$r/Download/$name", "$r/Music")))
+    }
+
+    @Test fun stalePartialsAreSweptButNotUserFiles() = runBlocking {
+        val dir = real("$r/Music").apply { mkdirs() }
+        val stale = File(dir, ".q2ipart-00000000000000ff").apply { writeText("half") }
+        val fresh = File(dir, ".q2ipart-0000000000000aaa").apply { writeText("half") }
+        val user = File(dir, ".q2ipart-mine").apply { writeText("mine") }
+        val now = System.currentTimeMillis()
+        stale.setLastModified(now - Partials.STALE_MS - 60_000)
+        user.setLastModified(now - Partials.STALE_MS - 60_000)
+        assertEquals(1, LocalFileOps.sweepStalePartials(dir, now))
+        assertFalse(stale.exists())
+        assertTrue(fresh.exists() && user.exists())
+    }
 }

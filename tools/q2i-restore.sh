@@ -13,6 +13,10 @@
 #     exemption list if Q2I took it off (experimental "let the headset sleep").
 #   * updates.json (if present): allows system updates again (stops Q2I's update pause)
 #     and turns Meta's automatic app updates back on.
+#   * notifications.json (if present): lets apps whose notifications Q2I blocked notify again,
+#     with the permission flags they had before.
+#   * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
+#     switched it on for a game (only when it is still on as Q2I set it).
 # Never reboots the headset and never touches packages that the snapshot, applied.json or
 # the catalog don't mention.
 #
@@ -25,7 +29,7 @@ Usage: q2i-restore.sh [options]
   --dry-run           print the commands instead of running them
   --uninstall         also uninstall Q2I after restoring
   --yes               don't ask for confirmation
-  --state-from <dir>  use snapshot.json / applied.json / optimizations.json / updates.json saved earlier
+  --state-from <dir>  use snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json saved earlier
                       (every run saves a copy and prints where) instead of reading them
                       from the headset
   --address <ip[:port]>
@@ -81,11 +85,11 @@ init_adb "$ADB_PATH"
 select_quest "$ADDRESS" "$SERIAL"
 
 # ---- state files
-SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""; UPDATES=""
+SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""; UPDATES=""; QUIET=""; NOTIFICATIONS=""
 if [ -n "$STATE_FROM" ]; then
     step "Reading saved state from $STATE_FROM"
     [ -d "$STATE_FROM" ] || die "Folder not found: $STATE_FROM"
-    for name in snapshot.json applied.json optimizations.json updates.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json; do
         if [ ! -f "$STATE_FROM/$name" ]; then info "$name not found"; continue; fi
         require_json_tool
         if ! json_query takenAt "$STATE_FROM/$name" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
@@ -95,12 +99,14 @@ if [ -n "$STATE_FROM" ]; then
             applied.json) APPLIED="$STATE_FROM/$name" ;;
             optimizations.json) OPTIMIZATIONS="$STATE_FROM/$name" ;;
             updates.json) UPDATES="$STATE_FROM/$name" ;;
+            quiet.json) QUIET="$STATE_FROM/$name" ;;
+            notifications.json) NOTIFICATIONS="$STATE_FROM/$name" ;;
         esac
     done
 else
     step "Reading Q2I's state from the headset"
     COPY_DIR="${TMPDIR:-/tmp}/q2i-restore-$(date +%Y%m%d-%H%M%S)"
-    for name in snapshot.json applied.json optimizations.json updates.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json; do
         if ! adb_shell 30 "ls $STATE_DIR/$name"; then info "$name not found"; continue; fi
         mkdir -p "$COPY_DIR"
         local_file="$COPY_DIR/$name"
@@ -116,6 +122,8 @@ else
             applied.json) APPLIED=$local_file ;;
             optimizations.json) OPTIMIZATIONS=$local_file ;;
             updates.json) UPDATES=$local_file ;;
+            quiet.json) QUIET=$local_file ;;
+            notifications.json) NOTIFICATIONS=$local_file ;;
         esac
     done
 fi
@@ -292,6 +300,54 @@ if [ -n "$UPDATES" ]; then
     done <"$W/components.tsv"
 fi
 
+# ---- quiet.json: Do not disturb that quiet mode switched on for a game
+# Only the four fixed levels reach the shell; anything else in the file is ignored.
+QUIET_NOTE=""
+if [ -n "$QUIET" ]; then
+    prev=$(json_query quietprev "$QUIET" | head -n 1)
+    case "$prev" in
+        '') ;;
+        off|priority|alarms|none)
+            adb_shell 30 "settings get global zen_mode"
+            if [ "$(printf '%s' "$ADB_OUT" | tr -d '\r\n ')" = 1 ]; then
+                add_action android "Do not disturb: back to $prev" "cmd notification set_dnd $prev"
+            else
+                QUIET_NOTE="Do not disturb was changed after Q2I switched it on, so it is left as it is."
+            fi ;;
+        *) warn "Ignoring an unknown Do not disturb level in quiet.json" ;;
+    esac
+fi
+
+# ---- notifications.json: apps whose notifications Q2I blocked
+# Fixed permission and commands; package names are checked and flags come from a fixed list.
+NOTIF_PERM=android.permission.POST_NOTIFICATIONS
+if [ -n "$NOTIFICATIONS" ]; then
+    json_query notifications "$NOTIFICATIONS" >"$W/notifications.tsv"
+    while IFS="$(printf '\t')" read -r p granted flags; do
+        [ -n "$p" ] || continue
+        if ! printf '%s' "$p" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' || [ "${#p}" -gt 255 ]; then
+            warn "Skipping an invalid package name in notifications.json"; continue
+        fi
+        if ! in_file "$p" "$W/installed.txt"; then info "$p: not installed; nothing to put back"; continue; fi
+        if [ "$granted" != 1 ]; then warn "$p: notifications.json says it wasn't allowed before; left as it is"; continue; fi
+        set_flags=""; bad=""
+        for f in $(printf '%s' "$flags" | tr ',' ' '); do
+            case "$f" in
+                USER_SET) set_flags="$set_flags user-set" ;;
+                USER_FIXED) set_flags="$set_flags user-fixed" ;;
+                REVIEW_REQUIRED) set_flags="$set_flags review-required" ;;
+                REVOKED_COMPAT) set_flags="$set_flags revoked-compat" ;;
+                REVOKE_WHEN_REQUESTED) set_flags="$set_flags revoke-when-requested" ;;
+                *) bad=1 ;;
+            esac
+        done
+        if [ -n "$bad" ]; then warn "$p: unknown permission flag in notifications.json; skipped"; continue; fi
+        add_action "$p" "notifications: allowed again" "pm clear-permission-flags --user 0 $p $NOTIF_PERM user-set user-fixed"
+        add_action "$p" "notifications: allowed again" "pm grant --user 0 $p $NOTIF_PERM"
+        [ -n "$set_flags" ] && add_action "$p" "notifications: original flags" "pm set-permission-flags --user 0 $p $NOTIF_PERM$set_flags"
+    done <"$W/notifications.tsv"
+fi
+
 # ---- plan
 step "Plan ($MODE)"
 COUNT=$(awk 'END { print NR }' "$PLAN")
@@ -305,6 +361,7 @@ if [ -n "$APPLIED" ]; then
     [ -n "$PROPS" ] && info "Performance properties set by Q2I ($PROPS) reset at the next headset restart."
 fi
 [ -n "$AUTO_SLEEP_NOTE" ] && info "$AUTO_SLEEP_NOTE"
+[ -n "$QUIET_NOTE" ] && info "$QUIET_NOTE"
 if [ -n "$UPDATE_NOTES" ]; then
     info "System updates are allowed again. Q2I asks again the next time you pause them."
     info "Open Q2I once so it runs after restarts again (Android keeps a force-stopped app from starting by itself)."

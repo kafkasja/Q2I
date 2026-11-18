@@ -50,4 +50,12 @@ class ApkInstallTest {
         assertFailsWith<IllegalArgumentException> { ApkInstall.copyObbCommand(pkg, listOf("$r/Android/obb/x/a.obb")) }
         assertFailsWith<IllegalArgumentException> { ApkInstall.copyObbCommand(pkg, emptyList()) }
     }
+
+    @Test fun metaPackagesAreNeverInstalled() {
+        assertFalse(ApkInstall.mayInstall("com.oculus.horizon"))
+        assertFalse(ApkInstall.mayInstall("com.meta.something"))
+        assertFalse(ApkInstall.mayInstall("dev.q2i"))
+        assertTrue(ApkInstall.mayInstall("com.beatgames.beatsaber"))
+        assertFailsWith<IllegalArgumentException> { ApkInstall.installCommand("$r/Download/a.apk", "com.oculus.horizon") }
+    }
 }

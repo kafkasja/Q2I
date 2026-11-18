@@ -32,6 +32,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,6 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.q2i.core.AppInfo
 import dev.q2i.core.AppState
+import dev.q2i.core.DebloatEngine
+import dev.q2i.core.NotificationState
+import dev.q2i.bridge.BridgeState
 import dev.q2i.core.Override
 import dev.q2i.core.ProfileAction
 import dev.q2i.core.Resolution
@@ -318,6 +323,8 @@ private fun AppDetail(app: AppInfo, data: DeviceData, state: UiState, vm: MainVi
                 }
             }
 
+            if (app.isUserApp || DebloatEngine.isMetaPackage(app.pkg)) NotificationsControl(app, state, vm)
+
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 QuietButton(if (details) "Hide details" else "Details", color = Q2IColors.textDim) { details = !details }
                 Box(Modifier.weight(1f))
@@ -345,6 +352,46 @@ private fun AppDetail(app: AppInfo, data: DeviceData, state: UiState, vm: MainVi
             onConfirm = { confirm = null; vm.setOverride(app.pkg, o) },
             onDismiss = { confirm = null },
         )
+    }
+}
+
+/** "Notifications: Allowed / Blocked" for one app. Blocking revokes the app's notification permission; undo puts it back exactly. */
+@Composable
+private fun NotificationsControl(app: AppInfo, state: UiState, vm: MainViewModel) {
+    val connected = state.bridge is BridgeState.Connected
+    LaunchedEffect(app.pkg, connected) { if (connected) vm.loadNotifications(app.pkg) }
+    val all by vm.notifications.collectAsState()
+    val status = all[app.pkg]
+    Text("Notifications", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = Space.s))
+    val note: String? = when {
+        status == null && !connected -> "Q2I needs the system connection to see this app's notifications."
+        status == null -> "Checking…"
+        status.state == NotificationState.NOT_USED -> "This app doesn't show notifications."
+        status.state == NotificationState.FIXED -> "Allowed. The headset keeps notifications on for this app."
+        status.state == NotificationState.BLOCKED -> "Blocked. They were switched off in the headset's settings, or the app was never allowed to show them."
+        status.state == NotificationState.ALLOWED && !status.mayChange -> "Allowed. Q2I leaves this app's notifications alone because the headset needs it."
+        else -> null
+    }
+    if (note != null || status == null) {
+        Text(note.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+        return
+    }
+    val blocked = status.state == NotificationState.BLOCKED_BY_Q2I
+    val enabled = state.canWrite && state.idle
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.panel)).background(Q2IColors.bg).padding(Space.xs + 2.dp).selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        ChoiceRow(
+            "Allowed",
+            if (blocked) "Back to how it was before Q2I blocked them." else "${app.label} can show notifications.",
+            selected = !blocked, enabled = enabled, color = Q2IColors.stateOn,
+        ) { if (blocked) vm.setNotificationsBlocked(app.pkg, false) }
+        ChoiceRow(
+            "Blocked",
+            "No pop-ups or notification sounds from ${app.label}. If it is open, it closes.",
+            selected = blocked, enabled = enabled, color = Q2IColors.stateOff,
+        ) { if (!blocked) vm.setNotificationsBlocked(app.pkg, true) }
     }
 }
 

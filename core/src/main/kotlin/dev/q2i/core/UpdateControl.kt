@@ -141,6 +141,9 @@ object UpdatePolicy {
     val REMIND_AFTER_STAY: Duration = Duration.ofDays(90)
     val UPDATE_WINDOW: Duration = Duration.ofHours(24)
 
+    /** A clock correction this small (network time right after Update now) doesn't end the window. */
+    val CLOCK_SLACK: Duration = Duration.ofMinutes(10)
+
     /** Below this, uid 1061 traffic is metadata or noise, not a downloaded update. */
     const val STAGED_MIN_BYTES = 20_000_000L
 
@@ -201,6 +204,10 @@ object UpdatePolicy {
     fun settle(c: UpdatesConfig, now: Instant, build: String): Pair<UpdatesConfig, UpdateEvent?> {
         if (c.osMode != OsUpdateMode.UPDATING) return c to null
         if (c.updatingFromBuild != null && c.updatingFromBuild != build) return pause(c, now) to UpdateEvent.UPDATED
+        // The clock went back past the window's start (a lost time, a manual change): the 24 hours can't be counted,
+        // so the window ends (the safe path) instead of lasting until the clock catches up.
+        val since = c.updatingSince?.let(::instant)
+        if (since != null && now.isBefore(since.minus(CLOCK_SLACK))) return pause(c, now) to UpdateEvent.WINDOW_ENDED
         if (c.untilNewBuild) return if (c.updatingFromBuild != null) c to null else pause(c, now) to UpdateEvent.WINDOW_ENDED
         val end = windowEndsAt(c)
         if (end == null || !now.isBefore(end)) return pause(c, now) to UpdateEvent.WINDOW_ENDED

@@ -3,4 +3,6 @@
     <cache-path name="exports" path="exports/" />
     <!-- Files: opening a shared file in another app (per-URI grants only; the provider is not exported) -->
     <external-path name="shared" path="." />
+    <!-- Files: Android/data copies staged in Q2I's own app folder (shared with one app at a time, per URI) -->
+    <external-cache-path name="staging" path="staging/" />
 </paths>

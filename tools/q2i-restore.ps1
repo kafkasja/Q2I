@@ -16,6 +16,10 @@
         exemption list if Q2I took it off (experimental "let the headset sleep").
       * updates.json (if present): allows system updates again (stops Q2I's update pause) and
         turns Meta's automatic app updates back on.
+      * notifications.json (if present): lets apps whose notifications Q2I blocked notify again,
+        with the permission flags they had before.
+      * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
+        switched it on for a game (only when it is still on as Q2I set it).
 
     Never reboots the headset and never touches packages that the snapshot, applied.json
     or the catalog don't mention.
@@ -37,7 +41,7 @@
 .PARAMETER Yes
     Don't ask for confirmation.
 .PARAMETER StateFrom
-    Folder with snapshot.json / applied.json / optimizations.json / updates.json saved earlier (every run saves a copy and
+    Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json saved earlier (every run saves a copy and
     prints where). Use it when Q2I's files on the headset are gone.
 
 .NOTES
@@ -93,7 +97,9 @@ $snapshot = $null
 $applied = $null
 $optimizations = $null
 $updates = $null
-$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json')
+$quiet = $null
+$notifications = $null
+$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json', 'quiet.json', 'notifications.json')
 if ($StateFrom) {
     Write-Step "Reading saved state from $StateFrom"
     if (-not (Test-Path -LiteralPath $StateFrom -PathType Container)) { Exit-WithError "Folder not found: $StateFrom" }
@@ -108,6 +114,8 @@ if ($StateFrom) {
             'applied.json' { $applied = $j }
             'optimizations.json' { $optimizations = $j }
             'updates.json' { $updates = $j }
+            'quiet.json' { $quiet = $j }
+            'notifications.json' { $notifications = $j }
         }
     }
 } else {
@@ -132,6 +140,8 @@ if ($StateFrom) {
             'applied.json' { $applied = $j }
             'optimizations.json' { $optimizations = $j }
             'updates.json' { $updates = $j }
+            'quiet.json' { $quiet = $j }
+            'notifications.json' { $notifications = $j }
         }
     }
 }
@@ -292,6 +302,51 @@ if ($null -ne $updates -and $updates -is [System.Management.Automation.PSCustomO
     }
 }
 
+# ---- quiet.json: Do not disturb that quiet mode switched on for a game
+# Only the four fixed levels reach the shell; anything else in the file is ignored.
+$DndLevels = @('off', 'priority', 'alarms', 'none')
+$quietNote = $null
+if ($null -ne $quiet -and (Test-Has $quiet 'journal') -and $quiet.journal -is [System.Management.Automation.PSCustomObject] -and
+        (Test-Has $quiet.journal 'previous') -and $null -ne $quiet.journal.previous) {
+    $prev = [string]$quiet.journal.previous
+    if ($DndLevels -cnotcontains $prev) {
+        Write-Warn 'Ignoring an unknown Do not disturb level in quiet.json'
+    } else {
+        $zen = Invoke-AdbShell 'settings get global zen_mode' 30
+        if ($zen.ExitCode -eq 0 -and ([string]$zen.Output).Trim() -eq '1') {
+            Add-Action 'android' "Do not disturb: back to $prev" "cmd notification set_dnd $prev"
+        } else {
+            $quietNote = 'Do not disturb was changed after Q2I switched it on, so it is left as it is.'
+        }
+    }
+}
+
+# ---- notifications.json: apps whose notifications Q2I blocked
+# Fixed permission and commands; package names are checked and flags come from a fixed list.
+$NotifPerm = 'android.permission.POST_NOTIFICATIONS'
+$NotifFlags = @{ 'USER_SET' = 'user-set'; 'USER_FIXED' = 'user-fixed'; 'REVIEW_REQUIRED' = 'review-required'; 'REVOKED_COMPAT' = 'revoked-compat'; 'REVOKE_WHEN_REQUESTED' = 'revoke-when-requested' }
+if ($null -ne $notifications -and (Test-Has $notifications 'blocked') -and $notifications.blocked -is [System.Management.Automation.PSCustomObject]) {
+    foreach ($prop in @($notifications.blocked.PSObject.Properties | Sort-Object Name)) {
+        $p = [string]$prop.Name
+        if ($p -cnotmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' -or $p.Length -gt 255) { Write-Warn 'Skipping an invalid package name in notifications.json'; continue }
+        if (-not $installed.ContainsKey($p)) { Write-Info "${p}: not installed; nothing to put back"; continue }
+        $orig = if ($prop.Value -is [System.Management.Automation.PSCustomObject] -and (Test-Has $prop.Value 'original')) { $prop.Value.original } else { $null }
+        if ($null -eq $orig -or -not (Test-Has $orig 'granted') -or $orig.granted -ne $true) { Write-Warn "${p}: notifications.json says it wasn't allowed before; left as it is"; continue }
+        $set = @()
+        $bad = $false
+        if (Test-Has $orig 'flags') {
+            foreach ($f in @($orig.flags)) {
+                $name = [string]$f
+                if ($NotifFlags.ContainsKey($name) -and $NotifFlags.Keys -ccontains $name) { $set += $NotifFlags[$name] } else { $bad = $true }
+            }
+        }
+        if ($bad) { Write-Warn "${p}: unknown permission flag in notifications.json; skipped"; continue }
+        Add-Action $p 'notifications: allowed again' "pm clear-permission-flags --user 0 $p $NotifPerm user-set user-fixed"
+        Add-Action $p 'notifications: allowed again' "pm grant --user 0 $p $NotifPerm"
+        if ($set.Count -gt 0) { Add-Action $p 'notifications: original flags' "pm set-permission-flags --user 0 $p $NotifPerm $($set -join ' ')" }
+    }
+}
+
 # ---- plan
 Write-Step "Plan ($mode)"
 if ($plan.Count -eq 0) {
@@ -306,6 +361,7 @@ if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.
     }
 }
 if ($autoSleepNote) { Write-Info $autoSleepNote }
+if ($quietNote) { Write-Info $quietNote }
 if ($updateNotes) {
     Write-Info 'System updates are allowed again. Q2I asks again the next time you pause them.'
     Write-Info 'Open Q2I once so it runs after restarts again (Android keeps a force-stopped app from starting by itself).'

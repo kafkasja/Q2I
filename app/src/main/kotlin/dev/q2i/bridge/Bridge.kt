@@ -291,7 +291,7 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
                 // A slow command is fine; a connection that no longer answers is not.
                 val alive = runCatching { execute(m, "echo ok", PROBE_TIMEOUT_MS).stdout.trim() == "ok" }.getOrDefault(false)
                 if (!alive) dropConnection(m)
-                ShellResult(-1, "", "The headset didn't answer in time")
+                ShellResult(-1, "", dev.q2i.core.BRIDGE_TIMED_OUT)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -181,9 +181,10 @@ A built-in file manager modelled on KFM, the user's existing file manager for mo
 - Undo on every change (snackbar and per row in Activity). Profile undo restores each changed package and the previous profile name.
 - A full action log (`log.jsonl`), exportable for bug reports.
 - **Damaged state files:** every important state file has a `.bak` copy of its last good version. If neither can be read, Q2I refuses all changes, shows a notice on Overview and Settings, and offers "Set aside and start fresh", which renames the file to `*.damaged-<time>` (never deletes).
-- A PC rescue script (`tools/q2i-restore.ps1` / `.sh`) that re-enables every package, restores buckets and background modes, puts `com.oculus.ocms` back on the doze allowlist if Q2I removed it, stops the update pause (removes Q2I's VPN permission and stops Q2I), turns Meta's automatic app updates back on, and optionally uninstalls Q2I, without needing the headset's UI. It only acts on fixed commands and validated values from the state files; unknown values are skipped with a warning.
+- A PC rescue script (`tools/q2i-restore.ps1` / `.sh`) that re-enables every package, restores buckets and background modes, puts `com.oculus.ocms` back on the doze allowlist if Q2I removed it, stops the update pause (removes Q2I's VPN permission and stops Q2I), turns Meta's automatic app updates back on, lets apps whose notifications Q2I blocked notify again (`notifications.json`: `pm clear-permission-flags` / `pm grant` / `pm set-permission-flags` on POST_NOTIFICATIONS only, flags from a fixed list), puts Do not disturb back to the level in `quiet.json` when it is still on as Q2I set it (`cmd notification set_dnd off|priority|alarms|none` only), and optionally uninstalls Q2I, without needing the headset's UI. It only acts on fixed commands and validated values from the state files; unknown values are skipped with a warning.
 - A factory reset always fully reverts everything Q2I does.
-- Known gaps: in-app Restore everything does not undo the doze-allowlist change (the PC script does) and does not touch quiet mode; the PC script does not switch Do not disturb off if Q2I was removed in the middle of a game (`quiet.json` journal).
+- In-app Restore everything also undoes the experimental doze-allowlist change, puts Do not disturb back and switches quiet mode off, and runs under the game launcher's lock, so it can't interleave with a game starting or ending.
+- Do not disturb left on by a game whose session is gone (Q2I killed mid-game, a restart) is put back by the periodic job and by the check after a restart, not only when Q2I is opened. Quiet mode only starts for a watched session (usage access).
 
 ### 3.10 Overview page ("what Q2I did for you") — built
 The first screen of the control panel after Library. Clean and readable at a glance:
@@ -289,7 +290,7 @@ Goal: Q2I should feel professional, be easy to use, and be clearly better than a
 ### 7.3 Diagnostics — done (device check open)
 - **Battery:** current drain (mA and %/h), estimated time left, temperature, charge cycles and battery health, a history chart, which apps used the most power from batterystats — done.
 - **Thermals and performance:** CPU/GPU temperature and throttling state, and memory pressure — done.
-- **Health report:** one-tap summary that can be exported — done (the newer reports are not in it yet).
+- **Health report:** one-tap summary that can be exported — done, including the standby report, controller history, recent game sessions, Wi-Fi check, update status and plan, and quiet mode. It never contains network names or addresses, serial numbers, account names or package names.
 - Added: standby report, controller history, game session reports, Wi-Fi check, charging reminder — done.
 
 ### 7.4 Quality — partial
@@ -301,7 +302,8 @@ Goal: Q2I should feel professional, be easy to use, and be clearly better than a
 
 ### 7.5 From the complaints research (`research/quest2-complaints.md`)
 - Done: final-update planner (#1), sleep guard (#2), power menu (#3), Wi-Fi check (#4), session report (#7), controller history (#8), quiet mode (#9), charging reminder (#10), settings shortcuts (#11).
-- Open: Wi-Fi file transfer (#5), game version safety for mods (#6), per-app notification blocking (second half of #9).
+- Done (device check open): per-app notification blocking (second half of #9).
+- Open: Wi-Fi file transfer (#5), game version safety for mods (#6).
 
 ## 8. Data flows
 
@@ -320,6 +322,13 @@ Each flow lists the entry point, the code path, the state files read (R) and wri
 - `DebloatEngine.setOverride` (refuses protected or disallowed) → W `overrides.json` → `planPackage` → `apply` for that one app.
 - Shell: as above, or `pm enable <pkg>` / restoring the snapshot bucket and `RUN_ANY_IN_BACKGROUND default`.
 - W `applied.json`, `log.jsonl` (kind `info`). Undo restores the previous override.
+
+**Block an app's notifications**
+- Entry: Apps → app detail → Notifications: Allowed / Blocked → `MainViewModel.setNotificationsBlocked`.
+- `NotificationControl.block` refuses protected packages and Q2I itself (`NotificationPolicy.mayBlock`), reads `dumpsys package <pkg> | grep 'POST_NOTIFICATIONS: granted='`, and only acts when the app is allowed now and the grant isn't system-fixed.
+- W `notifications.json` (the original grant and settable flags) before the change, then `pm revoke --user 0 <pkg> android.permission.POST_NOTIFICATIONS && pm set-permission-flags … user-set user-fixed`, then a read-back.
+- Undo: `pm clear-permission-flags … user-set user-fixed && pm grant … && pm set-permission-flags … <original flags>`, read-back compared with the original; the entry is removed only when it matches. "Undo everything" includes it.
+- W `log.jsonl` (kind `info`). `notifications.json` is mirrored for the PC scripts.
 
 **Drift check at boot**
 - Entry: `BOOT_COMPLETED` → `BootReceiver`: `UpdateCheck.settle` + `UpdatePause.sync`, `perf.forgetSession`, battery sample, connect (may set `adb_wifi_enabled=1`), `perf.reapplyAtBoot` (`setprop debug.oculus.*`), all within 40 s.
@@ -350,9 +359,11 @@ Each flow lists the entry point, the code path, the state files read (R) and wri
 - Entry: Settings → "Undo everything Q2I did" → confirm → `MainViewModel.restoreAll`.
 - `DebloatEngine.restoreAll(perf)`: for each package in `snapshot.json` / `applied.json`, `pm enable`, `am set-standby-bucket <pkg> <original>`, `cmd appops set … <original mode>` (protection re-checked; unknown modes become `default`).
 - `PerfEngine.restoreGlobal` + `clearGlobal` (`setprop … ""`); props that couldn't be cleared stay in `applied.json`.
+- Packages, props and quiet mode run inside `GameLauncher.restoreEverything` (the launch mutex): after `DebloatEngine.restoreAll`, `QuietMode.end` puts Do not disturb back and quiet mode is switched off (W `quiet.json`).
 - `UpdateControl.restoreAll`: `pm default-state` / `pm enable` of the three ocms components, `osMode` off, plan cleared; `UpdatePause.sync` stops the VPN.
+- `OptimizationEngine.revertDozeRemoval` when `doze_allowlist_ocms` is applied: `cmd deviceidle sys-whitelist +com.oculus.ocms`.
 - W: `applied.json` (reset, props kept on failure), `updates.json`, `optimizations.json`, `log.jsonl`. Overrides are kept.
-- PC path: `tools/q2i-restore` reads the mirrored `snapshot.json`, `applied.json`, `optimizations.json`, `updates.json` and runs the same fixed commands plus `cmd appops set dev.q2i ACTIVATE_VPN default` and `am force-stop dev.q2i`.
+- PC path: `tools/q2i-restore` reads the mirrored `snapshot.json`, `applied.json`, `optimizations.json`, `updates.json`, `quiet.json`, `notifications.json` and runs the same fixed commands plus `cmd appops set dev.q2i ACTIVATE_VPN default` and `am force-stop dev.q2i`.
 
 **Update pause**
 - Entry: Settings > Updates, onboarding, Overview question → `UpdatesViewModel` → VPN consent → `UpdateControl.pauseOs`.
@@ -366,7 +377,7 @@ Each flow lists the entry point, the code path, the state files read (R) and wri
 - W `library.json` (last launched, launch count, last clean launch), `log.jsonl`.
 - End: the watcher sees the game leave → `GameLauncher.endSession` → `restoreGlobal` (`setprop`) → quiet end (`settings get global zen_mode`, `set_dnd <previous>`) → `SessionReporter` W `session-reports.json`, `controllers.csv`, `log.jsonl`.
 
-**Safety rules check:** none of these flows contradicts the protected-package or reversibility rules. Protection is checked when planning, again in `apply`, and again in restore. Gaps to know about: in-app Restore everything leaves the doze-allowlist change to the PC script and does not touch quiet mode; the PC script ignores `quiet.json`; `restoreAll` changes props outside the `GameLauncher` lock.
+**Safety rules check:** none of these flows contradicts the protected-package or reversibility rules. Protection is checked when planning, again in `apply`, and again in restore. The earlier gaps (doze allowlist and quiet mode outside in-app Restore everything, `quiet.json` ignored by the PC script, `restoreAll` outside the `GameLauncher` lock) are closed.
 
 ## 9. State files
 
@@ -390,12 +401,12 @@ Writes are atomic (temporary file, fsync, rename). "`.bak`" means the file's las
 | `battery.csv` | private | no | CSV `epochS,elapsedS,boot,level,ccUah,curUa,mV,dC,plugged,idle,reason`; reason = PERIODIC / LEVEL_CHANGE / PLUG_CHANGE / BOOT / APP_START. 35 days, about 400 KB at most | `BatterySampler` | bad lines skipped |
 | `controllers.csv` | private | no | CSV `epochS,side,pct,status`; a line on change or every 6 h; 35 days, about 120 KB at most | `ControllerSampler`, `SessionReporter` | bad lines skipped |
 | `session-reports.json` | private | no | `{schema, reports: [{pkg, startedAt, endedAt, durationS, close, exitDetail, maxThermalStatus, frames, cleanLaunch}]}`, newest 200 | `SessionReporter` | unreadable = empty |
-| `quiet.json` | private | no | `{schema, enabled, journal: {sessionId, pkg, previous: "off" \| "priority" \| "none" \| "alarms", setAt} \| null}`; the journal is written before Do not disturb is changed | `QuietMode` | unreadable = defaults |
+| `quiet.json` | private | yes (for the PC script) | `{schema, enabled, journal: {sessionId, pkg, previous: "off" \| "priority" \| "none" \| "alarms", setAt} \| null}`; the journal is written before Do not disturb is changed | `QuietMode` | unreadable = defaults |
 | `library.json` | private | no | `{schema, apps: {"<pkg>": {favourite, hidden, cleanLaunch, customCover, lastLaunchedAt, launchCount}}, cleanLaunch: {enabled, stopMetaApps, closeIdleApps, alsoStop}, sort, filter, lastCleanLaunch}`; preferences only | `LibraryViewModel`, `GameLauncher` | `.bad` |
 | `updates.json` | device-protected | yes | `{schema, osMode: "off" \| "paused" \| "updating", pausedSince, remindAfter, updatingSince, updatingFromBuild, appUpdatesPaused, components: {"<component>": "default" \| "enabled" \| "disabled"}, plan: "stay" \| "when_supported" \| "always" \| null, untilNewBuild}` | `UpdateControl` (main process only) | `.bak`; unreadable counts as off (never blocks updates on a guess) and refuses writes |
 | `update-pause-status.json` | device-protected | no | `{state: "stopped" \| "running" \| "needs_permission" \| "revoked" \| "error", since, refusedLookups, resetConnections, lastBlockedAt, error, at}` | `UpdatePauseService` only | unreadable = stopped |
 | `update-history.json` | device-protected | no | `{schema, snapshot: {build, vros, takenAt, installed, disabled}, lastChanges: {fromBuild, toBuild, fromVros, toVros, snapshotAt, detectedAt, added, removed, reEnabled, turnedOff, seen}}` | `UpdateControl.trackBuild`, `updateNow` | unreadable = empty |
-| Trash `index.json` | `/sdcard/Q2I/.Trash/` (shared storage) | n/a | `{format: 1, items: [{id, originalPath, name, isDir, bytes, deletedAt}]}`; items live in `<id>/<name>`, kept 7 days; a `.nomedia` file stops gallery scans | `TrashStore` | `.bad`, rebuilt from the folders |
+| Trash `index.json` | `/sdcard/Q2I/.Trash/` (shared storage) | n/a | `{format: 1, items: [{id, originalPath, name, isDir, bytes, deletedAt, pending}]}`; items live in `<id>/<name>`, kept 7 days (no purge while the clock is before 2025, and an implausible date restarts the period); an entry is written `pending` before the move, so an interrupted move out of `Android/data` still knows where it goes back; a `.nomedia` file stops gallery scans | `TrashStore` | `.bad`, rebuilt from the folders |
 
 Other files that are not state:
 
@@ -403,7 +414,8 @@ Other files that are not state:
 - `files/covers/<pkg>.webp` (private): custom covers.
 - `cacheDir/library/library-cache.json`: labels and kinds per app, keyed by Q2I's version and locale; any problem means "empty".
 - `cacheDir/covers/`, `cacheDir/thumbs/`: image caches. `cacheDir/exports/q2i-health.txt`: the last shared health report.
-- `/sdcard/Q2I/.Staging/`: temporary copies for viewing files from `Android/data`.
+- `/sdcard/Android/data/dev.q2i/cache/staging/` (older versions: `/sdcard/Q2I/.Staging/`): temporary copies for opening files from `Android/data`. A copy Q2I's viewer read is removed when the viewer closes; others (handed to another app) after 6 hours.
+- `.q2ipart-<16 hex>`: a copy or cross-storage move in progress, in the destination folder; renamed when complete, removed after a day if interrupted. Copies and moves check free space (plus 200 MB) first.
 - SharedPreferences `q2i` (app settings: re-apply and reconnect switches, update question, experimental switch, charging reminder), `q2i_bridge` (connection history) and `q2i_ui` (onboarding done, pinned folders).
 - `*.damaged-<time>`: files set aside by "Set aside and start fresh".
 

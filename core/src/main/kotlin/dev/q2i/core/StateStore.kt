@@ -14,7 +14,7 @@ import java.io.RandomAccessFile
  * rename) so a crash never leaves half a file behind, and each JSON file keeps a `.bak` copy of its last
  * good version that reads fall back to. A file that can't be read even from its backup is never overwritten.
  */
-class StateStore(val dir: File, private val mirrorDir: File? = null) {
+class StateStore(val dir: File, val mirrorDir: File? = null) {
     private val snapshotFile = File(dir, SNAPSHOT)
     private val appliedFile = File(dir, APPLIED)
     private val overridesFile = File(dir, OVERRIDES)

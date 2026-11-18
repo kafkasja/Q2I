@@ -9,7 +9,9 @@ import dev.q2i.container
 import dev.q2i.core.LogBy
 import dev.q2i.core.LogEntry
 import dev.q2i.core.LogKind
+import dev.q2i.core.OsUpdateMode
 import dev.q2i.core.PowerAction
+import dev.q2i.core.UpdatePolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,8 @@ data class ControlsUiState(
     val quietPending: Boolean = false,
     /** The confirm dialog for this action is open. */
     val confirm: PowerAction? = null,
+    /** Meta downloaded a system update while updates were paused: it installs during a restart (the dialog says so). */
+    val updateStaged: Boolean = false,
     /** Restart or power off was sent; the headset goes down in a moment. */
     val sent: PowerAction? = null,
     val busy: Boolean = false,
@@ -55,12 +59,36 @@ class ControlsViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Power ----
 
+    /**
+     * Opens the confirm dialog. For Restart it first checks for a downloaded system update (the same check as
+     * Settings > System updates), so every Restart button warns that the update would install.
+     */
     fun ask(action: PowerAction) {
         if (!c.bridge.isConnected) {
             message("${action.title} needs the system connection. Use the power button on the headset instead.")
             return
         }
-        _state.update { it.copy(confirm = action) }
+        if (action != PowerAction.RESTART) {
+            _state.update { it.copy(confirm = action, updateStaged = false) }
+            return
+        }
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            val staged = try {
+                withContext(Dispatchers.IO) { updateStaged() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            _state.update { it.copy(busy = false, confirm = action, updateStaged = staged) }
+        }
+    }
+
+    private suspend fun updateStaged(): Boolean {
+        if (c.updates.config().osMode != OsUpdateMode.PAUSED) return false
+        return (c.updates.downloadedWhilePaused() ?: 0) >= UpdatePolicy.STAGED_MIN_BYTES
     }
 
     fun dismiss() = _state.update { it.copy(confirm = null) }

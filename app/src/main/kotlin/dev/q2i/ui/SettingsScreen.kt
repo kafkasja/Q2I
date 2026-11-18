@@ -107,7 +107,7 @@ fun SettingsScreen(
         FinalUpdatePanel(updates, updatesVm)
 
         SectionHeader("Headset", "Restart, power off and quiet games.", Modifier.padding(top = Space.s))
-        PowerPanel(updateStaged = updates.downloadedAnyway)
+        PowerPanel()
         QuietModeRow()
 
         SwitchRow(
