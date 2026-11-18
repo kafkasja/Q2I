@@ -1,0 +1,2767 @@
+{
+  "schema": 1,
+  "device": "hollywood",
+  "osBuild": "UP1A.231005.007.A1",
+  "vrosBuild": 209,
+  "packages": [
+    {
+      "id": "android",
+      "label": "Android Framework",
+      "category": "system",
+      "description": "The core Android system.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "android.ext.services",
+      "label": "Android Extension Services",
+      "category": "system",
+      "description": "Core Android helper services.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "android.ext.shared",
+      "label": "Android Shared Library",
+      "category": "system",
+      "description": "Shared library used by system apps.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.adservices.api",
+      "label": "Android Ad Services",
+      "category": "system",
+      "description": "Android's privacy sandbox ad services. Part of a core system module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.appsearch.apk",
+      "label": "App Search",
+      "category": "system",
+      "description": "Android on-device search index.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.backupconfirm",
+      "label": "Backup Confirmation",
+      "category": "system",
+      "description": "Confirms backup and restore requests.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.bluetooth",
+      "label": "Bluetooth",
+      "category": "system",
+      "description": "Bluetooth for headphones and other devices.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.bookmarkprovider",
+      "label": "Bookmark Provider",
+      "category": "system",
+      "description": "Stores bookmarks for apps.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.captiveportallogin",
+      "label": "Wi-Fi Login",
+      "category": "system",
+      "description": "Sign-in pages for public Wi-Fi.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.certinstaller",
+      "label": "Certificate Installer",
+      "category": "system",
+      "description": "Installs security certificates.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.companiondevicemanager",
+      "label": "Companion Devices",
+      "category": "system",
+      "description": "Pairs companion devices.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.connectivity.resources",
+      "label": "Connectivity Resources",
+      "category": "system",
+      "description": "Network connectivity resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.credentialmanager",
+      "label": "Android Credential Manager",
+      "category": "system",
+      "description": "Android's password and passkey manager.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.cts.ctsshim",
+      "label": "CTS Shim",
+      "category": "system",
+      "description": "Android system test placeholder.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.cts.priv.ctsshim",
+      "label": "CTS Shim (Privileged)",
+      "category": "system",
+      "description": "Android system test placeholder.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.devicelockcontroller",
+      "label": "Device Lock Controller",
+      "category": "system",
+      "description": "Android device lock module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.documentsui",
+      "label": "Documents UI",
+      "category": "system",
+      "description": "Android file picker used by apps.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.ext.adservices.api",
+      "label": "Android Ad Services (Ext)",
+      "category": "system",
+      "description": "Android's privacy sandbox ad services. Part of a core system module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.externalstorage",
+      "label": "External Storage Provider",
+      "category": "system",
+      "description": "Gives apps access to shared storage.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.federatedcompute.services",
+      "label": "Android Federated Compute",
+      "category": "system",
+      "description": "Android on-device learning service. Part of a core system module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.health.connect.backuprestore",
+      "label": "Health Connect Backup",
+      "category": "system",
+      "description": "Health Connect backup.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.healthconnect.controller",
+      "label": "Health Connect",
+      "category": "system",
+      "description": "Health Connect settings.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.hotspot2.osulogin",
+      "label": "Passpoint Login",
+      "category": "system",
+      "description": "Wi-Fi Passpoint sign-in.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.htmlviewer",
+      "label": "HTML Viewer",
+      "category": "system",
+      "description": "Shows local HTML pages such as licenses.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.inputdevices",
+      "label": "Input Devices",
+      "category": "system",
+      "description": "Keyboard and input device layouts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.intentresolver",
+      "label": "App Chooser",
+      "category": "system",
+      "description": "Android's share and open-with chooser.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.keychain",
+      "label": "KeyChain",
+      "category": "system",
+      "description": "Stores security keys and certificates.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.localtransport",
+      "label": "Local Backup Transport",
+      "category": "system",
+      "description": "Local backup transport.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.location.fused",
+      "label": "Fused Location",
+      "category": "system",
+      "description": "Android location provider.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.managedprovisioning",
+      "label": "Managed Provisioning",
+      "category": "system",
+      "description": "Sets up managed devices.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.modulemetadata",
+      "label": "Module Metadata",
+      "category": "system",
+      "description": "Information about system modules.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.mtp",
+      "label": "MTP Service",
+      "category": "system",
+      "description": "File transfer over USB.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.nearby.halfsheet",
+      "label": "Nearby",
+      "category": "system",
+      "description": "Nearby device pairing prompts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.networkstack",
+      "label": "Network Stack",
+      "category": "system",
+      "description": "Wi-Fi and network connection handling.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.networkstack.tethering",
+      "label": "Tethering",
+      "category": "system",
+      "description": "Network tethering. Part of the network module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.ondevicepersonalization.services",
+      "label": "On-device Personalization",
+      "category": "system",
+      "description": "Android personalization service. Part of a core system module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.packageinstaller",
+      "label": "Package Installer",
+      "category": "system",
+      "description": "Installs and removes apps.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.pacprocessor",
+      "label": "Proxy Script Processor",
+      "category": "system",
+      "description": "Handles network proxy scripts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.permissioncontroller",
+      "label": "Permission Controller",
+      "category": "system",
+      "description": "Handles app permissions.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.blockednumber",
+      "label": "Blocked Numbers",
+      "category": "system",
+      "description": "Android blocked numbers storage.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.calendar",
+      "label": "Calendar Storage",
+      "category": "system",
+      "description": "Stores calendar data.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.contacts",
+      "label": "Contacts Storage",
+      "category": "system",
+      "description": "Stores contacts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.downloads",
+      "label": "Download Manager",
+      "category": "system",
+      "description": "Downloads files for the system and apps.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.media",
+      "label": "Media Storage (Legacy)",
+      "category": "system",
+      "description": "Media storage access.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.media.module",
+      "label": "Media Storage",
+      "category": "system",
+      "description": "Indexes photos, videos and audio.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.settings",
+      "label": "Settings Storage",
+      "category": "system",
+      "description": "Stores system settings.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.tv",
+      "label": "TV Storage",
+      "category": "system",
+      "description": "TV channel storage.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.providers.userdictionary",
+      "label": "User Dictionary",
+      "category": "system",
+      "description": "Keyboard dictionary.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.provision",
+      "label": "Provisioning",
+      "category": "system",
+      "description": "Marks the device as set up.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.proxyhandler",
+      "label": "Proxy Handler",
+      "category": "system",
+      "description": "Network proxy support.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.rkpdapp",
+      "label": "Key Provisioning",
+      "category": "system",
+      "description": "Provisions hardware security keys.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.safetycenter.resources",
+      "label": "Safety Center Resources",
+      "category": "system",
+      "description": "Safety Center resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.sdksandbox",
+      "label": "SDK Sandbox",
+      "category": "system",
+      "description": "Android ad SDK sandbox. Part of a core system module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.server.deviceconfig.resources",
+      "label": "Device Config Resources",
+      "category": "system",
+      "description": "Device configuration resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.server.telecom",
+      "label": "Telecom",
+      "category": "system",
+      "description": "Call handling, used for voice calls.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.settings",
+      "label": "Android Settings",
+      "category": "system",
+      "description": "Android settings screens.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.sharedstoragebackup",
+      "label": "Shared Storage Backup",
+      "category": "system",
+      "description": "Backs up shared storage.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.shell",
+      "label": "Shell",
+      "category": "system",
+      "description": "The ADB shell. Q2I needs it to make changes.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.soundpicker",
+      "label": "Sound Picker",
+      "category": "system",
+      "description": "Picks system sounds.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.statementservice",
+      "label": "Link Verification",
+      "category": "system",
+      "description": "Verifies app links.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.storagemanager",
+      "label": "Storage Manager",
+      "category": "system",
+      "description": "Frees up storage.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.uwb.resources",
+      "label": "UWB Resources",
+      "category": "system",
+      "description": "Ultra-wideband resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.virtualmachine.res",
+      "label": "Virtual Machine Resources",
+      "category": "system",
+      "description": "Android virtualization resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.vpndialogs",
+      "label": "VPN Dialogs",
+      "category": "system",
+      "description": "VPN confirmation dialogs.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.webview",
+      "label": "WebView",
+      "category": "system",
+      "description": "Web engine used by many apps and login screens.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.wifi.dialog",
+      "label": "Wi-Fi Dialogs",
+      "category": "system",
+      "description": "Wi-Fi prompts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.android.wifi.resources",
+      "label": "Wi-Fi Resources",
+      "category": "system",
+      "description": "Wi-Fi resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.facebook.horizon",
+      "label": "Horizon Worlds",
+      "category": "horizon",
+      "description": "Meta's Horizon Worlds social VR app.",
+      "breaks": "Horizon Worlds will not open until it is turned back on.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "disable"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.facebook.spatial_persistence_service",
+      "label": "Spatial Anchors",
+      "category": "system",
+      "description": "Stores spatial anchors for mixed reality and room data.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.facebook.wearable.system.location.proxy",
+      "label": "Location Proxy",
+      "category": "system",
+      "description": "Location service proxy.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.facebook.wearable.system.location.service",
+      "label": "Location Service",
+      "category": "system",
+      "description": "Location service.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.AccountsCenter.pwa",
+      "label": "Accounts Center (Web)",
+      "category": "system",
+      "description": "Web version of Accounts Center.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.android.rro",
+      "label": "Platform Overlay",
+      "category": "system",
+      "description": "System resource overlay.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.automation.pauldron.vr",
+      "label": "Automation Stub",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.credentialsmanager",
+      "label": "Credentials Manager",
+      "category": "system",
+      "description": "Meta credentials manager. It was already disabled on this headset before Q2I changed anything.",
+      "breaks": "Q2I never changes it.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.environment.prod.nuxd",
+      "label": "Setup Environment",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.environment.prod.theaterhome",
+      "label": "Theater environment",
+      "category": "environment",
+      "description": "An optional Home environment.",
+      "breaks": "This environment can't be selected while disabled. Don't disable the environment you are using.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.federatedcomputing.oculus",
+      "label": "Federated Computing",
+      "category": "telemetry",
+      "description": "Runs Meta's on-device machine learning jobs and uploads the results.",
+      "breaks": "Nothing visible. Meta stops receiving these results.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "disable"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.frameworkpackagestubs",
+      "label": "Framework Stubs",
+      "category": "system",
+      "description": "Placeholder handlers for standard Android intents.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.handseducationmodule",
+      "label": "Hand Tracking Tutorial",
+      "category": "setup",
+      "description": "Tutorial that teaches hand tracking.",
+      "breaks": "The hand tracking tutorial will not open while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.meta.horizonadidservice",
+      "label": "Advertising ID",
+      "category": "promotions",
+      "description": "Provides the advertising ID that apps use for ads.",
+      "breaks": "Apps can no longer read Meta's advertising ID.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "disable"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.hpiassets",
+      "label": "HPI Assets",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.linktabula.viewer",
+      "label": "Link Tabula Viewer",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.pclinkservice.server",
+      "label": "PC Link Service",
+      "category": "link",
+      "description": "Background service used to connect the headset to a PC.",
+      "breaks": "Quest Link or Air Link may not connect while disabled.",
+      "risk": "medium",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.meta.rl.trust.service",
+      "label": "Consent Service",
+      "category": "system",
+      "description": "Stores your privacy consents for Meta services.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.rlds.theme.rlds1_2",
+      "label": "UI Theme",
+      "category": "system",
+      "description": "System UI theme overlay.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.shell.env.vista.calming",
+      "label": "Vista Calming environment",
+      "category": "environment",
+      "description": "An optional Home environment.",
+      "breaks": "This environment can't be selected while disabled. Don't disable the environment you are using.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.shell.env.vista.horror",
+      "label": "Vista Horror environment",
+      "category": "environment",
+      "description": "An optional Home environment.",
+      "breaks": "This environment can't be selected while disabled. Don't disable the environment you are using.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.systemui",
+      "label": "System UI",
+      "category": "system",
+      "description": "Meta's system user interface.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.meta.transport",
+      "label": "Transport Manager",
+      "category": "system",
+      "description": "Message transport used by Meta services.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.microsoft.rdc.androidx",
+      "label": "Windows Remote Desktop",
+      "category": "link",
+      "description": "Microsoft's Windows remote desktop client.",
+      "breaks": "Windows remote desktop will not open while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.MiramarSetupRetail",
+      "label": "Miramar Setup",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.accountscenter",
+      "label": "Accounts Center",
+      "category": "system",
+      "description": "Manage your Meta accounts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.appautomation",
+      "label": "App Automation",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.appsafety",
+      "label": "App Safety",
+      "category": "system",
+      "description": "Checks apps for safety issues.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.assistant",
+      "label": "Voice Assistant",
+      "category": "assistant",
+      "description": "Meta's voice commands and assistant.",
+      "breaks": "Voice commands stop working.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.avatar2",
+      "label": "Avatars",
+      "category": "social",
+      "description": "Meta avatars used by Home and many apps. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.avatareditor",
+      "label": "Avatar Editor",
+      "category": "social",
+      "description": "The app for editing your Meta avatar.",
+      "breaks": "You can't edit your avatar while it is off.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.backuptransportservice",
+      "label": "Backup Transport",
+      "category": "system",
+      "description": "Cloud backup transport.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.bodyapiservice",
+      "label": "Body Tracking",
+      "category": "system",
+      "description": "Body tracking service used by apps.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.browser",
+      "label": "Browser",
+      "category": "media",
+      "description": "Meta's web browser.",
+      "breaks": "The Browser does not run in the background. When disabled, the Browser and web links will not open.",
+      "risk": "medium",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.bugreportservice",
+      "label": "Bug Report Service",
+      "category": "system",
+      "description": "Collects bug reports. Runs as a system process.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.bugreportuploader",
+      "label": "Bug Report Uploader",
+      "category": "telemetry",
+      "description": "Uploads bug reports and diagnostics to Meta.",
+      "breaks": "Bug reports you file from the headset are not sent to Meta.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "disable"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.captionservice",
+      "label": "Captions",
+      "category": "system",
+      "description": "Live captions accessibility feature.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.companion.server",
+      "label": "Companion App Server",
+      "category": "system",
+      "description": "Connects the headset to the Meta Horizon phone app.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.configuration",
+      "label": "OS Configuration",
+      "category": "system",
+      "description": "Receives Meta's OS configuration updates.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.cvp",
+      "label": "XR CVP Plugin",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.deviceauthserver",
+      "label": "Device Authentication",
+      "category": "system",
+      "description": "Authenticates the headset with Meta.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.explore",
+      "label": "Explore",
+      "category": "horizon",
+      "description": "The Explore feed of videos, posts and promoted apps.",
+      "breaks": "The Explore tab in the menu will not open.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "disable"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.externalstorage",
+      "label": "External Storage",
+      "category": "system",
+      "description": "Support for external storage.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.extrapermissions",
+      "label": "Extra Permissions",
+      "category": "system",
+      "description": "Defines Meta-specific permissions.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.firsttimenux",
+      "label": "First-time Setup",
+      "category": "setup",
+      "description": "First-time headset setup.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.fitnesstracker",
+      "label": "Move (Fitness)",
+      "category": "other",
+      "description": "Tracks calories and active time while you play.",
+      "breaks": "Fitness tracking stops while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.guardian",
+      "label": "Guardian",
+      "category": "system",
+      "description": "The Guardian boundary around your play space.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.guardianresources",
+      "label": "Guardian Resources",
+      "category": "system",
+      "description": "Assets used by the Guardian boundary.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.guardiansetup",
+      "label": "Guardian Setup",
+      "category": "system",
+      "description": "Sets up the Guardian boundary.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.guidebook",
+      "label": "Tips and Education",
+      "category": "promotions",
+      "description": "Shows pop-up tips that explain headset features.",
+      "breaks": "Feature tips and some short tutorials stop appearing.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "sleep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.horizon",
+      "label": "Meta Horizon Services",
+      "category": "system",
+      "description": "Meta's core account, entitlement and platform services. Not Horizon Worlds.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.horizonmediaplayer",
+      "label": "Media Player",
+      "category": "media",
+      "description": "Plays local video and audio files.",
+      "breaks": "Local media files may not open in the built-in player while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.hzosgallery",
+      "label": "Gallery",
+      "category": "media",
+      "description": "Shows your screenshots and recordings.",
+      "breaks": "The Gallery will not open while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.identitymanagement.service",
+      "label": "Identity Management",
+      "category": "system",
+      "description": "Handles login and account identity.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.integrity",
+      "label": "Integrity Service",
+      "category": "system",
+      "description": "Abuse reporting and app integrity checks.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.labservice",
+      "label": "Lab Service",
+      "category": "system",
+      "description": "System service. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.linefrequencyservice",
+      "label": "Line Frequency",
+      "category": "system",
+      "description": "Adjusts cameras for your local power line frequency.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.magicislandcastingservice",
+      "label": "Casting",
+      "category": "link",
+      "description": "Casts the headset view to a phone, TV or computer.",
+      "breaks": "Casting will not work while disabled.",
+      "risk": "high",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.maintenanceboot",
+      "label": "Maintenance Boot",
+      "category": "system",
+      "description": "Recovery and maintenance boot support.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.metacam",
+      "label": "Capture and Casting",
+      "category": "media",
+      "description": "Screenshots, video capture and casting.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.micservice",
+      "label": "Microphone Service",
+      "category": "system",
+      "description": "Microphone access and mute.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.mobile_mrc_setup",
+      "label": "Mixed Reality Capture Setup",
+      "category": "setup",
+      "description": "Calibration tool for mixed reality capture.",
+      "breaks": "The mixed reality capture setup tool will not open while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.mrds",
+      "label": "MRDS",
+      "category": "other",
+      "description": "Meta system component. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.notification_proxy",
+      "label": "Notification Proxy",
+      "category": "system",
+      "description": "Delivers notifications to the headset UI.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.nux.ota",
+      "label": "Post-update Setup",
+      "category": "setup",
+      "description": "Runs setup steps after an OS update.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.ocms",
+      "label": "App Manager",
+      "category": "system",
+      "description": "Installs, updates and lists apps, and runs cloud backup.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.oemconfig",
+      "label": "OEM Config",
+      "category": "system",
+      "description": "Device management configuration.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.os.chargecontrol",
+      "label": "Charge Control",
+      "category": "system",
+      "description": "Controls battery charging.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.os.clearactivity",
+      "label": "Clear Activity",
+      "category": "system",
+      "description": "System helper screen.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.os.cm",
+      "label": "Headset System Service",
+      "category": "system",
+      "description": "Core headset service. Not fully understood; kept on to be safe.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.os.voidactivity",
+      "label": "Void Activity",
+      "category": "system",
+      "description": "System helper screen.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.os.vrlockscreen",
+      "label": "Lock Screen",
+      "category": "system",
+      "description": "The headset lock screen.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.os.vrresolver",
+      "label": "VR App Chooser",
+      "category": "system",
+      "description": "Lets you pick which app opens a link or file.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.os.vrusb",
+      "label": "USB Service",
+      "category": "system",
+      "description": "Handles USB connections, including file transfer and USB Link prompts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.ovrmonitormetricsservice",
+      "label": "OVR Metrics Tool",
+      "category": "other",
+      "description": "Developer tool that shows performance stats as an overlay.",
+      "breaks": "The performance overlay is unavailable while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.panelapp.calendar",
+      "label": "Calendar",
+      "category": "media",
+      "description": "Calendar panel.",
+      "breaks": "The Calendar panel will not open while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.panelapp.devicepairing",
+      "label": "Device Pairing",
+      "category": "system",
+      "description": "Pairs accessories and devices.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.panelapp.kiosk",
+      "label": "Kiosk Home",
+      "category": "system",
+      "description": "Home screen for kiosk and shared mode.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.panelapp.library",
+      "label": "Library Panel",
+      "category": "system",
+      "description": "The app Library panel.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.panelapp.settings",
+      "label": "Settings Panel",
+      "category": "system",
+      "description": "The headset Settings and Quick Settings panels.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.permissioncontroller.rro",
+      "label": "Permission UI Overlay",
+      "category": "system",
+      "description": "Permission dialog overlay.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.presence",
+      "label": "Presence Service",
+      "category": "social",
+      "description": "Online status, invites and calls. Runs in a core system module.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.preshutdowntaskservice",
+      "label": "Pre-shutdown Tasks",
+      "category": "system",
+      "description": "Runs tasks before the headset shuts down.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.q4b.mdm",
+      "label": "Quest for Business MDM",
+      "category": "system",
+      "description": "Business device management.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.q4bservice",
+      "label": "Quest for Business",
+      "category": "system",
+      "description": "Business and shared-mode device management.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.quickpromotionservice",
+      "label": "Quick Promotions",
+      "category": "promotions",
+      "description": "Shows Meta promotions and nudges in the menu and notifications.",
+      "breaks": "Meta promotional banners and nudges stop appearing.",
+      "risk": "safe",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "disable",
+        "balanced": "disable"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.remotedesktop",
+      "label": "Remote Desktop",
+      "category": "link",
+      "description": "Shows your PC desktop in the headset over the network.",
+      "breaks": "Remote Desktop will not connect while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.settings.rro",
+      "label": "Settings Overlay",
+      "category": "system",
+      "description": "Settings resource overlay.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.socialplatform",
+      "label": "People and Chats",
+      "category": "social",
+      "description": "Friends list, chats, parties and invites.",
+      "breaks": "Social features stop updating in the background. When disabled, the People panel and chats will not open.",
+      "risk": "medium",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.store",
+      "label": "Meta Store",
+      "category": "store",
+      "description": "The Meta Store for buying and downloading apps.",
+      "breaks": "The Store does not run in the background. When disabled, the Store will not open.",
+      "risk": "medium",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.systemactivities",
+      "label": "System Activities",
+      "category": "system",
+      "description": "Core system screens of the VR runtime.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.systemdriver",
+      "label": "VR Runtime",
+      "category": "system",
+      "description": "The VR runtime, tracking and display driver.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.systemintelligence",
+      "label": "Speech and Depth Services",
+      "category": "system",
+      "description": "On-device speech recognition, text to speech and depth estimation.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.systemutilities",
+      "label": "Files and Document Viewer",
+      "category": "media",
+      "description": "The Files app, document previews and default app settings.",
+      "breaks": "Files and document previews may not open. Some apps' file pickers may not work.",
+      "risk": "medium",
+      "protected": false,
+      "allowed": [
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.systemux",
+      "label": "System UX",
+      "category": "system",
+      "description": "Home, Library, notifications, dialogs and the lock screen passcode.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.tv",
+      "label": "Meta Quest TV",
+      "category": "media",
+      "description": "Meta's video app for 2D, 3D and 360 videos.",
+      "breaks": "The TV app will not open while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.updater",
+      "label": "System Updater",
+      "category": "system",
+      "description": "Downloads and installs Horizon OS updates.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.userserver2",
+      "label": "User Manager",
+      "category": "system",
+      "description": "Manages the headset's user accounts.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.vralertservice",
+      "label": "VR Alerts",
+      "category": "system",
+      "description": "Shows system alerts in VR.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.vrprivacycheckup",
+      "label": "Privacy Checkup",
+      "category": "other",
+      "description": "Guided review of your privacy settings.",
+      "breaks": "Privacy Checkup will not open while disabled.",
+      "risk": "low",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "sleep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.oculus.vrshell",
+      "label": "VR Shell",
+      "category": "system",
+      "description": "Draws Home, the menu bar and system panels.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.websafety",
+      "label": "Web Safety",
+      "category": "system",
+      "description": "Web safety checks.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "com.oculus.xrstreamingclient",
+      "label": "Link Streaming Client",
+      "category": "link",
+      "description": "Streams PC VR to the headset. Exact role not fully confirmed.",
+      "breaks": "Quest Link or Air Link may not work while disabled.",
+      "risk": "medium",
+      "protected": false,
+      "allowed": [
+        "disable",
+        "sleep"
+      ],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": true
+    },
+    {
+      "id": "com.qualcomm.timeservice",
+      "label": "Time Service",
+      "category": "system",
+      "description": "Keeps the system clock correct.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "horizon.platform.providers",
+      "label": "Horizon Platform Providers",
+      "category": "system",
+      "description": "Achievements, entitlement checks and other platform features used by games.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "horizon.platform.service",
+      "label": "Horizon Platform Service",
+      "category": "system",
+      "description": "Platform services used by apps and games.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "high",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "horizonos.openxr.runtimebroker",
+      "label": "OpenXR Runtime Broker",
+      "category": "system",
+      "description": "Connects OpenXR apps to the VR runtime.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "horizonos.platform",
+      "label": "Horizon OS Platform",
+      "category": "system",
+      "description": "Core Horizon OS platform resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "horizonos.rdk",
+      "label": "Horizon OS RDK",
+      "category": "system",
+      "description": "Horizon OS runtime library.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "horizonos.supplement.meta.ndk.libraryapk",
+      "label": "Meta NDK Library",
+      "category": "system",
+      "description": "Native libraries apps load at runtime.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    },
+    {
+      "id": "oculus.platform",
+      "label": "Oculus Platform",
+      "category": "system",
+      "description": "Core Oculus OS platform resources.",
+      "breaks": "Q2I never turns this off.",
+      "risk": "critical",
+      "protected": true,
+      "allowed": [],
+      "profiles": {
+        "minimal": "keep",
+        "balanced": "keep"
+      },
+      "reenableOnDemand": false
+    }
+  ]
+}

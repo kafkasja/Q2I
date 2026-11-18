@@ -13,7 +13,15 @@ Tested on a retail Quest 2 on 2026-11-17. Every change was reverted afterwards.
 | Disabling `com.oculus.updater` | Blocked (protected package) | Update control needs another route (section 3.4) |
 | `setprop debug.oculus.*`, `settings put` | Works from the shell; properties reset on reboot | Performance profiles are feasible; they must be re-applied after boot |
 | Third-party HOME app | **Blocked.** Meta filters third-party HOME activities; the HOME role is locked to `com.oculus.systemux` | Q2I cannot replace Horizon Home; it runs on top of it (section 3.1) |
-| Device owner (`dpm set-device-owner`) | Not tested yet (headset was locked); 6 Meta accounts on the device may block it | Open question |
+| Device owner (`dpm set-device-owner`) | **Refused:** "there are already some accounts on the device" (tested 2026-11-18) | Update control uses Route B (DNS block) |
+| Boot auto-start | A `BOOT_COMPLETED` receiver ran at about 37 s of uptime (after the PIN unlock) and launched the app (tested 2026-11-18) | Shell mode auto-start works |
+| Deep sleep (`am set-standby-bucket <pkg> restricted` + `RUN_ANY_IN_BACKGROUND ignore`) | Works from the shell; fully reversible (tested 2026-11-18) | A softer option than disabling: the app still opens on demand but can't run in the background |
+| Usage access (`GET_USAGE_STATS` appop) | An app granted it can read app-switch events and usage stats (tested 2026-11-18) | Enables the watcher and "you never use this app" insights |
+| Wireless debugging (Android 11+ pairing) | Setting `adb_wifi_enabled=1` opens an "Allow wireless debugging on this network?" prompt. Until the user accepts, the setting flips back to 0. `persist.adb.tcp.port` can't be set | After the user accepted "always allow on this network", `adb_wifi_enabled=1` stuck and adbd opened a TLS port (advertised over mDNS as `_adb-tls-connect._tcp`). That port accepts any already-authorized key without a pairing code. **Reboot test passed (2026-11-18):** a boot receiver with `WRITE_SECURE_SETTINGS` set `adb_wifi_enabled=1` at about 37 s of uptime, no prompt appeared, and an ADB client connected over TLS at about 45 s. The first acceptance did not survive a reboot. The second did, once the user had approved the network again | **No PC needed after the first setup.** Q2I re-opens its own shell access on every boot |
+| ADB over TCP after `adb tcpip 5555` | adbd listens on all interfaces, including localhost, until the next reboot | Q2I's bridge connects to localhost:5555 (section 3.2) |
+| Watcher relaunch after an immersive app exits | Works: Horizon Home resumed, and the spike was back in front about 0.5 s later (tested 2026-11-18) | Shell mode is viable; a short flash of Home is unavoidable |
+| Horizon Home while a 2D app is open | `vrshell` HomeActivity stays resumed next to 2D panel apps | The watcher only needs to act when an immersive app exits |
+| VR app launch while an OS dialog is open | Blocked ("a Reprojected OS dialog is currently showing") | The launcher must surface this instead of silently failing |
 | Root | Not available on retail Quest 2 | No changes to the boot logo, Meta menu, Guardian or the compositor |
 
 ## 2. What the user experiences
@@ -44,12 +52,13 @@ Tested on a retail Quest 2 on 2026-11-17. Every change was reverted afterwards.
   - The boot logo, the lock screen, Guardian and system prompts stay Meta's.
   - Horizon Home briefly appears before Q2I opens.
 
-### 3.2 Privileged bridge (shell access without a PC)
-- At setup, the PC grants `WRITE_SECURE_SETTINGS`.
-- Q2I can then switch on wireless debugging itself, pair with the headset's own `adbd` over localhost, and run shell commands. This uses an embedded ADB client library such as libadb-android.
-- This is what lets Q2I disable packages, set performance properties and stop processes at any time, including after a reboot.
-- Fallback: support Shizuku if the self-pairing route fails on a given OS build.
-- **To verify first.** Whether Horizon OS keeps wireless debugging available and whether localhost pairing works.
+### 3.2 Privileged bridge (shell access on the headset)
+- At setup, the PC runs `adb tcpip 5555`. adbd then listens on localhost:5555 until the next reboot.
+- Q2I connects to localhost:5555 with an embedded ADB client (dadb). The user accepts a one-time "Allow USB debugging?" prompt for Q2I's key. Q2I can then disable packages, put apps into deep sleep, set performance properties and stop processes.
+- After a reboot, Q2I turns wireless debugging back on itself (`adb_wifi_enabled=1`, using `WRITE_SECURE_SETTINGS` from setup). It finds the TLS port over mDNS and connects with the same key. The key is already authorized, so no pairing code is needed. This needs the user to have accepted "always allow wireless debugging on this network" once. On a new Wi-Fi network, the prompt appears again.
+- Fallback when that fails (new network, prompt dismissed): `q2i-setup --reconnect-only` from a PC.
+- Without the bridge, Q2I still works read-only: disabled packages and deep-sleep buckets survive reboots. Only `debug.oculus.*` performance properties are lost, and Q2I tells the user plainly.
+- Verified 2026-11-18: after a reboot the TLS route reconnected with no PC and no prompt. Over the TLS link, `tcpip:5555` can be re-enabled as well.
 
 ### 3.3 Debloat engine
 - A package catalog (JSON, versioned by OS build). For each package:
@@ -65,7 +74,7 @@ Tested on a retail Quest 2 on 2026-11-17. Every change was reverted afterwards.
 - Protected list, which can never be disabled: `vrshell`, `systemux`, `systemdriver`, `guardian*`, `vrruntimeservice`, the input, tracking and permission services, plus anything the catalog marks `protected`. Packages missing from the catalog are blocked by default.
 
 ### 3.4 Update control
-- **Route A:** Q2I as device owner, applying Android's `SystemUpdatePolicy` (postpone/freeze). "Update now" clears the policy. This only works if `set-device-owner` succeeds despite the Meta accounts on the device and Meta's updater honours the policy. **To test.**
+- **Route A (ruled out 2026-11-18: device owner is refused while accounts exist):** Q2I as device owner, applying Android's `SystemUpdatePolicy` (postpone/freeze). "Update now" clears the policy. This only works if `set-device-owner` succeeds despite the Meta accounts on the device and Meta's updater honours the policy. **To test.**
 - **Route B (fallback):** block the update download servers with a local DNS filter (VpnService) while updates are paused. "Update now" lifts the block.
 - Updates are paused by default, and Q2I shows a notice when an update is available.
 
@@ -113,6 +122,17 @@ A built-in file manager modelled on KFM, the user's existing file manager for mo
 - A full action log, exportable for bug reports.
 - A PC rescue script (`q2i-restore`) that re-enables every package, clears Q2I's update policy and device-owner status, and uninstalls Q2I, without needing the headset's UI.
 - A factory reset always fully reverts everything Q2I does.
+
+### 3.10 Overview page ("what Q2I did for you")
+The first screen of the control panel. Clean and readable at a glance:
+- **Status header:** bridge connected, active profile, the number of disabled apps and apps in deep sleep, storage that could be freed, and Meta background processes now versus stock (27).
+- **Suggestions:** cards with one-tap actions. For example:
+  - "You haven't opened X in 45 days. It uses 3.2 GB." Uninstall.
+  - "X runs in the background but you never open it." Put it to deep sleep.
+  - "Meta switched Y back on after the update." Re-apply.
+  - "Catalog verified on v209, you're on v210."
+- **Recent changes** in plain language with Undo, for example "Put Horizon Worlds into deep sleep · 2 min ago · Undo".
+- Built from the action log, the usage stats (`GET_USAGE_STATS`), storage stats and the drift check, by a deterministic, unit-tested insights engine in `core`.
 
 ## 4. Technology
 
