@@ -698,9 +698,10 @@ Internet filter (Settings > Internet):
 - **Bluetooth off:** `cmd bluetooth_manager disable` leaves both Touch controllers connected (own link).
 - **Recording quality:** Sharp sets width/height/bitrate (read back). Recordings can't be started over adb
   (`horizonos.appactions.START_RECORDING` needs a result messenger), so the clip check needs the user.
+  A real recording made by hand with Sharp set (4.5 s, `/sdcard/Oculus/VideoShots/com.oculus.vrshell-...mp4`) is
+  1920x1080 at about 30 fps (133 video frames), so the capture props take effect without a restart.
 - **Saved games:** the backup listing (`find ... -exec stat -c '%s|%n' {} +`) and free-space read (`stat -f`) work on
   v210. A file the shell writes into `Android/data/<pkg>` gets the game's own uid (10007:1015 for SUPERHOT, same as
   its files), so restored saves stay readable by the game. Full uninstall-and-restore not run (needs an app to remove).
 - **PC restore dry-run:** reads dns.json and power.json, plans only expected steps.
-- **Open:** a real recording at Sharp; a real Store download; the sleep guard cycle (needs the headset unlocked so Q2I
-  can run); Wi-Fi off while asleep (drops adb over Wi-Fi, test over USB).
+- **Open:** a real Store download; Wi-Fi off while asleep (drops adb over Wi-Fi, test over USB).
