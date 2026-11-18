@@ -116,6 +116,7 @@ fun ProfilesScreen(state: UiState, vm: MainViewModel) {
             Box(Modifier.weight(1f).fillMaxHeight().focusGroup()) {
                 when {
                     editingProfile != null -> CustomEditor(editingProfile, state, vm) { editing = null; vm.previewProfile(editingProfile) }
+                    plan == null && state.applying != null -> ApplyingPanel(state.applying)
                     plan == null -> EmptyState(
                         "Choose a profile on the left",
                         "You'll see every app it would change, with what stops working. Untick anything you want to leave alone, then apply.",

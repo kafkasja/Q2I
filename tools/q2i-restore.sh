@@ -9,6 +9,8 @@
 #     put to sleep.
 #   * neither: re-enables the catalog's packages that are disabled (except ones that were
 #     already disabled on a stock headset), after asking.
+#   * optimizations.json (if present): puts Meta's App Manager back on the battery-saver
+#     exemption list if Q2I took it off (experimental "let the headset sleep").
 # Never reboots the headset and never touches packages that the snapshot, applied.json or
 # the catalog don't mention.
 #
@@ -21,8 +23,9 @@ Usage: q2i-restore.sh [options]
   --dry-run           print the commands instead of running them
   --uninstall         also uninstall Q2I after restoring
   --yes               don't ask for confirmation
-  --state-from <dir>  use snapshot.json / applied.json saved earlier (every run saves a
-                      copy and prints where) instead of reading them from the headset
+  --state-from <dir>  use snapshot.json / applied.json / optimizations.json saved earlier
+                      (every run saves a copy and prints where) instead of reading them
+                      from the headset
   --address <ip[:port]>
                       connect over Wi-Fi instead of USB
   --serial <serial>   adb serial of the headset when several devices are connected
@@ -76,21 +79,25 @@ init_adb "$ADB_PATH"
 select_quest "$ADDRESS" "$SERIAL"
 
 # ---- state files
-SNAPSHOT=""; APPLIED=""
+SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""
 if [ -n "$STATE_FROM" ]; then
     step "Reading saved state from $STATE_FROM"
     [ -d "$STATE_FROM" ] || die "Folder not found: $STATE_FROM"
-    for name in snapshot.json applied.json; do
+    for name in snapshot.json applied.json optimizations.json; do
         if [ ! -f "$STATE_FROM/$name" ]; then info "$name not found"; continue; fi
         require_json_tool
         if ! json_query takenAt "$STATE_FROM/$name" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
         ok "$name"
-        if [ "$name" = snapshot.json ]; then SNAPSHOT="$STATE_FROM/$name"; else APPLIED="$STATE_FROM/$name"; fi
+        case "$name" in
+            snapshot.json) SNAPSHOT="$STATE_FROM/$name" ;;
+            applied.json) APPLIED="$STATE_FROM/$name" ;;
+            optimizations.json) OPTIMIZATIONS="$STATE_FROM/$name" ;;
+        esac
     done
 else
     step "Reading Q2I's state from the headset"
     COPY_DIR="${TMPDIR:-/tmp}/q2i-restore-$(date +%Y%m%d-%H%M%S)"
-    for name in snapshot.json applied.json; do
+    for name in snapshot.json applied.json optimizations.json; do
         if ! adb_shell 30 "ls $STATE_DIR/$name"; then info "$name not found"; continue; fi
         mkdir -p "$COPY_DIR"
         local_file="$COPY_DIR/$name"
@@ -101,7 +108,11 @@ else
         require_json_tool
         if ! json_query takenAt "$local_file" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
         ok "$name (copy saved to $local_file)"
-        if [ "$name" = snapshot.json ]; then SNAPSHOT=$local_file; else APPLIED=$local_file; fi
+        case "$name" in
+            snapshot.json) SNAPSHOT=$local_file ;;
+            applied.json) APPLIED=$local_file ;;
+            optimizations.json) OPTIMIZATIONS=$local_file ;;
+        esac
     done
 fi
 
@@ -226,6 +237,29 @@ else
     done <"$W/ids.txt"
 fi
 
+# ---- optimizations.json: settings outside packages
+# Records are history, newest last; only the latest record of each id counts. Unknown ids
+# (a newer Q2I) are ignored.
+AUTO_SLEEP_NOTE=""
+if [ -n "$OPTIMIZATIONS" ]; then
+    json_query optimizations "$OPTIMIZATIONS" | awk -F'\t' '{ last[$1] = $0 } END { for (k in last) print last[k] }' >"$W/opt.tsv"
+    while IFS="$(printf '\t')" read -r id status before; do
+        case "$id" in
+            doze_allowlist_ocms)
+                # Fixed package and command: nothing from the file reaches the shell.
+                [ "$status" = applied ] && add_action com.oculus.ocms "battery saver: exempt again" "cmd deviceidle sys-whitelist +com.oculus.ocms" ;;
+            auto_sleep)
+                case "$before" in ''|*[!0-9]*) continue ;; esac
+                [ "${#before}" -le 10 ] || continue
+                [ "$status" = reverted ] && continue
+                min=$(( (before + 30000) / 60000 ))
+                if [ "$min" -ge 60 ] && [ $((min % 60)) -eq 0 ]; then was="$((min / 60)) hour"; [ "$min" -eq 60 ] || was="${was}s"
+                else was="$min minute"; [ "$min" -eq 1 ] || was="${was}s"; fi
+                AUTO_SLEEP_NOTE="Auto sleep was $was before; set it back in Settings > System > Power if you want." ;;
+        esac
+    done <"$W/opt.tsv"
+fi
+
 # ---- plan
 step "Plan ($MODE)"
 COUNT=$(awk 'END { print NR }' "$PLAN")
@@ -238,6 +272,7 @@ if [ -n "$APPLIED" ]; then
     PROPS=$(json_query props "$APPLIED" | awk 'NF' | paste -sd, - | sed 's/,/, /g')
     [ -n "$PROPS" ] && info "Performance properties set by Q2I ($PROPS) reset at the next headset restart."
 fi
+[ -n "$AUTO_SLEEP_NOTE" ] && info "$AUTO_SLEEP_NOTE"
 [ "$UNINSTALL" = 1 ] && info "Then uninstall $PKG."
 
 if { [ "$COUNT" -gt 0 ] || [ "$UNINSTALL" = 1 ]; } && [ "$Q2I_DRY_RUN" != 1 ] && [ "$YES" != 1 ]; then

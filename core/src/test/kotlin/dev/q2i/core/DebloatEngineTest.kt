@@ -181,6 +181,25 @@ class DebloatEngineTest {
         assertTrue(shell.commands.isEmpty())
     }
 
+    @Test fun applyReportsProgressBeforeEachStep() = runBlocking {
+        val plan = engine.planProfile(Profile.MINIMAL, installed)
+        val seen = mutableListOf<Pair<Int, Int>>()
+        val commandsAtStep = mutableListOf<Int>()
+        shell.failOn += "pm disable-user --user 0 com.oculus.store"
+        val r = engine.apply(plan, LogBy.profile) { step, total ->
+            seen += step to total
+            commandsAtStep += shell.commands.count { it.startsWith("pm disable-user") || it.startsWith("am set-") }
+        }
+        assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), seen)
+        // Reported before the step runs, and a failed step doesn't stop the count.
+        assertEquals(0, commandsAtStep.first())
+        assertEquals(3, r.steps.size)
+        // An empty plan reports nothing.
+        val none = mutableListOf<Int>()
+        engine.apply(Plan(emptyList()), LogBy.user) { step, _ -> none += step }
+        assertTrue(none.isEmpty())
+    }
+
     @Test fun failedStepIsReportedAndNotRecorded() = runBlocking {
         shell.failOn += "pm disable-user --user 0 com.oculus.explore"
         val r = engine.apply(engine.planProfile(Profile.BALANCED, installed), LogBy.profile)

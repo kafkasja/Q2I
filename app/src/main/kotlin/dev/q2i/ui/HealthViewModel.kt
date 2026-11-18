@@ -529,7 +529,7 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Top optimizations for the Overview. */
-    fun topCards(): List<OptimizationCard> = c.optimizer.top(_state.value.cards, 3)
+    fun topCards(cards: List<OptimizationCard> = _state.value.cards): List<OptimizationCard> = c.optimizer.top(cards, 3)
 
     fun exportReport() {
         val snap = last?.snapshot

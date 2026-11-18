@@ -133,6 +133,7 @@ class OptimizationEngineTest {
         assertTrue("am set-standby-bucket com.oculus.explore restricted" in fake.commands)
         assertEquals(listOf("com.oculus.explore"), health.readOptimizations().current(OptId.SLEEP_BACKGROUND)?.packages)
         assertEquals(listOf("com.oculus.explore"), store.readApplied().sleeping)
+        assertEquals(Override.SLEEP, store.readOverrides()["com.oculus.explore"])
         assertEquals(OptStatus.APPLIED, cards().of(OptId.SLEEP_BACKGROUND).status.let { if (it == OptStatus.MEASURING) OptStatus.APPLIED else it })
 
         val undo = engine.undoSleepBackground()
@@ -140,6 +141,15 @@ class OptimizationEngineTest {
         assertEquals(RecordStatus.REVERTED, health.readOptimizations().current(OptId.SLEEP_BACKGROUND)?.status)
         assertEquals(Buckets.RARE, fake.state["com.oculus.explore"]?.bucket)
         assertTrue(store.readApplied().sleeping.isEmpty())
+        // Undoing an optimization returns the app to its profile; it does not become "keep on".
+        assertNull(store.readOverrides()["com.oculus.explore"])
+    }
+
+    @Test fun undoSleepKeepsOtherChoices() = runBlocking {
+        assertNull(debloat.setOverride("com.oculus.store", Override.KEEP_ON))
+        assertTrue(engine.sleepBackground(listOf("com.oculus.explore"), emptySet(), Baseline()).ok)
+        assertTrue(engine.undoSleepBackground().ok)
+        assertEquals(mapOf("com.oculus.store" to Override.KEEP_ON), store.readOverrides())
     }
 
     @Test fun protectedPackageSendsNothing() = runBlocking {

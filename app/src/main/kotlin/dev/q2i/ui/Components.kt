@@ -38,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -440,6 +441,23 @@ fun LoadingState(text: String, modifier: Modifier = Modifier) {
     ) {
         CircularProgressIndicator(Modifier.size(22.dp), color = Q2IColors.action, strokeWidth = 2.5.dp)
         Text(text, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
+    }
+}
+
+/** A profile being applied: "Applying 7 of 23…" with a bar. */
+@Composable
+fun ApplyingPanel(p: ApplyProgress, modifier: Modifier = Modifier) {
+    Panel(modifier, accent = Q2IColors.action) {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Text("Applying ${p.title}", style = MaterialTheme.typography.titleMedium)
+            Text(p.text, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
+            LinearProgressIndicator(
+                progress = { p.fraction },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = Q2IColors.action,
+                trackColor = Q2IColors.outline,
+            )
+        }
     }
 }
 

@@ -24,12 +24,15 @@ data class Skip(val pkg: String, val label: String, val reason: String)
  * A dry-run: nothing happens until it is passed to [DebloatEngine.apply]. When
  * [recordOverrides] is set, each successful step is remembered as the user's own choice for
  * that package (see [Override]), so profiles and drift checks leave it as the user set it.
+ * When [followProfileAfter] is set (undoing an optimization), each successful step removes the
+ * package's override instead, so it follows the profile again as it did before.
  */
 data class Plan(
     val changes: List<Change>,
     val skipped: List<Skip> = emptyList(),
     val profile: ProfileDef? = null,
     val recordOverrides: Boolean = false,
+    val followProfileAfter: Boolean = false,
 ) {
     val isEmpty: Boolean get() = changes.isEmpty()
 
@@ -255,7 +258,11 @@ class DebloatEngine(
 
     // ---- Applying ----
 
-    suspend fun apply(plan: Plan, by: LogBy): ApplyResult {
+    /**
+     * Runs [plan] step by step. [progress] is called before each step with (1-based step number, total),
+     * so a screen can show "Applying 7 of 23…".
+     */
+    suspend fun apply(plan: Plan, by: LogBy, progress: (step: Int, total: Int) -> Unit = { _, _ -> }): ApplyResult {
         if (plan.isEmpty) return ApplyResult(emptyList())
         try {
             ensureSnapshot(plan.changes.map { it.pkg }.toSet())
@@ -265,16 +272,19 @@ class DebloatEngine(
         }
         val snapshot = store.readSnapshot()
         // A profile or drift plan can be older than the user's latest choice for an app; it must never undo that choice.
-        val overrides = if (plan.recordOverrides) emptyMap() else store.readOverrides()
-        val steps = plan.changes.map { c ->
+        val overrides = if (plan.recordOverrides || plan.followProfileAfter) emptyMap() else store.readOverrides()
+        val total = plan.changes.size
+        val steps = plan.changes.mapIndexed { i, c ->
+            progress(i + 1, total)
             if (contradicts(overrides[c.pkg], c.kind)) {
                 log(LogKind.info, c.pkg, STALE_PLAN, by, true)
-                return@map StepResult(c, false, STALE_PLAN)
+                return@mapIndexed StepResult(c, false, STALE_PLAN)
             }
             val refusal = refusal(c)
             val result = if (refusal != null) StepResult(c, false, refusal) else execute(c, snapshot?.packages?.get(c.pkg), by)
             log(c.kind.logKind, c.pkg, if (result.ok) c.reason else result.message, by, result.ok)
-            if (result.ok && plan.recordOverrides) recordChoice(c)
+            if (result.ok && plan.followProfileAfter) followProfile(c.pkg)
+            else if (result.ok && plan.recordOverrides) recordChoice(c)
             result
         }
         if (plan.profile != null) store.updateApplied { it.copy(profile = plan.profile.id) }
@@ -297,6 +307,10 @@ class DebloatEngine(
             ChangeKind.DISABLE -> Override.OFF
         }
         if (Policy.overrideRefusal(c.pkg, o, catalog, isUserApp(c.pkg)) == null) store.updateOverrides { it + (c.pkg to o) }
+    }
+
+    private fun followProfile(pkg: String) {
+        if (store.readOverrides().containsKey(pkg)) store.updateOverrides { it - pkg }
     }
 
     private suspend fun execute(c: Change, original: PackageState?, by: LogBy): StepResult {

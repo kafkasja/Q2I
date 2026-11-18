@@ -155,6 +155,9 @@ class MainActivity : ComponentActivity() {
                                         openProfiles = { tab = Tab.PROFILES },
                                         openUnusedApps = { appsFilter = AppFilter.UNUSED; appsSort = AppSort.SIZE; tab = Tab.APPS },
                                         openActivity = { tab = Tab.ACTIVITY },
+                                        health = health,
+                                        healthVm = healthVm,
+                                        openHealth = { tab = Tab.HEALTH },
                                     )
                                     Tab.HEALTH -> HealthScreen(
                                         healthVm, health, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),

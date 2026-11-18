@@ -1,0 +1,63 @@
+# Building Q2I
+
+## Requirements
+
+- JDK 17 or newer. Android Studio's bundled JDK works:
+  `export JAVA_HOME="C:/Program Files/Android/Android Studio/jbr"` (Git Bash) or
+  `$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'` (PowerShell).
+- Android SDK with platform 36. Its path goes in `local.properties` as `sdk.dir=...`
+  (Android Studio writes this file for you).
+
+## Build and test
+
+```
+./gradlew :core:test :app:testDebugUnitTest      # unit tests
+./gradlew :app:assembleDebug                     # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:assembleRelease                   # app/build/outputs/apk/release/
+```
+
+Use release builds for everyday use. A debug build is debuggable, so anyone with USB access
+to the headset can read Q2I's connection key from it.
+
+## Release signing
+
+Without signing settings, `assembleRelease` builds `app-release-unsigned.apk`, which can't be
+installed. With them it builds a signed `app-release.apk`, which `tools/q2i-setup` installs.
+
+Q2I reads four values, from environment variables first and then from `local.properties`:
+
+| Environment variable    | `local.properties` key  | Value                                   |
+|-------------------------|-------------------------|-----------------------------------------|
+| `Q2I_KEYSTORE`          | `q2i.keystore`          | Path to the keystore (relative paths start at the repository root) |
+| `Q2I_KEYSTORE_PASSWORD` | `q2i.keystore.password` | Keystore password                       |
+| `Q2I_KEY_ALIAS`         | `q2i.key.alias`         | Key alias                               |
+| `Q2I_KEY_PASSWORD`      | `q2i.key.password`      | Key password                            |
+
+If the keystore is set but another value is missing, or the file doesn't exist, the build stops
+with a message saying what is missing.
+
+Create a keystore once and keep it (and a backup) outside the repository:
+
+```
+keytool -genkeypair -keystore ~/keys/q2i-release.jks -alias q2i -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then, for example in `local.properties`:
+
+```
+q2i.keystore=C:/Users/you/keys/q2i-release.jks
+q2i.keystore.password=...
+q2i.key.alias=q2i
+q2i.key.password=...
+```
+
+Never commit a keystore or its passwords. `local.properties`, `*.jks` and `*.keystore` are in
+`.gitignore`. Every update must be signed with the same key: Android refuses to install an
+update signed with a different key (run `tools/q2i-restore -Uninstall` first in that case,
+which also removes Q2I's settings).
+
+## Install on the headset
+
+First time, with the headset on USB: `tools/q2i-setup.ps1` (Windows) or `tools/q2i-setup.sh`.
+It installs the newest APK it finds (release first), grants Q2I's permissions and switches on
+the bridge. For a quick reinstall of a build: `adb install -r <apk>`.

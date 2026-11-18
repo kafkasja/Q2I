@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import dev.q2i.core.ActionKind
 import dev.q2i.core.AppState
 import dev.q2i.core.Insight
 import dev.q2i.core.LogEntry
+import dev.q2i.core.STOCK_ACTIVE_META_PROCESSES
 import dev.q2i.core.Severity
 import dev.q2i.core.describe
 import dev.q2i.core.formatBytes
@@ -48,6 +50,7 @@ import dev.q2i.core.relativeTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.util.Locale
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 
@@ -62,8 +65,15 @@ fun OverviewScreen(
     openProfiles: () -> Unit,
     openUnusedApps: () -> Unit,
     openActivity: () -> Unit,
+    health: HealthUiState,
+    healthVm: HealthViewModel,
+    openHealth: () -> Unit,
 ) {
     val prefs = LocalUiPrefs.current
+    // Battery facts and the top optimizations come from the Health data (cached for 2 minutes).
+    LaunchedEffect(Unit) { healthVm.refresh() }
+    val topCards = remember(health.cards) { healthVm.topCards(health.cards) }
+    val reconnect: () -> Unit = { vm.reconnect(enableWireless = true) }
     val storage by produceState<Storage?>(null, state.data.loadedAt) {
         value = withContext(Dispatchers.IO) {
             runCatching { StatFs(Environment.getDataDirectory().path).let { Storage(it.availableBytes, it.totalBytes) } }.getOrNull()
@@ -75,9 +85,10 @@ fun OverviewScreen(
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         item {
             ScreenTitle("Overview", "What Q2I did for you, and what it suggests next") {
-                if (state.busy != null) {
+                val busy = state.busy ?: health.busy
+                if (busy != null) {
                     CircularProgressIndicator(Modifier.size(24.dp), color = Q2IColors.action, strokeWidth = 3.dp)
-                    Text(state.busy, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+                    Text(busy, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
                 }
                 ConnectionChip(state.bridge)
                 IconButton(onClick = { vm.reconnect(enableWireless = false) }, modifier = Modifier.size(TouchTarget)) {
@@ -93,7 +104,8 @@ fun OverviewScreen(
                 )
             }
         }
-        item { Hero(state, storage, openProfiles) }
+        state.applying?.let { p -> item { ApplyingPanel(p) } }
+        item { Hero(state, health, storage, openProfiles, openHealth) }
 
         item { SectionHeader("Suggestions", modifier = Modifier.padding(top = Space.l)) }
         when {
@@ -102,6 +114,17 @@ fun OverviewScreen(
                 EmptyState("Nothing to suggest", "Your headset looks tidy. Q2I checks again every time you open it.", Icons.Filled.CheckCircle)
             }
             else -> items(groups, key = { it.key }) { g -> SuggestionGroup(g, state, vm, uninstall, openUnusedApps) }
+        }
+
+        if (topCards.isNotEmpty()) {
+            item {
+                SectionHeader("Top optimizations", "Measured on your headset. Every change can be undone in Health.", Modifier.padding(top = Space.l)) {
+                    QuietButton("All in Health", onClick = openHealth)
+                }
+            }
+            items(topCards, key = { "opt:" + it.def.id.name }) { card ->
+                OptimizationCardRow(card, healthVm, health, reconnect, compact = true, openHealth = openHealth)
+            }
         }
 
         item {
@@ -125,12 +148,15 @@ fun OverviewScreen(
         }
         item { Gap(Space.xl) }
     }
+    // Cards that need a choice first (files to delete, game settings) open the same dialogs as on Health.
+    health.cleanup?.let { CleanupDialog(it, healthVm) }
+    health.perf?.let { PerfDialog(it, healthVm, health.busy) }
 }
 
 // ---- Hero: one sentence about what Q2I did, then the facts ----
 
 @Composable
-private fun Hero(state: UiState, storage: Storage?, openProfiles: () -> Unit) {
+private fun Hero(state: UiState, health: HealthUiState, storage: Storage?, openProfiles: () -> Unit, openHealth: () -> Unit) {
     val byPkg = state.data.byPkg
     // Only what Q2I did and is still in place; stock-disabled packages don't count.
     val off = state.applied.disabled.count { byPkg[it]?.state == AppState.DISABLED }
@@ -170,6 +196,20 @@ private fun Hero(state: UiState, storage: Storage?, openProfiles: () -> Unit) {
                         QuietButton(if (state.activeProfile == null) "Choose" else "Change", onClick = openProfiles)
                     }
                 }
+                Fact("Battery", Modifier.weight(1f)) {
+                    val b = battery(health)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Text(
+                            b.value,
+                            style = MaterialTheme.typography.titleMedium.merge(Q2IType.numberSmall.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize)),
+                            maxLines = 1, modifier = Modifier.weight(1f, fill = false),
+                        )
+                        QuietButton("Details", onClick = openHealth)
+                    }
+                    b.caption?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium, color = if (b.warn) Q2IColors.caution else Q2IColors.textDim, maxLines = 2)
+                    }
+                }
                 Fact("Free storage", Modifier.weight(1f)) {
                     Text(
                         storage?.let { "${formatBytes(it.free)} of ${formatBytes(it.total)}" } ?: "—",
@@ -177,8 +217,10 @@ private fun Hero(state: UiState, storage: Storage?, openProfiles: () -> Unit) {
                         maxLines = 1,
                     )
                 }
-                Fact("Meta apps running in the background", Modifier.weight(1f)) {
-                    val n = state.report?.summary?.metaProcesses
+                Fact("Meta apps in the background", Modifier.weight(1f)) {
+                    // Prefer the Health count (non-cached Meta processes, comparable with a stock headset).
+                    val meta = ((health.memory as? Section.Ready)?.value)?.meta
+                    val n = meta?.active ?: state.report?.summary?.metaProcesses
                     Text(
                         n?.toString() ?: if (state.canWrite) "—" else "Needs the system connection",
                         style = if (n != null) MaterialTheme.typography.titleMedium.merge(Q2IType.numberSmall.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize))
@@ -186,11 +228,50 @@ private fun Hero(state: UiState, storage: Storage?, openProfiles: () -> Unit) {
                         color = if (n != null) Q2IColors.text else Q2IColors.textDim,
                         maxLines = 1,
                     )
+                    if (meta != null) {
+                        Text("A stock Quest 2 runs $STOCK_ACTIVE_META_PROCESSES", style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim, maxLines = 1)
+                    }
                 }
             }
         }
     }
 }
+
+private data class BatteryFact(val value: String, val caption: String?, val warn: Boolean = false)
+
+/** "78 %" with "0.30 %/h when idle · health 91 %"; heat or a low level comes first when it matters. */
+private fun battery(h: HealthUiState): BatteryFact {
+    val b = when (val s = h.battery) {
+        is Section.Ready -> s.value
+        Section.Loading -> return BatteryFact("—", "Reading the battery…")
+        is Section.Unavailable -> return BatteryFact("—", s.reason)
+        is Section.Failed -> return BatteryFact("—", "Couldn't read the battery")
+    }
+    val n = b.now
+    val status = (h.thermal as? Section.Ready)?.value?.status ?: -1
+    val heat = when {
+        status >= 4 -> "Hot"
+        status >= 2 -> "Slowing down to cool"
+        else -> null
+    }
+    val drain = b.drain?.idle?.let { "${fmt2(it.pctPerHour)} %/h when idle" }
+        ?: b.drain?.overall?.let { "${fmt2(it.pctPerHour)} %/h on battery" }
+    val low = !n.plugged && n.levelPct <= 15
+    val parts = listOfNotNull(
+        heat,
+        when {
+            n.charging -> "Charging"
+            n.plugged -> "Plugged in"
+            low -> "Low"
+            else -> null
+        },
+        drain ?: if (!n.plugged) "Measuring drain" else null,
+        b.health.healthPct?.let { "health $it %" },
+    )
+    return BatteryFact("${n.levelPct} %", parts.joinToString(" · ").ifEmpty { null }, warn = heat != null || low)
+}
+
+private fun fmt2(v: Double) = String.format(Locale.US, "%.2f", v)
 
 @Composable
 private fun Fact(label: String, modifier: Modifier, value: @Composable () -> Unit) {

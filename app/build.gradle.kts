@@ -1,6 +1,31 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+// Release signing (see BUILDING.md): environment variables first, then local.properties.
+// Nothing set: the release APK is built unsigned. Keystores are never committed (.gitignore).
+val localProperties = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+
+fun signingValue(env: String, property: String): String? =
+    (providers.environmentVariable(env).orNull ?: localProperties.getProperty(property))?.trim()?.takeIf { it.isNotEmpty() }
+
+val releaseSigning: Map<String, String?> = mapOf(
+    "Q2I_KEYSTORE" to signingValue("Q2I_KEYSTORE", "q2i.keystore"),
+    "Q2I_KEYSTORE_PASSWORD" to signingValue("Q2I_KEYSTORE_PASSWORD", "q2i.keystore.password"),
+    "Q2I_KEY_ALIAS" to signingValue("Q2I_KEY_ALIAS", "q2i.key.alias"),
+    "Q2I_KEY_PASSWORD" to signingValue("Q2I_KEY_PASSWORD", "q2i.key.password"),
+)
+val releaseKeystore: File? = releaseSigning["Q2I_KEYSTORE"]?.let { rootProject.file(it) }
+if (releaseKeystore != null) {
+    val missing = releaseSigning.filterValues { it == null }.keys
+    if (missing.isNotEmpty()) throw GradleException("Release signing: Q2I_KEYSTORE is set, but ${missing.joinToString()} ${if (missing.size == 1) "is" else "are"} not (see BUILDING.md).")
+    if (!releaseKeystore.isFile) throw GradleException("Release signing: keystore not found: $releaseKeystore")
 }
 
 android {
@@ -17,8 +42,20 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = releaseSigning["Q2I_KEYSTORE_PASSWORD"]
+                keyAlias = releaseSigning["Q2I_KEY_ALIAS"]
+                keyPassword = releaseSigning["Q2I_KEY_PASSWORD"]
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             // R8 + resource shrinking: the debug APK is ~40 MB, mostly unused BouncyCastle and Compose code.
             isMinifyEnabled = true
             isShrinkResources = true

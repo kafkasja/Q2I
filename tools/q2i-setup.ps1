@@ -8,7 +8,9 @@
 
         powershell -ExecutionPolicy Bypass -File q2i-setup.ps1
 
-    After every headset restart the bridge is off again. Plug the headset in and run:
+    Q2I reconnects by itself after a headset restart. Only after moving the headset to a
+    new Wi-Fi network, or if "Allow wireless debugging?" was declined on the headset, plug
+    it in and run:
 
         powershell -ExecutionPolicy Bypass -File q2i-setup.ps1 -ReconnectOnly
 
@@ -28,15 +30,18 @@
 .PARAMETER AdbPath
     Full path to adb.exe if it isn't on PATH or in the Android SDK.
 .PARAMETER ReconnectOnly
-    Only re-enable the bridge (adb tcpip 5555). Needed after every headset restart.
+    Only switch the bridge back on (adb tcpip 5555). Q2I reconnects by itself after a
+    restart; this is only needed on a new Wi-Fi network or when wireless debugging was
+    declined on the headset.
 .PARAMETER CloseTcp
     Only close port 5555 (adb usb) after Q2I has connected. Needs a USB connection.
 .PARAMETER DryRun
     Print the commands that would change the headset instead of running them.
 
 .NOTES
-    Exit codes: 0 ok, 1 error, 2 not a Quest, 3 install failed, 4 a required permission
-    could not be granted, 5 finished but the health check found problems.
+    Exit codes: 0 ok, 1 error, 2 not a Quest, 3 install failed, 4 usage access (the one
+    required permission) could not be granted, 5 finished but the health check found
+    problems. Optional permissions that can't be granted only print a warning.
 #>
 [CmdletBinding()]
 param(
@@ -113,7 +118,7 @@ if ($CloseTcp) {
 if ($ReconnectOnly) {
     if (-not (Enable-Bridge)) { exit 1 }
     Write-Host ''
-    Write-Host 'Done. Q2I can use its bridge again until the next headset restart.' -ForegroundColor Green
+    Write-Host 'Done. Q2I can use its bridge again.' -ForegroundColor Green
     exit 0
 }
 
@@ -179,11 +184,22 @@ if (-not $script:Q2iDryRun) { Write-Ok 'Installed' }
 # ---- permissions
 Write-Step 'Granting permissions'
 $grantFailed = $false
+# Only usage access is required. Without an optional one, Q2I still works; Without says what is missing.
 $grants = @(
-    @{ Cmd = "appops set $Pkg GET_USAGE_STATS allow"; Name = 'usage access (GET_USAGE_STATS)'; Required = $true },
-    @{ Cmd = "pm grant $Pkg android.permission.WRITE_SECURE_SETTINGS"; Name = 'WRITE_SECURE_SETTINGS'; Required = $true },
-    @{ Cmd = "pm grant $Pkg android.permission.POST_NOTIFICATIONS"; Name = 'notifications'; Required = $false },
-    @{ Cmd = "pm grant $Pkg android.permission.PACKAGE_USAGE_STATS"; Name = 'PACKAGE_USAGE_STATS'; Required = $false }
+    @{ Cmd = "appops set $Pkg GET_USAGE_STATS allow"; Name = 'Usage access (GET_USAGE_STATS)'; Required = $true
+       Without = 'Q2I cannot tell which apps you use.' },
+    @{ Cmd = "pm grant $Pkg android.permission.WRITE_SECURE_SETTINGS"; Name = 'Reconnect after restart (WRITE_SECURE_SETTINGS)'; Required = $false
+       Without = 'Q2I cannot switch wireless debugging back on after a restart; run this script with -ReconnectOnly after each restart.' },
+    @{ Cmd = "pm grant $Pkg android.permission.PACKAGE_USAGE_STATS"; Name = 'Running apps (PACKAGE_USAGE_STATS)'; Required = $false
+       Without = 'Health lists running apps only while the system connection is on.' },
+    @{ Cmd = "pm grant $Pkg android.permission.DUMP"; Name = 'Diagnostics (DUMP)'; Required = $false
+       Without = 'Health reads heat, controllers and the sleep list only while the system connection is on.' },
+    @{ Cmd = "pm grant $Pkg android.permission.BATTERY_STATS"; Name = 'Battery statistics (BATTERY_STATS)'; Required = $false
+       Without = 'Some battery details need the system connection.' },
+    @{ Cmd = "appops set $Pkg MANAGE_EXTERNAL_STORAGE allow"; Name = 'File access (MANAGE_EXTERNAL_STORAGE)'; Required = $false
+       Without = 'Health cannot find old recordings, downloads and duplicate APKs to clean up.' },
+    @{ Cmd = "pm grant $Pkg android.permission.POST_NOTIFICATIONS"; Name = 'Notifications'; Required = $false
+       Without = 'Q2I cannot show notifications.' }
 )
 foreach ($g in $grants) {
     $r = Invoke-AdbChange -Arguments @('shell', $g.Cmd) -TimeoutSec 30
@@ -191,12 +207,16 @@ foreach ($g in $grants) {
         if (-not $script:Q2iDryRun) { Write-Ok $g.Name }
     } elseif ($g.Required) {
         Write-Fail "$($g.Name): $(Get-FirstLine $r.Output)"
+        Write-Info $g.Without
         $grantFailed = $true
+    } elseif ($r.Output -match 'has not requested permission|Unknown permission') {
+        Write-Info "$($g.Name): not used by this build (skipped)"
     } else {
-        Write-Info "$($g.Name): not needed by this build (skipped)"
+        Write-Warn "$($g.Name): not granted ($(Get-FirstLine $r.Output)). Optional, setup continues."
+        Write-Info $g.Without
     }
 }
-if ($grantFailed) { Exit-WithError 'A required permission could not be granted.' 4 }
+if ($grantFailed) { Exit-WithError 'Usage access could not be granted.' 4 }
 
 # ---- bridge
 $bridgeOk = Enable-Bridge
@@ -206,7 +226,8 @@ Write-Info '1. Put the headset on and open Q2I (Library > Unknown Sources).'
 Write-Info '2. Q2I connects to its bridge and the headset asks "Allow USB debugging?".'
 Write-Info '   Tick "Always allow from this computer" and press Allow. This is Q2I itself asking,'
 Write-Info '   so it only appears once.'
-Write-Info '3. After every headset restart, plug in and run: q2i-setup.ps1 -ReconnectOnly'
+Write-Info '3. Q2I reconnects by itself after a headset restart. Only on a new Wi-Fi network, or if'
+Write-Info '   "Allow wireless debugging?" was declined, plug in and run: q2i-setup.ps1 -ReconnectOnly'
 Write-Info "Port $BridgePort stays open to your local network until the headset restarts. Once Q2I shows"
 Write-Info '"Connected", you can close it with the headset on USB: q2i-setup.ps1 -CloseTcp'
 
@@ -222,18 +243,22 @@ if ($path.ExitCode -eq 0 -and $path.Output -match 'package:') {
     $ops = (Invoke-AdbShell "appops get $Pkg GET_USAGE_STATS" 30).Output
     if ($ops -match 'GET_USAGE_STATS: allow') { Write-Ok 'Usage access' } else { Write-Fail 'Usage access not granted'; $problems++ }
 
-    if ($dump -match 'WRITE_SECURE_SETTINGS: granted=true') { Write-Ok 'WRITE_SECURE_SETTINGS' }
-    else { Write-Fail 'WRITE_SECURE_SETTINGS not granted'; $problems++ }
-
-    if ($dump -match 'POST_NOTIFICATIONS: granted=true') { Write-Ok 'Notifications' }
-    elseif ($dump -match 'POST_NOTIFICATIONS') { Write-Warn 'Notifications not granted' }
+    # Optional permissions: a missing one is a warning, never a failed setup.
+    foreach ($g in $grants | Where-Object { $_.Cmd -match '^pm grant \S+ android\.permission\.(\S+)$' }) {
+        $perm = ($g.Cmd -split '\.')[-1]
+        if ($dump -match "android\.permission\.${perm}: granted=true") { Write-Ok $g.Name }
+        elseif ($dump -match "android\.permission\.${perm}:") { Write-Warn "$($g.Name) not granted. $($g.Without)" }
+    }
+    $files = (Invoke-AdbShell "appops get $Pkg MANAGE_EXTERNAL_STORAGE" 30).Output
+    if ($files -match 'MANAGE_EXTERNAL_STORAGE: allow') { Write-Ok 'File access (MANAGE_EXTERNAL_STORAGE)' }
+    else { Write-Warn 'File access not allowed. Health cannot find old recordings, downloads and duplicate APKs to clean up.' }
 } else {
     Write-Fail 'Q2I is not installed'
     $problems++
 }
 
 $port = Get-Prop 'service.adb.tcp.port'
-if ($port -eq "$BridgePort") { Write-Ok "Bridge port $BridgePort open (until the next restart)" }
+if ($port -eq "$BridgePort") { Write-Ok "Bridge port $BridgePort open" }
 else { Write-Fail "Bridge port is not open (service.adb.tcp.port='$port')"; $problems++ }
 
 $ip = Get-HeadsetIp

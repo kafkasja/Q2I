@@ -130,6 +130,13 @@ data class DeviceData(
     }
 }
 
+/** A running plan: step [step] of [total] is being applied (step 0 = about to start). */
+@Immutable
+data class ApplyProgress(val title: String, val step: Int, val total: Int) {
+    val text: String get() = if (step <= 0) "Starting…" else "Applying $step of $total…"
+    val fraction: Float get() = if (total <= 0) 0f else step.coerceIn(0, total).toFloat() / total
+}
+
 /** A snackbar message. Shown one at a time, oldest first, and removed by [id] once shown. */
 data class UserMessage(val id: Long, val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
 
@@ -148,6 +155,8 @@ data class UiState(
     /** Packages the user unticked in the plan preview. */
     val planExcluded: Set<String> = emptySet(),
     val busy: String? = null,
+    /** Set while a profile plan is being applied, for "Applying 7 of 23…". */
+    val applying: ApplyProgress? = null,
     val messages: List<UserMessage> = emptyList(),
 ) {
     val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null
@@ -504,8 +513,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (plan.isEmpty || s.busy != null) return
         val title = plan.profile?.title ?: "changes"
         val previousProfile = s.data.applied.profile
+        val total = plan.changes.size
         val applied = run("Applying $title…") {
-            val r = c.engine.apply(plan, LogBy.profile)
+            _state.update { it.copy(applying = ApplyProgress(title, 0, total)) }
+            val r = try {
+                c.engine.apply(plan, LogBy.profile) { step, n ->
+                    val p = ApplyProgress(title, step, n)
+                    _state.update { it.copy(busy = p.text, applying = p) }
+                }
+            } finally {
+                _state.update { it.copy(busy = "Checking the result…", applying = null) }
+            }
             val changed = r.steps.filter { it.ok }.map { it.change.pkg }.distinct()
             report(
                 r, "Applied $title: ${r.steps.size} ${if (r.steps.size == 1) "change" else "changes"}",
@@ -622,7 +640,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     reload(slow = false, drift = true)
                 } finally {
-                    _state.update { it.copy(busy = null) }
+                    _state.update { it.copy(busy = null, applying = null) }
                 }
             }
         }

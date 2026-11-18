@@ -12,6 +12,8 @@
         put to sleep.
       * neither: re-enables the catalog's packages that are disabled (except ones that were
         already disabled on a stock headset), after asking.
+      * optimizations.json (if present): puts Meta's App Manager back on the battery-saver
+        exemption list if Q2I took it off (experimental "let the headset sleep").
 
     Never reboots the headset and never touches packages that the snapshot, applied.json
     or the catalog don't mention.
@@ -33,7 +35,7 @@
 .PARAMETER Yes
     Don't ask for confirmation.
 .PARAMETER StateFrom
-    Folder with snapshot.json / applied.json saved earlier (every run saves a copy and
+    Folder with snapshot.json / applied.json / optimizations.json saved earlier (every run saves a copy and
     prints where). Use it when Q2I's files on the headset are gone.
 
 .NOTES
@@ -87,21 +89,27 @@ Select-Quest -Address $Address -Serial $Serial
 # ---- state files
 $snapshot = $null
 $applied = $null
+$optimizations = $null
+$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json')
 if ($StateFrom) {
     Write-Step "Reading saved state from $StateFrom"
     if (-not (Test-Path -LiteralPath $StateFrom -PathType Container)) { Exit-WithError "Folder not found: $StateFrom" }
-    foreach ($name in @('snapshot.json', 'applied.json')) {
+    foreach ($name in $StateFiles) {
         $local = Join-Path $StateFrom $name
         if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { Write-Info "$name not found"; continue }
         $j = Read-JsonFile $local
         if ($null -eq $j) { continue }
         Write-Ok $name
-        if ($name -eq 'snapshot.json') { $snapshot = $j } else { $applied = $j }
+        switch ($name) {
+            'snapshot.json' { $snapshot = $j }
+            'applied.json' { $applied = $j }
+            'optimizations.json' { $optimizations = $j }
+        }
     }
 } else {
     Write-Step "Reading Q2I's state from the headset"
     $localDir = Join-Path ([System.IO.Path]::GetTempPath()) ('q2i-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    foreach ($name in @('snapshot.json', 'applied.json')) {
+    foreach ($name in $StateFiles) {
         $remote = "$StateDir/$name"
         $exists = Invoke-AdbShell "ls $remote" 30
         if ($exists.ExitCode -ne 0) { Write-Info "$name not found"; continue }
@@ -115,7 +123,11 @@ if ($StateFrom) {
         $j = Read-JsonFile $local
         if ($null -eq $j) { continue }
         Write-Ok "$name (copy saved to $local)"
-        if ($name -eq 'snapshot.json') { $snapshot = $j } else { $applied = $j }
+        switch ($name) {
+            'snapshot.json' { $snapshot = $j }
+            'applied.json' { $applied = $j }
+            'optimizations.json' { $optimizations = $j }
+        }
     }
 }
 
@@ -223,6 +235,29 @@ if ($null -ne $snapshot -and (Test-Has $snapshot 'packages')) {
     }
 }
 
+# ---- optimizations.json: settings outside packages
+# Records are history, newest last; only the latest record of each id counts. Unknown ids
+# (a newer Q2I) are ignored.
+$optLatest = @{}
+if ($null -ne $optimizations -and (Test-Has $optimizations 'records') -and $null -ne $optimizations.records) {
+    foreach ($rec in @($optimizations.records)) {
+        if ($rec -is [System.Management.Automation.PSCustomObject] -and (Test-Has $rec 'id') -and (Test-Has $rec 'status')) { $optLatest[[string]$rec.id] = $rec }
+    }
+}
+$doze = $optLatest['doze_allowlist_ocms']
+if ($null -ne $doze -and [string]$doze.status -eq 'applied') {
+    # Fixed package and command: nothing from the file reaches the shell.
+    Add-Action 'com.oculus.ocms' 'battery saver: exempt again' 'cmd deviceidle sys-whitelist +com.oculus.ocms'
+}
+$autoSleep = $optLatest['auto_sleep']
+$autoSleepNote = $null
+if ($null -ne $autoSleep -and [string]$autoSleep.status -ne 'reverted' -and (Test-Has $autoSleep 'settingBefore') -and
+        [string]$autoSleep.settingBefore -match '^\d{1,10}$') {
+    $min = [math]::Round([long]$autoSleep.settingBefore / 60000)
+    $before = if ($min -ge 60 -and $min % 60 -eq 0) { $h = $min / 60; "$h hour$(if ($h -ne 1) { 's' })" } else { "$min minute$(if ($min -ne 1) { 's' })" }
+    $autoSleepNote = "Auto sleep was $before before; set it back in Settings > System > Power if you want."
+}
+
 # ---- plan
 Write-Step "Plan ($mode)"
 if ($plan.Count -eq 0) {
@@ -236,6 +271,7 @@ if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.
         Write-Info "Performance properties set by Q2I ($($props -join ', ')) reset at the next headset restart."
     }
 }
+if ($autoSleepNote) { Write-Info $autoSleepNote }
 if ($Uninstall) { Write-Info "Then uninstall $Pkg." }
 
 if (($plan.Count -gt 0 -or $Uninstall) -and -not $script:Q2iDryRun -and -not $Yes) {

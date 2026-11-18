@@ -611,7 +611,10 @@ class OptimizationEngine(
         OptResult(failed.isEmpty(), msg, rec)
     }
 
-    /** Wakes every package of the current record (original bucket and background mode, DebloatEngine logic). */
+    /**
+     * Wakes every package of the current record (original bucket and background mode, DebloatEngine logic).
+     * Woken packages follow the profile again, as before the optimization; no "keep on" choice is recorded.
+     */
     suspend fun undoSleepBackground(): OptResult = guarded("Wake up") {
         val rec = health.readOptimizations().current(OptId.SLEEP_BACKGROUND)?.takeIf { it.status == RecordStatus.APPLIED }
             ?: return@guarded OptResult(false, "Nothing to undo", null)
@@ -619,7 +622,7 @@ class OptimizationEngine(
             val userApp = !DebloatEngine.isMetaPackage(it) && !Protection.isHardProtected(it)
             debloat.planToggle(it, ChangeKind.WAKE, userApp).changes
         }
-        val result = debloat.apply(Plan(changes, recordOverrides = true), LogBy.user)
+        val result = debloat.apply(Plan(changes, followProfileAfter = true), LogBy.user)
         if (result.error != null) return@guarded OptResult(false, result.error, null)
         val woken = result.steps.filter { it.ok }.map { it.change.pkg }.toSet()
         val remaining = rec.packages.filterNot { it in woken }
