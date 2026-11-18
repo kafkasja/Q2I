@@ -17,9 +17,24 @@ data class Change(
 
 data class Skip(val pkg: String, val label: String, val reason: String)
 
-/** A dry-run: nothing happens until it is passed to [DebloatEngine.apply]. */
-data class Plan(val changes: List<Change>, val skipped: List<Skip> = emptyList(), val profile: Profile? = null) {
+/**
+ * A dry-run: nothing happens until it is passed to [DebloatEngine.apply]. When
+ * [recordOverrides] is set, each successful step is remembered as the user's own choice for
+ * that package (see [Override]), so profiles and drift checks leave it as the user set it.
+ */
+data class Plan(
+    val changes: List<Change>,
+    val skipped: List<Skip> = emptyList(),
+    val profile: ProfileDef? = null,
+    val recordOverrides: Boolean = false,
+) {
     val isEmpty: Boolean get() = changes.isEmpty()
+
+    /** Packages this plan would change, in order. */
+    val packages: List<String> get() = changes.map { it.pkg }.distinct()
+
+    /** The same plan without any change to [pkgs]: lets the user untick lines before applying. */
+    fun excluding(pkgs: Set<String>): Plan = if (pkgs.isEmpty()) this else copy(changes = changes.filter { it.pkg !in pkgs })
 }
 
 data class StepResult(val change: Change, val ok: Boolean, val message: String)
@@ -65,42 +80,113 @@ class DebloatEngine(
 
     // ---- Planning ----
 
-    fun planProfile(profile: Profile, installed: Set<String>, applied: Applied = store.readApplied()): Plan {
+    /**
+     * What [profile] would change on this headset. The user's overrides always win over the
+     * profile; protection and catalog limits win over both.
+     */
+    fun planProfile(
+        profile: ProfileDef,
+        installed: Set<String>,
+        applied: Applied = store.readApplied(),
+        overrides: Map<String, Override> = store.readOverrides(),
+    ): Plan {
         val cat = catalog ?: return Plan(emptyList(), listOf(Skip("*", "Catalog", NO_CATALOG)), profile)
         val changes = mutableListOf<Change>()
         val skipped = mutableListOf<Skip>()
         for (e in cat.entries.sortedBy { it.label.lowercase() }) {
             if (e.id !in installed) continue
-            val disabled = e.id in applied.disabled
-            val sleeping = e.id in applied.sleeping
-            var target = e.actionFor(profile)
-            if (target != ProfileAction.KEEP && cat.isProtected(e.id)) {
+            val res = Policy.resolve(e.id, cat, profile, overrides[e.id] ?: Override.FOLLOW_PROFILE)
+            if (res.source == Source.PROTECTED && res.requested != ProfileAction.KEEP) {
                 skipped += Skip(e.id, e.label, PROTECTED)
                 continue
             }
-            if (target == ProfileAction.DISABLE && !cat.canDisable(e.id)) {
-                target = if (cat.canSleep(e.id)) ProfileAction.SLEEP else ProfileAction.KEEP
+            changes += changesFor(e.id, e.label, e.risk, e.breaks, e.description, res, e.id in applied.disabled, e.id in applied.sleeping, false)
+        }
+        // Overrides on apps the catalog doesn't list (the user's own apps): only deep sleep is possible.
+        for ((pkg, o) in overrides.toSortedMap()) {
+            if (pkg !in installed || cat[pkg] != null) continue
+            val userApp = !isMetaPackage(pkg) && !Protection.isHardProtected(pkg)
+            val res = Policy.resolve(pkg, cat, profile, o, userApp)
+            if (res.source == Source.PROTECTED && res.requested != ProfileAction.KEEP) {
+                skipped += Skip(pkg, pkg, PROTECTED)
+                continue
             }
-            if (target == ProfileAction.SLEEP && !cat.canSleep(e.id)) target = ProfileAction.KEEP
-            fun add(kind: ChangeKind, why: String) {
-                changes += Change(e.id, e.label, kind, why, e.risk, e.breaks)
-            }
-            when (target) {
-                ProfileAction.DISABLE -> if (!disabled) {
-                    if (sleeping) add(ChangeKind.WAKE, "${profile.title}: turned off instead of sleeping")
-                    add(ChangeKind.DISABLE, "${profile.title} turns this off. ${e.description}".trim())
-                }
-                ProfileAction.SLEEP -> if (!sleeping) {
-                    if (disabled) add(ChangeKind.ENABLE, "${profile.title}: deep sleep instead of off")
-                    add(ChangeKind.SLEEP, "${profile.title} stops this running in the background. ${e.description}".trim())
-                }
-                ProfileAction.KEEP -> {
-                    if (disabled) add(ChangeKind.ENABLE, "${profile.title} keeps this on")
-                    if (sleeping) add(ChangeKind.WAKE, "${profile.title} lets this run normally")
-                }
-            }
+            changes += changesFor(pkg, pkg, Risk.LOW, "", "", res, pkg in applied.disabled, pkg in applied.sleeping, userApp)
         }
         return Plan(changes, skipped, profile)
+    }
+
+    /**
+     * The changes that bring one package to the state its override (or else [profile]) asks for.
+     * [disabled] and [sleeping] describe the package as it is now.
+     */
+    fun planPackage(
+        pkg: String,
+        profile: ProfileDef?,
+        override: Override,
+        disabled: Boolean,
+        sleeping: Boolean,
+        userApp: Boolean = false,
+    ): Plan {
+        val e = catalog?.get(pkg)
+        val res = Policy.resolve(pkg, catalog, profile, override, userApp)
+        if (res.source == Source.PROTECTED && res.requested != ProfileAction.KEEP) {
+            return Plan(emptyList(), listOf(Skip(pkg, label(pkg), PROTECTED)))
+        }
+        val changes = changesFor(
+            pkg, e?.label ?: pkg, e?.risk ?: Risk.LOW, e?.breaks.orEmpty(), e?.description.orEmpty(), res, disabled, sleeping, userApp,
+        )
+        return Plan(changes)
+    }
+
+    /** Where [pkg] should end up and why. */
+    fun resolve(pkg: String, profile: ProfileDef?, overrides: Map<String, Override> = store.readOverrides(), userApp: Boolean = false) =
+        Policy.resolve(pkg, catalog, profile, overrides[pkg] ?: Override.FOLLOW_PROFILE, userApp)
+
+    private fun changesFor(
+        pkg: String, label: String, risk: Risk, breaks: String, description: String,
+        res: Resolution, disabled: Boolean, sleeping: Boolean, userApp: Boolean,
+    ): List<Change> {
+        val out = mutableListOf<Change>()
+        fun add(kind: ChangeKind, why: String) {
+            out += Change(pkg, label, kind, why.trim(), risk, breaks, userApp)
+        }
+        val byUser = res.source == Source.USER
+        val who = if (byUser) "Your choice" else res.profile?.title ?: Profile.STOCK.title
+        when (res.action) {
+            ProfileAction.DISABLE -> if (!disabled) {
+                if (sleeping) add(ChangeKind.WAKE, "$who: turned off instead of sleeping")
+                add(ChangeKind.DISABLE, (if (byUser) "You chose to turn this off. " else "$who turns this off. ") + description)
+            }
+            ProfileAction.SLEEP -> if (!sleeping) {
+                if (disabled) add(ChangeKind.ENABLE, "$who: deep sleep instead of off")
+                add(ChangeKind.SLEEP, (if (byUser) "You chose deep sleep for this. " else "$who stops this running in the background. ") + description)
+            }
+            ProfileAction.KEEP -> {
+                val why = when (res.source) {
+                    Source.USER -> "You chose to keep this on"
+                    Source.PROTECTED -> "Protected, so Q2I puts it back on"
+                    else -> "$who keeps this on"
+                }
+                if (disabled) add(ChangeKind.ENABLE, why)
+                if (sleeping) add(ChangeKind.WAKE, if (res.source == Source.USER || res.source == Source.PROTECTED) why else "$who lets this run normally")
+            }
+        }
+        return out
+    }
+
+    /**
+     * Records the user's choice for [pkg]. Returns why it was refused, or null. Setting
+     * FOLLOW_PROFILE removes the override.
+     */
+    fun setOverride(pkg: String, o: Override, userApp: Boolean = false): String? {
+        Policy.overrideRefusal(pkg, o, catalog, userApp)?.let { return it }
+        val before = store.readOverrides()[pkg] ?: Override.FOLLOW_PROFILE
+        if (before == o) return null
+        store.updateOverrides { if (o == Override.FOLLOW_PROFILE) it - pkg else it + (pkg to o) }
+        val detail = if (o == Override.FOLLOW_PROFILE) "Follows the profile again" else "Set to \"${o.title}\" by you"
+        log(LogKind.info, pkg, detail, LogBy.user, true)
+        return null
     }
 
     /** A plan for one individual toggle. Undo actions (enable / wake) are always allowed. */
@@ -115,7 +201,8 @@ class DebloatEngine(
         }
         val change = Change(pkg, label, kind, reason, e?.risk ?: Risk.LOW, e?.breaks.orEmpty(), userApp)
         val refusal = refusal(change)
-        return if (refusal == null) Plan(listOf(change)) else Plan(emptyList(), listOf(Skip(pkg, label, refusal)))
+        return if (refusal == null) Plan(listOf(change), recordOverrides = true)
+        else Plan(emptyList(), listOf(Skip(pkg, label, refusal)))
     }
 
     /** Why a change is not allowed, or null. Checked again for every step at apply time. */
@@ -147,10 +234,21 @@ class DebloatEngine(
             val refusal = refusal(c)
             val result = if (refusal != null) StepResult(c, false, refusal) else execute(c, snapshot?.packages?.get(c.pkg))
             log(c.kind.logKind, c.pkg, if (result.ok) c.reason else result.message, by, result.ok)
+            if (result.ok && plan.recordOverrides) recordChoice(c)
             result
         }
         if (plan.profile != null) store.updateApplied { it.copy(profile = plan.profile.id) }
         return ApplyResult(steps)
+    }
+
+    /** A manual change through Q2I is remembered so profiles and drift checks never undo it. */
+    private fun recordChoice(c: Change) {
+        val o = when (c.kind) {
+            ChangeKind.ENABLE, ChangeKind.WAKE -> Override.KEEP_ON
+            ChangeKind.SLEEP -> Override.SLEEP
+            ChangeKind.DISABLE -> Override.OFF
+        }
+        if (Policy.overrideRefusal(c.pkg, o, catalog, c.userApp) == null) store.updateOverrides { it + (c.pkg to o) }
     }
 
     private suspend fun execute(c: Change, original: PackageState?): StepResult {
@@ -234,26 +332,42 @@ class DebloatEngine(
 
     // ---- Drift ----
 
-    /** Compares applied.json with the device and returns what was changed back behind Q2I's back. */
+    /**
+     * Compares applied.json with the device and returns what was changed back behind Q2I's back.
+     * Packages the user chose to keep on are never reported: they are dropped from applied.json
+     * instead, so nothing ever turns them off again.
+     */
     suspend fun checkDrift(): List<DriftItem> {
         val applied = store.readApplied()
+        val overrides = store.readOverrides()
         val disabled = disabledPackages()
         val items = mutableListOf<DriftItem>()
+        val keptOn = mutableSetOf<String>()
         for (pkg in applied.disabled) {
-            if (pkg !in disabled) items += DriftItem(pkg, label(pkg), ChangeKind.DISABLE, "turned back on")
+            if (pkg in disabled) continue
+            if (overrides[pkg] == Override.KEEP_ON) keptOn += pkg
+            else items += DriftItem(pkg, label(pkg), ChangeKind.DISABLE, "turned back on")
         }
         for (pkg in applied.sleeping) {
             val s = readState(pkg, disabled)
             if (s.bucket != Buckets.RESTRICTED || s.runAnyInBackground != "ignore") {
-                items += DriftItem(pkg, label(pkg), ChangeKind.SLEEP, "woken up (bucket ${s.bucket}, background ${s.runAnyInBackground})")
+                if (overrides[pkg] == Override.KEEP_ON) keptOn += pkg
+                else items += DriftItem(pkg, label(pkg), ChangeKind.SLEEP, "woken up (bucket ${s.bucket}, background ${s.runAnyInBackground})")
             }
+        }
+        if (keptOn.isNotEmpty()) {
+            store.updateApplied { it.copy(disabled = it.disabled - keptOn, sleeping = it.sleeping - keptOn) }
+            keptOn.forEach { log(LogKind.info, it, "Left on: you chose to keep this on", LogBy.drift, true) }
         }
         return items
     }
 
+    /** Re-applies drifted changes, except for packages the user chose to keep on. */
     suspend fun reapply(items: List<DriftItem>, by: LogBy = LogBy.drift): ApplyResult {
-        items.forEach { log(LogKind.drift, it.pkg, "${it.label} was ${it.actual}; re-applying", by, true) }
-        val changes = items.map {
+        val overrides = store.readOverrides()
+        val wanted = items.filter { overrides[it.pkg] != Override.KEEP_ON }
+        wanted.forEach { log(LogKind.drift, it.pkg, "${it.label} was ${it.actual}; re-applying", by, true) }
+        val changes = wanted.map {
             Change(it.pkg, it.label, it.expected, "Re-applied after it was changed back", catalog?.get(it.pkg)?.risk ?: Risk.LOW, userApp = catalog?.get(it.pkg) == null)
         }
         return apply(Plan(changes), by)

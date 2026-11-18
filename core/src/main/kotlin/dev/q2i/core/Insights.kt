@@ -31,7 +31,7 @@ data class AppInfo(
 
 enum class Severity { INFO, SUGGESTION, WARNING }
 
-enum class ActionKind { UNINSTALL, SLEEP, DISABLE, WAKE, ENABLE, RESTORE, REAPPLY, RECONNECT_BRIDGE }
+enum class ActionKind { UNINSTALL, SLEEP, DISABLE, WAKE, ENABLE, RESTORE, REAPPLY, KEEP_ON, RECONNECT_BRIDGE }
 
 data class SuggestedAction(val kind: ActionKind, val pkg: String? = null, val label: String)
 
@@ -42,6 +42,8 @@ data class Insight(
     val body: String,
     val pkg: String? = null,
     val action: SuggestedAction? = null,
+    /** A second, quieter choice, e.g. "Keep it on" next to "Re-apply". */
+    val secondary: SuggestedAction? = null,
 )
 
 data class Summary(
@@ -59,8 +61,10 @@ data class InsightInput(
     val log: List<LogEntry> = emptyList(),
     val drift: List<DriftItem> = emptyList(),
     val bridgeConnected: Boolean,
-    val profile: Profile? = null,
+    val profile: ProfileDef? = null,
     val metaProcesses: Int? = null,
+    /** The user's per-package choices. Q2I never suggests changing an app the user chose to keep on. */
+    val overrides: Map<String, Override> = emptyMap(),
     /** Horizon OS version the catalog was verified on, and the one the headset runs. */
     val catalogVrosBuild: Int? = null,
     val deviceVrosBuild: Int? = null,
@@ -74,9 +78,11 @@ class InsightsEngine(private val clock: Clock) {
     fun evaluate(input: InsightInput): InsightReport {
         val now = clock.instant()
         val recentlyUndone = recentlyUndone(input.log, now)
+        // Anything the user set by hand is their call: no suggestions to change it.
+        val userChosen = input.overrides.filterValues { it != Override.FOLLOW_PROFILE }.keys
         val out = mutableListOf<Insight>()
 
-        input.drift.forEach { d ->
+        input.drift.filter { input.overrides[it.pkg] != Override.KEEP_ON }.forEach { d ->
             out += Insight(
                 id = "drift:${d.pkg}",
                 severity = Severity.WARNING,
@@ -85,11 +91,12 @@ class InsightsEngine(private val clock: Clock) {
                     "but it was ${d.actual}, probably by a Meta update.",
                 pkg = d.pkg,
                 action = SuggestedAction(ActionKind.REAPPLY, d.pkg, "Re-apply"),
+                secondary = SuggestedAction(ActionKind.KEEP_ON, d.pkg, "Keep it on"),
             )
         }
 
         val uninstallSuggested = mutableSetOf<String>()
-        for (app in input.apps.filter { it.isUserApp && it.state != AppState.DISABLED }) {
+        for (app in input.apps.filter { it.isUserApp && it.state != AppState.DISABLED && input.overrides[it.pkg] != Override.KEEP_ON }) {
             val idle = idleDays(app, now) ?: continue
             if (idle >= 30 && app.totalBytes >= UNINSTALL_MIN_BYTES) {
                 uninstallSuggested += app.pkg
@@ -106,7 +113,7 @@ class InsightsEngine(private val clock: Clock) {
             }
         }
 
-        for (app in input.apps.filter { it.isUserApp && it.state == AppState.NORMAL && it.pkg !in uninstallSuggested }) {
+        for (app in input.apps.filter { it.isUserApp && it.state == AppState.NORMAL && it.pkg !in uninstallSuggested && it.pkg !in userChosen }) {
             val idle = idleDays(app, now) ?: continue
             if (idle >= 14 && app.runsInBackground && app.pkg !in recentlyUndone) {
                 out += Insight(
@@ -122,9 +129,9 @@ class InsightsEngine(private val clock: Clock) {
 
         for (app in input.apps) {
             val e = app.catalog ?: continue
-            if (app.state != AppState.NORMAL || !app.runsInBackground || app.pkg in recentlyUndone) continue
+            if (app.state != AppState.NORMAL || !app.runsInBackground || app.pkg in recentlyUndone || app.pkg in userChosen) continue
             if (Protection.isProtected(app.pkg, e) || e.risk > Risk.MEDIUM) continue
-            if (input.profile != null && e.actionFor(input.profile) != ProfileAction.KEEP) continue
+            if (input.profile != null && input.profile.actionFor(e) != ProfileAction.KEEP) continue
             val kind = when {
                 Allowed.SLEEP in e.allowed -> ActionKind.SLEEP
                 Allowed.DISABLE in e.allowed -> ActionKind.DISABLE

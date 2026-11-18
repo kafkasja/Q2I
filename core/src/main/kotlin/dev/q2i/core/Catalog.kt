@@ -14,10 +14,12 @@ enum class ProfileAction { @SerialName("disable") DISABLE, @SerialName("sleep") 
 @Serializable
 enum class Allowed { @SerialName("disable") DISABLE, @SerialName("sleep") SLEEP }
 
-enum class Profile(val id: String, val title: String) {
+enum class Profile(override val id: String, override val title: String) : ProfileDef {
     MINIMAL("minimal", "Minimal"),
     BALANCED("balanced", "Balanced"),
     STOCK("stock", "Stock");
+
+    override fun actionFor(entry: CatalogEntry): ProfileAction = entry.actionFor(this)
 
     companion object {
         fun fromId(id: String?): Profile? = entries.firstOrNull { it.id == id }

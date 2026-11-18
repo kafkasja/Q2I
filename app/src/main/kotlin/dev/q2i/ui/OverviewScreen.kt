@@ -27,7 +27,6 @@ import dev.q2i.bridge.BridgeState
 import dev.q2i.core.ActionKind
 import dev.q2i.core.Insight
 import dev.q2i.core.LogEntry
-import dev.q2i.core.Profile
 import dev.q2i.core.Severity
 import dev.q2i.core.describe
 import dev.q2i.core.formatBytes
@@ -74,7 +73,7 @@ private fun StatusHeader(state: UiState) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Stat(if (state.bridge is BridgeState.Connected) "Connected" else "Read-only", "System connection", Modifier.weight(1f), bridgeColor)
-            Stat(Profile.fromId(state.applied.profile)?.title ?: "None", "Profile", Modifier.weight(1f))
+            Stat(state.activeProfile?.title ?: "None", "Profile", Modifier.weight(1f))
             Stat("${s?.disabled ?: 0}", "Turned off", Modifier.weight(1f), Q2IColors.danger)
             Stat("${s?.sleeping ?: 0}", "In deep sleep", Modifier.weight(1f), Q2IColors.sleep)
             Stat(s?.let { formatBytes(it.reclaimableBytes) } ?: "-", "Could be freed", Modifier.weight(1f))
@@ -106,6 +105,9 @@ private fun InsightCard(i: Insight, state: UiState, vm: MainViewModel, uninstall
             Column(Modifier.weight(1f)) {
                 Text(i.title, style = MaterialTheme.typography.titleMedium)
                 Text(i.body, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
+            }
+            i.secondary?.let { a ->
+                SecondaryButton(a.label, enabled = state.canChange) { vm.perform(a) }
             }
             i.action?.let { a ->
                 val needsBridge = a.kind != ActionKind.UNINSTALL && a.kind != ActionKind.RECONNECT_BRIDGE

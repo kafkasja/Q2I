@@ -173,3 +173,38 @@ The first screen of the control panel. Clean and readable at a glance:
 - Disabling the wrong package could break the headset's UI. This is mitigated by the protected list, the snapshot and the PC rescue script.
 - Shell mode depends on relaunching after Horizon Home appears, so there is a short visible switch. This cannot be removed without root.
 - Boot gets faster mainly from Horizon content, services and promotions no longer loading. Horizon Home itself still starts. Real gains will be measured, not promised.
+
+## 7. Roadmap v2 (from first hands-on feedback, 2026-11-18)
+
+Goal: Q2I should feel professional, be easy to use, and be clearly better than a stock Quest 2.
+
+### 7.1 Full user control
+- **Per-app overrides** that always win over profiles:
+  - **Keep on:** for example, keep the Browser even in Minimal.
+  - **Deep sleep**, **Turn off**, or **Follow profile** (the default).
+- **Custom profile:** start from Minimal or Balanced and adjust it app by app. It's saved and can be renamed.
+- Every plan shows each change, so the user can untick a line before applying.
+- Overrides survive drift checks and updates. Q2I never re-applies something the user switched back on.
+
+### 7.2 Optimizations (each one measured, never just claimed)
+- **Background:** deep sleep for apps that wake the headset in the background, and stop Meta services that aren't needed.
+- **Battery:** shorter auto-sleep when the headset is off your face, the Wi-Fi sleep feature, lower brightness where it helps, background sync limits, and fewer wakelocks and alarms from Meta services.
+- **Performance:** per-game refresh rate, CPU/GPU level, foveation and texture size, plus a "clean launch" that closes background apps first.
+- **Storage:** unused apps, caches, and large leftover OBB and data folders.
+- Every optimization shows its measured effect: before/after battery drain per hour, background process count, free memory and boot time.
+
+### 7.3 Diagnostics
+- **Battery:**
+  - current drain (mA and %/h)
+  - estimated time left
+  - temperature, charge cycles and battery health
+  - a history chart
+  - which apps used the most power, from batterystats, with the top wakelock holders
+- **Thermals and performance:** CPU/GPU temperature and throttling state, and memory pressure.
+- **Health report:** one-tap summary that can be exported.
+
+### 7.4 Quality
+- One design system: typography, spacing, states for loading, empty, error and read-only, plus confirmations and undo everywhere.
+- Onboarding on first run.
+- Clear plain-language text, with no jargon in the main UI.
+- Unit tests for all logic in `core`, and on-device checks for the bridge and every command parser.
