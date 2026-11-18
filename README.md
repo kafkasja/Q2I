@@ -334,6 +334,12 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
   freed.
 - Per-game performance settings (refresh rate, CPU/GPU level, eye-texture size, foveation), applied when the
   game starts and put back when it ends.
+- Game presets: pick Smooth, Balanced, Sharp or Long battery for a game with one tap, keep Meta's default,
+  or choose Custom for the detailed controls. Each preset says what it costs (for example "Smoother motion,
+  uses more battery"), and the game's card shows which one it uses. "Tune all my games" in the Library gives
+  every VR game a preset at once: start from Balanced, Prefer smooth or Prefer battery, check or change each
+  game in the list, then apply. Games with your own custom settings keep them, and Undo puts every game back.
+- Tip: to reach Q2I faster, open it once, then drag its icon from the app library onto the dock.
 - Quiet mode: turns on Do not disturb for games started from Q2I and puts it back afterwards. Meta's own
   pop-ups may ignore it.
 

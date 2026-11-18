@@ -23,7 +23,13 @@ import dev.q2i.core.LibraryFilter
 import dev.q2i.core.LibraryQuery
 import dev.q2i.core.LibrarySort
 import dev.q2i.core.LibraryView
+import dev.q2i.core.GamePreset
+import dev.q2i.core.GameTuning
+import dev.q2i.core.PerfFile
 import dev.q2i.core.PerfProfile
+import dev.q2i.core.TuneItem
+import dev.q2i.core.TuneLean
+import dev.q2i.core.TuneUndo
 import dev.q2i.core.formatBytes
 import dev.q2i.data.Covers
 import dev.q2i.launch.ActiveSession
@@ -55,7 +61,12 @@ sealed interface LibraryDialog {
     data object Options : LibraryDialog
     /** A turned-off app was pressed: offer to turn it on. */
     data class TurnOn(val pkg: String) : LibraryDialog
+    /** "Tune all my games": the preview the user adjusts before confirming. */
+    data object Tune : LibraryDialog
 }
+
+/** The "Tune all my games" preview: the starting rule and one line per game. */
+data class TuneDraft(val lean: TuneLean, val items: List<TuneItem>)
 
 sealed interface LibraryEvent {
     data class Start(val pkg: String, val intent: Intent) : LibraryEvent
@@ -75,6 +86,9 @@ data class LibraryUiState(
     val query: String = "",
     val view: LibraryView = LibraryView.EMPTY,
     val profiles: Map<String, PerfProfile> = emptyMap(),
+    /** What the last "Tune all my games" changed (null = nothing to undo). */
+    val tuneUndo: TuneUndo? = null,
+    val tune: TuneDraft? = null,
     val usageAccess: Boolean = true,
     val bridgeConnected: Boolean = false,
     val launching: LaunchProgress? = null,
@@ -164,14 +178,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private class Loaded(val apps: List<LibraryApp>, val file: LibraryFile, val profiles: Map<String, PerfProfile>, val usage: Boolean)
+    private class Loaded(val apps: List<LibraryApp>, val file: LibraryFile, val perf: PerfFile, val usage: Boolean)
 
-    private fun readAll(slow: Boolean) = Loaded(c.libraryRepo.load(slow), c.library.read(), c.health.readPerf().games, c.libraryRepo.hasUsageAccess())
+    private fun readAll(slow: Boolean) = Loaded(c.libraryRepo.load(slow), c.library.read(), c.health.readPerf(), c.libraryRepo.hasUsageAccess())
 
     private fun publish(gen: Long, l: Loaded) {
         if (gen != loadGen) return
         _state.update {
-            it.copy(loading = false, apps = l.apps, file = l.file, profiles = l.profiles, usageAccess = l.usage, now = c.clock.instant())
+            it.copy(loading = false, apps = l.apps, file = l.file, profiles = l.perf.games, tuneUndo = l.perf.tuneUndo, usageAccess = l.usage, now = c.clock.instant())
         }
     }
 
@@ -234,6 +248,96 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** One tap on a preset: saved at once, with Undo back to what the game had. */
+    fun setPreset(pkg: String, preset: GamePreset) {
+        val label = _state.value.label(pkg)
+        val before = _state.value.profiles[pkg]
+        val profile = preset.profile
+        viewModelScope.launch {
+            try {
+                val games = withContext(Dispatchers.IO) {
+                    profile?.props() // validated before it is saved
+                    c.health.updatePerf { f -> f.copy(games = if (profile == null) f.games - pkg else f.games + (pkg to profile)) }.games
+                }
+                _state.update { it.copy(profiles = games) }
+                message("${preset.title} for $label", "Undo") { saveGameProfile(pkg, before) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("Q2I couldn't save that: ${e.message}")
+            }
+        }
+    }
+
+    // ---- Tune all my games ----
+
+    fun openTune(lean: TuneLean = TuneLean.BALANCED) {
+        val s = _state.value
+        _state.update { it.copy(dialog = LibraryDialog.Tune, tune = TuneDraft(lean, GameTuning.plan(s.apps, s.profiles, lean))) }
+    }
+
+    /** A new starting rule replaces the lines (custom settings stay kept). */
+    fun setTuneLean(lean: TuneLean) = openTune(lean)
+
+    fun setTuneChoice(pkg: String, preset: GamePreset) = _state.update { s ->
+        s.copy(tune = s.tune?.let { d -> d.copy(items = d.items.map { if (it.pkg == pkg) it.copy(chosen = preset) else it }) })
+    }
+
+    fun confirmTune() {
+        val draft = _state.value.tune ?: return
+        _state.update { it.copy(dialog = null, tune = null) }
+        viewModelScope.launch {
+            try {
+                var changed = 0
+                val file = withContext(Dispatchers.IO) {
+                    c.health.updatePerf { f ->
+                        val r = GameTuning.apply(f.games, draft.items, c.clock.instant().toString())
+                        changed = r.changed
+                        // Nothing changed: the previous tune-up stays undoable.
+                        if (r.undo == null) f else f.copy(games = r.games, tuneUndo = r.undo)
+                    }
+                }
+                _state.update { it.copy(profiles = file.games, tuneUndo = file.tuneUndo) }
+                if (changed == 0) message("Your games already had these settings")
+                else message("Tuned ${plural(changed, "game")}. Used when you start them from Q2I.", "Undo") { undoTune() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("Q2I couldn't save that: ${e.message}")
+            }
+        }
+    }
+
+    /** Puts back the game settings from before the last tune-up (games changed by hand since then keep that change). */
+    fun undoTune() {
+        viewModelScope.launch {
+            try {
+                var restored = 0
+                var kept = 0
+                val file = withContext(Dispatchers.IO) {
+                    c.health.updatePerf { f ->
+                        val u = f.tuneUndo ?: return@updatePerf f
+                        val r = GameTuning.undo(f.games, u)
+                        restored = r.restored
+                        kept = r.keptChanged
+                        f.copy(games = r.games, tuneUndo = null)
+                    }
+                }
+                _state.update { it.copy(profiles = file.games, tuneUndo = null, dialog = if (it.dialog == LibraryDialog.Tune) null else it.dialog) }
+                message(
+                    "Put back the settings of ${plural(restored, "game")}" +
+                        if (kept > 0) ". ${plural(kept, "game")} you changed since kept your change." else ".",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message("Q2I couldn't undo that: ${e.message}")
+            }
+        }
+    }
+
+    private fun plural(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}s"
 
     // ---- Launching ----
 
@@ -329,7 +433,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun isUserApp(pkg: String) = _state.value.app(pkg)?.let { it.source != dev.q2i.core.AppSource.META } == true
 
-    fun dismissDialog() = _state.update { it.copy(dialog = null) }
+    fun dismissDialog() = _state.update { it.copy(dialog = null, tune = null) }
 
     // ---- Covers ----
 

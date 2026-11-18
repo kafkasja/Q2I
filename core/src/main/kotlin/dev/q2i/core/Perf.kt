@@ -70,6 +70,8 @@ data class PerfFile(
     val games: Map<String, PerfProfile> = emptyMap(),
     /** Props a game launch set on top of the global profile and not put back yet (survives a killed Q2I). */
     val session: GameSessionRecord? = null,
+    /** What the last "Tune all my games" changed, for its Undo (null = nothing to undo). */
+    val tuneUndo: TuneUndo? = null,
 )
 
 object PerfCommands {

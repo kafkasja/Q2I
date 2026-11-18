@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.q2i.core.GamePreset
 import dev.q2i.core.PerfProfile
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -51,6 +52,12 @@ fun PerfDialog(ui: PerfUi, vm: HealthViewModel, busy: String?) {
                                 items(ui.choices, key = { it.pkg }) { g -> Choice(g.label, game == g.pkg) { game = g.pkg } }
                             }
                         }
+                    }
+                }
+                if (tab == 1 && game != null) {
+                    item {
+                        // One tap fills the controls below; Custom keeps whatever they hold.
+                        PresetPicker(GamePreset.of(gameProfile)) { p -> if (p != GamePreset.CUSTOM) gameProfile = p.profile ?: PerfProfile() }
                     }
                 }
                 item {

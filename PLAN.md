@@ -166,6 +166,12 @@ Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build 
 - Optional "clean launch" (section 3.5).
 - Not built yet: bundled presets for common games, and settings for games started from Meta's own library.
 
+#### 3.6.1 Game presets and "Tune all my games" — built
+- `GamePreset` (core `GamePresets.kt`): Default (no game settings), Balanced (dynamic foveation only), Smooth (90 Hz, foveation 2, dynamic), Sharp (1.2x eye texture, foveation 2, dynamic), Long battery (72 Hz, CPU 2 / GPU 2, foveation 3, dynamic), Custom (the detailed controls, unchanged). Values stay within stock limits: CPU/GPU 0-4, foveation 0-3, eye texture at most 1.2x.
+- Stored as plain values in `perf.json` `games` (no new field per game): older versions, the launch path and the restore scripts see a normal profile. The preset is recognised again from the values; anything else is Custom.
+- The game's sheet in the Library and the "One game" settings tab show the presets with one sentence on the trade-off; a tap saves at once (Undo in the message). Cards show a small badge with the preset.
+- "Tune all my games" (Library header): a starting rule (Balanced, Prefer smooth, Prefer battery), then a preview of every VR game that is not Meta's own, each line adjustable; games with custom values keep them unless changed. Apply writes `perf.json` `games` and `tuneUndo` (previous and new profile per changed game). Undo (message action or "Undo last tune-up") restores the previous profiles, except games changed by hand since. No device change is involved (props are only set at game start), so "Undo everything" and the restore scripts are unaffected.
+
 ### 3.7 Works while closed
 Q2I does not need to stay open. Once a change is applied it stays in effect:
 
@@ -420,7 +426,7 @@ Writes are atomic (temporary file, fsync, rename). "`.bak`" means the file's las
 | `profiles.json` | private | yes | `{schema: 1, profiles: [{id, name, base, actions: {"<pkg>": action}}]}` | Profiles editor | `.bak`; reads as empty, refuses writes |
 | `log.jsonl` (+ `log.1.jsonl`) | private | yes, line by line | One JSON object per line: `{t, kind, pkg, detail, by, ok}`; kind = disable / enable / sleep / wake / prop / restore / drift / info / error; by = user / profile / boot / drift / restore. Over 2 000 lines or 1 MB: newest 1 500 kept, older lines to `log.1.jsonl` | everything that changes the headset | bad lines skipped |
 | `optimizations.json` | private | yes | `{schema, records: [{id, status, appliedAt, revertedAt, packages, settingBefore, settingAfter, freedBytes, before: {baseline}, overridesBefore}]}`, append-only history; latest record per id counts. Ids: `auto_sleep`, `proximity_warning`, `sleep_background`, `auto_update_apps`, `clear_caches`, `clean_files`, `clean_leftovers`, `perf_profile`, `doze_allowlist_ocms`, `pause_os_updates`; status `applied` / `reverted` / `done` | `OptimizationEngine`, `UpdateControl` | `.bad`; unknown ids skipped |
-| `perf.json` | private | yes | `{schema, games: {"<pkg>": profile}, session: {pkg, props, startedAt} \| null}`; `session` = game props set and not put back yet | `PerfEngine`, `GameLauncher` | `.bad` |
+| `perf.json` | private | yes | `{schema, games: {"<pkg>": profile}, session: {pkg, props, startedAt} \| null}`; `session` = game props set and not put back yet; optional `tuneUndo: {at, before, after}` = what the last "Tune all my games" changed (section 3.6.1) | `PerfEngine`, `GameLauncher` | `.bad` |
 | `battery.csv` | private | no | CSV `epochS,elapsedS,boot,level,ccUah,curUa,mV,dC,plugged,idle,reason`; reason = PERIODIC / LEVEL_CHANGE / PLUG_CHANGE / BOOT / APP_START. 35 days, about 400 KB at most | `BatterySampler` | bad lines skipped |
 | `controllers.csv` | private | no | CSV `epochS,side,pct,status`; a line on change or every 6 h; 35 days, about 120 KB at most | `ControllerSampler`, `SessionReporter` | bad lines skipped |
 | `session-reports.json` | private | no | `{schema, reports: [{pkg, startedAt, endedAt, durationS, close, exitDetail, maxThermalStatus, frames, cleanLaunch}]}`, newest 200 | `SessionReporter` | unreadable = empty |
