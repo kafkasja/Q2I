@@ -646,3 +646,38 @@ page can't claim the headset (that is check 6).
     showed before.
 
 Undo for the whole session: More tools → Undo everything (or `tools/q2i-restore`), then set Q2I up again.
+
+## 14. Saved games and the internet filter (30 min, needs a small game with a save, and Wi-Fi)
+
+Saves (play the game once so it has a save first):
+
+1. **Scan:** Library > Unused (or the app's Uninstall) on the game. Pass: the dialog shows "Looking for saved
+   games…", then "Keep a copy of my saves · <size>" ticked. Compare with
+   `adb shell "find /sdcard/Android/data/<pkg> -type f -exec stat -c '%s|%n' {} +"`: the size counts only files
+   outside cache/logs/il2cpp/Unity folders and under 64 MB.
+2. **Backup and uninstall:** confirm. Pass: "Backing up saves 1 of 1…", then "Uninstalled … Saves backed up
+   (<size>)". `adb shell ls -R /sdcard/Q2I/Saves` shows `<label>-<pkg>-<date>/data/files/…` and `q2i-saves.json`;
+   no `.q2ipart-*` folder is left.
+3. **Restore:** reinstall the game, open it once until its menu shows, quit. Library > Files > Saved games >
+   Restore… > "Restore and overwrite". Pass: "Saves of <game> restored"; a second entry "saves replaced by a
+   restore" appears; the game starts with the old progress. Undo in the snackbar brings the newer save back.
+   Check `adb shell ls -ln /sdcard/Android/data/<pkg>/files` that the restored files are readable by the game
+   (the game loads them; owner/group like the files the game made itself).
+4. **Restore before first run:** uninstall, reinstall, don't open the game, Restore. Pass: "hasn't made its folder
+   yet", with "Open game"; nothing written to `Android/data/<pkg>`.
+5. **Low space:** only if easy to arrange. Pass: "Saves weren't fully backed up … Not enough free space";
+   "Keep the apps" uninstalls nothing.
+
+Internet filter (Settings > Internet):
+
+6. **Before:** `adb shell settings get global private_dns_mode` and `private_dns_specifier`: both `null`.
+7. **Block ads and trackers:** tap it. Pass within ~10 s: "Block ads and trackers is on"; the settings read
+   `hostname` / `dns.adguard-dns.com`; `/sdcard/Android/data/dev.q2i/files/state/dns.json` has
+   `"original":{}`. Store, login (sign out of nothing; just open the Store and a friend list), a multiplayer
+   lobby and Air Link still work. Write down anything that stops working.
+8. **Family filter** and **Custom** (`dns.adguard-dns.com` typed as `tls://DNS.AdGuard-DNS.com`): same checks.
+9. **Automatic switch back:** Custom `dns.invalid-server-q2i.com`. Pass: "couldn't reach Meta's servers, so Q2I
+   switched it back"; the settings are what they were before.
+10. **Off / Undo everything / PC script:** each one puts both settings back to `null` (`settings get` prints
+   `null`), and dns.json no longer has `original`. For the PC script: switch a filter on, run
+   `tools/q2i-restore.ps1 -DryRun`, then for real. Pass: it lists "Private DNS: back to automatic (not set)".

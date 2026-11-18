@@ -75,6 +75,9 @@ fun SettingsScreen(
         PowerPanel()
         QuietModeRow()
 
+        SectionHeader("Internet", "Block ads, trackers or adult websites on the whole headset.", Modifier.padding(top = Space.s))
+        PrivateDnsPanel(vm)
+
         SectionHeader("Sleep and downloads", "45 fps check, keep awake for downloads, and what happens while the headset sleeps.", Modifier.padding(top = Space.s))
         PowerGuardsSettings()
 
@@ -214,6 +217,7 @@ fun SettingsScreen(
                 "System updates: allowed again".takeIf { updates.config.osMode != dev.q2i.core.OsUpdateMode.OFF },
                 "Automatic app updates: back on".takeIf { updates.config.components.isNotEmpty() },
                 "Shell mode: off, Horizon Home is the home again".takeIf { state.shell.enabled },
+                "Recording quality: back to Meta's own".takeIf { state.applied.props.keys.any(dev.q2i.core.CaptureProp::isCaptureKey) },
             ),
             confirmLabel = if (total > 0) "Restore $total ${if (total == 1) "app" else "apps"}" else "Restore everything",
             danger = true,

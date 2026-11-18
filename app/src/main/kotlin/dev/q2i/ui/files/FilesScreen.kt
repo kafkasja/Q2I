@@ -118,8 +118,9 @@ fun FilesScreen(
                 when (val p = s.place) {
                     is Place.Folder -> FolderPane(p.path, s, vm, readOnly, onReconnect)
                     Place.Trash -> TrashPane(s, vm)
-                    Place.Captures -> CapturesPane(s, vm, health, healthVm, openCleanup)
+                    Place.Captures -> CapturesPane(s, vm, health, healthVm, openCleanup, readOnly, onReconnect)
                     Place.Storage -> StoragePane(s, vm, health, healthVm, openCleanup)
+                    Place.Saves -> SavesPane(s, vm)
                 }
             }
             s.viewer?.let { ViewerOverlay(it, s, vm) }
@@ -372,12 +373,16 @@ private fun CleanupPanel(health: HealthUiState, healthVm: HealthViewModel, openC
 }
 
 @Composable
-private fun ColumnScope.CapturesPane(s: FilesUiState, vm: FilesViewModel, health: HealthUiState, healthVm: HealthViewModel, openCleanup: (OptId) -> Unit) {
+private fun ColumnScope.CapturesPane(
+    s: FilesUiState, vm: FilesViewModel, health: HealthUiState, healthVm: HealthViewModel, openCleanup: (OptId) -> Unit,
+    readOnly: ReadOnly?, onReconnect: (Boolean) -> Unit,
+) {
     val grid = rememberLazyGridState()
     ScreenTitle("Captures", "Screenshots and recordings, by month") {
         s.lastOp?.let { op -> SecondaryButton("Undo", enabled = s.busy == null, onClick = vm::undo) }
     }
     CleanupPanel(health, healthVm, openCleanup, leftovers = false)
+    RecordingQualityRow(readOnly, onReconnect)
     BusyPanel(s)
     Box(Modifier.weight(1f).fillMaxWidth()) {
         when (val c = s.captures) {

@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 enum class OptimizePage(val title: String) { IMPROVE("Clean up & speed up"), PROFILES("Profiles"), APPS("Each app") }
 
 /** Pages inside the Library tab. */
-enum class LibraryPage(val title: String) { GAMES("Games & apps"), FILES("Files") }
+enum class LibraryPage(val title: String) { GAMES("Games & apps"), FILES("Files"), PLAYTIME("Play time") }
 
 /** Settings and its two detail pages. */
 enum class SettingsPage { MAIN, HEALTH, ACTIVITY }

@@ -114,6 +114,8 @@ class AppContainer(context: Context) {
     val health = HealthStore(store.dir, context.getExternalFilesDir(null)?.let { File(it, "state") })
     val diagnostics = ChainedReader(listOf(AppDumpReader(), BridgeReader(bridge)))
     val perf = PerfEngine(bridge, store, health, clock)
+    /** Recording quality (Files → Captures); its props sit in applied.json next to the performance props. */
+    val captureQuality = dev.q2i.core.CaptureQualityEngine(bridge, store, clock)
     val optimizer = OptimizationEngine(bridge, engine, health, perf, clock)
     val healthRepo = HealthRepository(context, diagnostics, bridge, health, catalog, engine, clock)
 
@@ -136,6 +138,17 @@ class AppContainer(context: Context) {
     /** Uninstalling your own apps (full uninstall, then the folders the OS left) and finding what they left in shared storage. */
     val uninstaller = dev.q2i.core.Uninstaller(bridge) { kind, pkg, detail, ok -> engine.log(kind, pkg, detail, dev.q2i.core.LogBy.user, ok) }
     val leftoverFinder = dev.q2i.data.LeftoverFinder(context.applicationContext)
+
+    /** Game save backups in Q2I/Saves, made before an uninstall and put back from Files > Saved games. */
+    val saves = dev.q2i.core.SaveBackup(
+        bridge, clock, log = { kind, pkg, detail, ok -> engine.log(kind, pkg, detail, dev.q2i.core.LogBy.user, ok) },
+    ) { cmd, timeout -> bridge.run(cmd, timeout) }
+
+    /** Private DNS filters (Settings > Internet); dns.json sits with the other state files and is mirrored for the PC script. */
+    val privateDns = dev.q2i.core.PrivateDnsControl(
+        dev.q2i.net.AndroidGlobalSettings(context.applicationContext, bridge), dev.q2i.net.AndroidDnsProbe(),
+        store.dir, store.log, clock, store.mirrorDir,
+    )
 
     // Update control: updates.json lives in device-protected storage (read before unlock), mirrored like the other state files.
     val updateStore = UpdateStore(UpdatePause.dir(context), context.getExternalFilesDir(null)?.let { File(it, "state") })

@@ -31,7 +31,7 @@ function haveBash(): boolean {
 const canRun = haveBash();
 
 interface Scenario {
-    files: Partial<Record<"snapshot" | "applied" | "optimizations" | "updates" | "quiet" | "notifications" | "power", unknown>>;
+    files: Partial<Record<"snapshot" | "applied" | "optimizations" | "updates" | "quiet" | "notifications" | "dns" | "power", unknown>>;
     installed: string[];
     disabled: string[];
     buckets?: Record<string, number>;
@@ -149,6 +149,7 @@ const FULL: Scenario = {
             },
         },
         quiet: { journal: { previous: "priority" } },
+        dns: { schema: 1, original: { mode: "opportunistic" }, set: { mode: "hostname", specifier: "dns.adguard-dns.com" } },
         notifications: {
             blocked: {
                 "com.good": { original: { granted: true, flags: ["USER_SET", "REVIEW_REQUIRED"] } },
@@ -183,6 +184,8 @@ describe.skipIf(!canRun)("same plan as tools/q2i-restore.sh", () => {
         expect(web.commands).toContain("am set-standby-bucket com.d rare");
         expect(web.commands).toContain("am set-standby-bucket com.h active");
         expect(web.commands).toContain("cmd notification set_dnd priority");
+        expect(web.commands).toContain("settings delete global private_dns_specifier");
+        expect(web.commands).toContain("settings put global private_dns_mode opportunistic");
         expect(web.commands).toContain("pm set-permission-flags --user 0 com.good android.permission.POST_NOTIFICATIONS user-set review-required");
         expect(web.commands).toContain("pm disable dev.q2i/dev.q2i.shell.ShellStarterReceiver");
         expect(web.commands.join("\n")).not.toMatch(/reboot|evil|EVIL/);

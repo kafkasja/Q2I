@@ -20,6 +20,8 @@
         with the permission flags they had before.
       * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
         switched it on for a game (only when it is still on as Q2I set it).
+      * dns.json (if present): puts Private DNS (the ad or family filter) back exactly as it
+        was before Q2I changed it; a setting that wasn't there is deleted again.
       * power.json (if present): lets the headset sleep again if Q2I kept it awake for downloads,
         turns Wi-Fi and Bluetooth back on if the sleep guard turned them off, switches Android's
         battery saver back on if Q2I switched it off, and stops the sleep guard until Q2I is opened.
@@ -50,7 +52,7 @@
     uninstall Q2I, only show what would be undone, quit). Q2I-Restore.cmd passes it. The
     "Go ahead?" question still comes before anything changes.
 .PARAMETER StateFrom
-    Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json / power.json saved earlier (every run saves a copy and
+    Folder with snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json / dns.json / power.json saved earlier (every run saves a copy and
     prints where). Use it when Q2I's files on the headset are gone.
 
 .NOTES
@@ -131,8 +133,9 @@ $optimizations = $null
 $updates = $null
 $quiet = $null
 $notifications = $null
+$dns = $null
 $power = $null
-$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json', 'quiet.json', 'notifications.json', 'power.json')
+$StateFiles = @('snapshot.json', 'applied.json', 'optimizations.json', 'updates.json', 'quiet.json', 'notifications.json', 'dns.json', 'power.json')
 if ($StateFrom) {
     Write-Step "Reading saved state from $StateFrom"
     if (-not (Test-Path -LiteralPath $StateFrom -PathType Container)) { Exit-WithError "Folder not found: $StateFrom" }
@@ -149,6 +152,7 @@ if ($StateFrom) {
             'updates.json' { $updates = $j }
             'quiet.json' { $quiet = $j }
             'notifications.json' { $notifications = $j }
+            'dns.json' { $dns = $j }
             'power.json' { $power = $j }
         }
     }
@@ -176,6 +180,7 @@ if ($StateFrom) {
             'updates.json' { $updates = $j }
             'quiet.json' { $quiet = $j }
             'notifications.json' { $notifications = $j }
+            'dns.json' { $dns = $j }
             'power.json' { $power = $j }
         }
     }
@@ -356,6 +361,25 @@ if ($null -ne $quiet -and (Test-Has $quiet 'journal') -and $quiet.journal -is [S
     }
 }
 
+# ---- dns.json: Private DNS filter (Settings > Internet)
+# Only the three Android modes and a checked server name reach the shell; a missing (null)
+# original means the setting wasn't there, so it is deleted.
+if ($null -ne $dns -and (Test-Has $dns 'original') -and $dns.original -is [System.Management.Automation.PSCustomObject]) {
+    $o = $dns.original
+    $dnsMode = if ((Test-Has $o 'mode') -and $null -ne $o.mode) { [string]$o.mode } else { $null }
+    $dnsSpec = if ((Test-Has $o 'specifier') -and $null -ne $o.specifier) { [string]$o.specifier } else { $null }
+    $dnsOk = ($null -eq $dnsMode -or @('off', 'opportunistic', 'hostname') -ccontains $dnsMode) -and
+        ($null -eq $dnsSpec -or ($dnsSpec.Length -le 253 -and $dnsSpec -cmatch '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'))
+    if (-not $dnsOk) {
+        Write-Warn 'Ignoring an unknown Private DNS setting in dns.json'
+    } else {
+        if ($null -eq $dnsSpec) { Add-Action 'android' 'Private DNS: server back to not set' 'settings delete global private_dns_specifier' }
+        else { Add-Action 'android' "Private DNS: server back to $dnsSpec" "settings put global private_dns_specifier $dnsSpec" }
+        if ($null -eq $dnsMode) { Add-Action 'android' 'Private DNS: back to automatic (not set)' 'settings delete global private_dns_mode' }
+        else { Add-Action 'android' "Private DNS: back to $dnsMode" "settings put global private_dns_mode $dnsMode" }
+    }
+}
+
 # ---- notifications.json: apps whose notifications Q2I blocked
 # Fixed permission and commands; package names are checked and flags come from a fixed list.
 $NotifPerm = 'android.permission.POST_NOTIFICATIONS'
@@ -443,7 +467,7 @@ if ($plan.Count -eq 0) {
 if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.props) {
     $props = @($applied.props.PSObject.Properties | ForEach-Object { $_.Name })
     if ($props.Count -gt 0) {
-        Write-Info "Performance properties set by Q2I ($($props -join ', ')) reset at the next headset restart."
+        Write-Info "Performance and recording-quality properties set by Q2I ($($props -join ', ')) reset at the next headset restart."
     }
 }
 if ($autoSleepNote) { Write-Info $autoSleepNote }

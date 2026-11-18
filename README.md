@@ -176,8 +176,9 @@ setup showed. The report contains no network names, serial numbers or account na
 
 **In the headset (easiest):** open Q2I, go to **Settings**, then **Undo everything Q2I did**, and press
 **Restore everything**. This switches every app back on, puts back sleep, performance, Do not disturb and
-notification settings, stops the update pause, turns Meta's automatic app updates back on, switches
-Shell mode and the sleep guard off, and puts back Wi-Fi, Bluetooth, battery saver and normal sleep. Then you can uninstall Q2I like any app: App Library, Unknown Sources, the three dots next to
+notification settings, stops the update pause, turns Meta's automatic app updates back on, turns the internet
+filter off, switches Shell mode and the sleep guard off, and puts back Wi-Fi, Bluetooth, battery saver and normal
+sleep. Then you can uninstall Q2I like any app: App Library, Unknown Sources, the three dots next to
 Q2I, **Uninstall**.
 
 **From a computer** (if the headset's screen is hard to use, or Q2I won't open): plug the headset in and use
@@ -334,8 +335,19 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
   freed.
 - Per-game performance settings (refresh rate, CPU/GPU level, eye-texture size, foveation), applied when the
   game starts and put back when it ends.
+- Game presets: pick Smooth, Balanced, Sharp or Long battery for a game with one tap, keep Meta's default,
+  or choose Custom for the detailed controls. Each preset says what it costs (for example "Smoother motion,
+  uses more battery"), and the game's card shows which one it uses. "Tune all my games" in the Library gives
+  every VR game a preset at once: start from Balanced, Prefer smooth or Prefer battery, check or change each
+  game in the list, then apply. Games with your own custom settings keep them, and Undo puts every game back.
+- Tip: to reach Q2I faster, open it once, then drag its icon from the app library onto the dock.
 - Quiet mode: turns on Do not disturb for games started from Q2I and puts it back afterwards. Meta's own
   pop-ups may ignore it.
+- Play time (Library > Play time): how long you played each game today, this week, per day for the last 7
+  days and per week for the last 4 weeks, and your most played games. Games started from Meta's menu count
+  too; time with the headset off your head doesn't. Each game's options show "Played 3 h 20 min this week".
+  The headset only keeps the details for about a week, so Q2I saves daily totals and your history keeps
+  growing. Optional daily goal with a gentle reminder (off unless you set one).
 
 ### Debloat profiles and per-app control
 - Profiles: **Minimal** (everything optional off), **Balanced** (promotions, Explore, Horizon Worlds,
@@ -376,8 +388,28 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
   Copies and moves never overwrite; deleted files go to a 7-day trash with Undo.
 - Picture, video and text viewers, APK install (with OBB files), captures grouped by month and app, and
   storage used per app.
+- Recording quality (Files > Captures): **Default (Meta)**, **Sharp** (wide 1920 x 1080, best for YouTube),
+  **Small files** (good for sending) or **Smooth motion** (every frame instead of every second one). Q2I sets
+  it again after each restart; choose Default or Undo everything to go back.
 - Access to `Android/data` and `Android/obb` through the bridge, since Android 14 blocks apps from reading
   them directly.
+
+### Saved games
+- When you uninstall a game, Q2I can keep a copy of its saves first ("Keep a copy of my saves", ticked when it
+  finds some). The copy goes to `Q2I/Saves` on the headset; caches, logs and downloaded game content are left
+  out, so it stays small. If the copy fails, Q2I asks before it uninstalls anything.
+- After you reinstall the game, open it once, then go to **Library > Files > Saved games** and press
+  **Restore**. This overwrites the game's current saves, so Q2I keeps a copy of those first and offers Undo.
+- Games that use Meta's cloud backup may also have their saves online. Q2I can't see those, and some games keep
+  saves where no other app can reach them.
+
+### Internet filter
+- **Settings > Internet** can block ads and trackers, or adult websites too ("Family filter"), on the whole
+  headset, using AdGuard's free DNS servers. You can also type the name of your own DNS server (NextDNS,
+  Control D and similar).
+- After every switch Q2I checks that Meta's servers still answer, and switches back by itself if they don't.
+- Ads in some free games may stop loading and a few links may not open: turn it off if something stops working.
+  Off puts back exactly what the headset had before, and so do Undo everything and the restore script.
 
 ### Shell mode (optional)
 - Q2I can open by itself after you unlock the headset and after you quit a game, so it works like your home
@@ -473,9 +505,9 @@ choice 3 in Q2I-Setup) once Q2I shows "Connected".
   ask), `-StateFrom <folder>` / `--state-from <folder>` (use state files saved by an earlier run; every run
   saves a copy and prints where), `-Address`, `-Serial`, `-AdbPath` / `--adb`, `-Guided` / `--guided`.
   It reads Q2I's state files from the headset (snapshot, applied changes, optimizations, update pause, quiet
-  mode, notification blocking) and runs only fixed commands with checked values: it re-enables packages,
+  mode, notification blocking, internet filter) and runs only fixed commands with checked values: it re-enables packages,
   puts back standby buckets and background-run settings, allows system updates and Meta's automatic app
-  updates again, lets blocked apps notify again, puts Do not disturb back, and switches Shell mode off. It
+  updates again, lets blocked apps notify again, puts Do not disturb and Private DNS back, and switches Shell mode off. It
   never reboots the headset and never touches packages that the snapshot, the applied list or the catalog
   don't mention. Exit codes: 0 ok, 1 error, 2 not a Quest, 3 cancelled, 4 some commands failed.
 - After uninstalling, Q2I's connection key stays authorized until you revoke USB debugging authorizations in

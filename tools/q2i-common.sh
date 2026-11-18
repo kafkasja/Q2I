@@ -505,6 +505,11 @@ elif q == "components":
     if isinstance(c, dict):
         for k in sorted(c):
             out.append(s(k).replace("\n", " ").replace("\t", " ") + "\t" + s(c[k]).replace("\n", " ").replace("\t", " "))
+elif q == "dnsorig":
+    o = d.get("original")
+    def n(v):
+        return "null" if v is None else s(v).replace("\n", " ").replace("\t", " ")
+    out = ["\t".join(["1", n(o.get("mode")), n(o.get("specifier"))])] if isinstance(o, dict) else []
 sys.stdout.write("".join(x + "\n" for x in out))
 '
 
@@ -515,8 +520,10 @@ sys.stdout.write("".join(x + "\n" for x in out))
 # updmode (updates.json osMode, "off" when missing), components (updates.json: name TAB
 # original state, sorted by name), quietprev (quiet.json: the Do not disturb level to put back,
 # nothing when none is pending), notifications (notifications.json: pkg TAB 1|0 granted
-# before TAB original flags, comma-separated), power (power.json: guard-on TAB keep-awake TAB
-# Wi-Fi off by Q2I TAB Bluetooth off by Q2I TAB battery saver off by Q2I, each 1|0). Returns non-zero if the file can't be parsed.
+# before TAB original flags, comma-separated), dnsorig (dns.json: 1 TAB original mode TAB
+# original specifier, "null" for unset; nothing when Q2I hasn't changed Private DNS), power (power.json:
+# guard-on TAB keep-awake TAB Wi-Fi off by Q2I TAB Bluetooth off by Q2I TAB battery saver off by Q2I, each 1|0).
+# Returns non-zero if the file can't be parsed.
 json_query() {
     local q=$1 f=$2 filter
     if [ "$JSON_TOOL" = jq ]; then
@@ -531,6 +538,7 @@ json_query() {
             updmode) filter='.osMode // "off" | tostring' ;;
             quietprev) filter='if (.journal | type) == "object" and .journal.previous != null then (.journal.previous | tostring) else empty end' ;;
             notifications) filter='(.blocked // {}) | to_entries | sort_by(.key)[] | [.key, (if .value.original.granted == true then "1" else "0" end), ((.value.original.flags // []) | map(tostring) | join(","))] | @tsv' ;;
+            dnsorig) filter='if (.original | type) == "object" then ["1", (.original.mode // "null" | tostring), (.original.specifier // "null" | tostring)] | @tsv else empty end' ;;
             power) filter='[(if ((.config | type) == "object") and (.config.wifiOff == true or .config.bluetoothOff == true or .config.autoKeepAwake == true or ((.config.powerOffHours | type) == "number" and .config.powerOffHours > 0)) then "1" else "0" end), (if (.keepAwake | type) == "object" then "1" else "0" end), (if (.sleep | type) == "object" and .sleep.wifiOffByQ2i == true then "1" else "0" end), (if (.sleep | type) == "object" and .sleep.bluetoothOffByQ2i == true then "1" else "0" end), (if (.saver | type) == "object" then "1" else "0" end)] | @tsv' ;;
             components) filter='(.components // {}) | to_entries | sort_by(.key)[] | [.key, (.value | tostring)] | @tsv' ;;
             optimizations) filter='(.records // [])[] | select(type == "object" and .id != null and .status != null) | [(.id | tostring), (.status | tostring), (.settingBefore // "" | tostring)] | @tsv' ;;

@@ -72,6 +72,7 @@ import dev.q2i.core.LibraryAppPrefs
 import dev.q2i.core.LibraryFilter
 import dev.q2i.core.LibraryQuery
 import dev.q2i.core.LibrarySort
+import dev.q2i.core.GamePreset
 import dev.q2i.core.PerfProfile
 import dev.q2i.core.formatBytes
 import dev.q2i.core.relativeTime
@@ -115,6 +116,7 @@ fun LibraryScreen(
     Column(Modifier.fillMaxSize()) {
         ScreenTitle("Library", if (s.loading) "Looking for your games and apps…" else subtitle(s)) {
             SearchField(s.query, "Search your library", vm::setQuery)
+            SecondaryButton("Tune all my games", enabled = !s.loading) { vm.openTune() }
             SecondaryButton("Launch options") { vm.openLaunchOptions() }
         }
         val usesBridge = s.profiles.isNotEmpty() || s.file.cleanLaunch.enabled || s.file.apps.values.any { it.cleanLaunch == true }
@@ -188,6 +190,7 @@ fun LibraryScreen(
                         items(s.view.all, key = { it.pkg }) { app ->
                             GameCard(
                                 app, s.file.prefs(app.pkg), s.coverRev, s.launching?.takeIf { it.pkg == app.pkg }?.stage,
+                                preset = s.preset(app),
                                 detail = detailLine(app, s.file.prefs(app.pkg), s.file.sort, s.now),
                                 enabled = s.launching == null,
                                 onPlay = { vm.play(app.pkg) }, onMore = { vm.openApp(app.pkg) },
@@ -202,6 +205,7 @@ fun LibraryScreen(
     when (val d = s.dialog) {
         is LibraryDialog.App -> s.app(d.pkg)?.let { LibraryAppDialog(it, s, vm, canUninstall(it.pkg)) { vm.dismissDialog(); onUninstall(it.pkg) } }
         LibraryDialog.Options -> LaunchOptionsDialog(s, vm, readOnly, onReconnect)
+        LibraryDialog.Tune -> TuneAllDialog(s, vm)
         is LibraryDialog.TurnOn -> ConfirmDialog(
             title = "Turn on ${s.label(d.pkg)}?",
             summary = if (readOnly == null) "${s.label(d.pkg)} is turned off. Turn it on to play it." else readOnly.text,
@@ -231,6 +235,7 @@ private fun LazyGridScope.sections(s: LibraryUiState, vm: LibraryViewModel) {
                     val prefs = s.file.prefs(app.pkg)
                     GameCard(
                         app, prefs, s.coverRev, s.launching?.takeIf { it.pkg == app.pkg }?.stage,
+                        preset = s.preset(app),
                         detail = LibraryQuery.lastPlayed(app, prefs)?.let { "Played ${relativeTime(it, s.now)}" },
                         enabled = s.launching == null,
                         width = if (first) 460.dp else 300.dp,
@@ -248,6 +253,7 @@ private fun LazyGridScope.sections(s: LibraryUiState, vm: LibraryViewModel) {
                 items(s.view.favourites, key = { "f-" + it.pkg }) { app ->
                     GameCard(
                         app, s.file.prefs(app.pkg), s.coverRev, s.launching?.takeIf { it.pkg == app.pkg }?.stage,
+                        preset = s.preset(app),
                         detail = null, enabled = s.launching == null, width = 260.dp,
                         onPlay = { vm.play(app.pkg) }, onMore = { vm.openApp(app.pkg) },
                     )
@@ -259,6 +265,10 @@ private fun LazyGridScope.sections(s: LibraryUiState, vm: LibraryViewModel) {
         item(span = { GridItemSpan(maxLineSpan) }, key = "h-all") { SectionHeader("All apps", modifier = Modifier.padding(top = Space.m)) }
     }
 }
+
+/** The game's preset for its badge; 2D apps take no game settings. */
+private fun LibraryUiState.preset(app: LibraryApp): GamePreset =
+    if (app.kind == AppKind.VR) GamePreset.of(profiles[app.pkg]) else GamePreset.DEFAULT
 
 private fun detailLine(app: LibraryApp, prefs: LibraryAppPrefs, sort: LibrarySort, now: Instant): String? = when {
     sort == LibrarySort.SIZE -> app.sizeBytes?.let(::formatBytes)
@@ -301,6 +311,7 @@ private fun GameCard(
     prefs: LibraryAppPrefs,
     coverRev: Int,
     launching: LaunchStage?,
+    preset: GamePreset,
     detail: String?,
     enabled: Boolean,
     onPlay: () -> Unit,
@@ -325,6 +336,11 @@ private fun GameCard(
                 Icons.Filled.MoreVert, "More for ${app.label}",
                 Modifier.align(Alignment.TopEnd).padding(Space.xs), background = Q2IColors.bg.copy(alpha = 0.6f), onClick = onMore,
             )
+            if (preset != GamePreset.DEFAULT && launching == null) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(Space.s).background(Q2IColors.bg.copy(alpha = 0.8f), RoundedCornerShape(8.dp))) {
+                    PresetBadge(preset)
+                }
+            }
             if (hero && launching == null) {
                 Row(
                     Modifier.align(Alignment.BottomStart).padding(Space.l).background(Q2IColors.action, RoundedCornerShape(12.dp))
@@ -388,6 +404,8 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
     val vr = app.kind == AppKind.VR
     val saved = s.profiles[app.pkg]
     var edited by remember(app.pkg, saved) { mutableStateOf(saved ?: PerfProfile()) }
+    val preset = GamePreset.of(saved)
+    var custom by remember(app.pkg) { mutableStateOf(preset == GamePreset.CUSTOM) }
     val clean = s.file.cleanLaunchFor(app.pkg)
     val changes = vr && (saved != null || clean)
     AlertDialog(
@@ -397,7 +415,10 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
         containerColor = Q2IColors.surfaceRaised,
         title = {
             Column {
-                Text(app.label, style = MaterialTheme.typography.titleLarge)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                    Text(app.label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f, fill = false))
+                    if (vr) PresetBadge(preset)
+                }
                 Text(dialogSubtitle(app, prefs, s.now), style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
             }
         },
@@ -409,6 +430,7 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
                         if (changes) SecondaryButton("Play without changes", enabled = s.launching == null) { vm.play(app.pkg, plain = true) }
                     }
                 }
+                item { PlaytimeLine(app.pkg) }
                 if (vr) item { PowerSavingNotice() }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -441,17 +463,27 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                             Text("Game settings", style = MaterialTheme.typography.titleMedium)
-                            PerfControls(edited) { edited = it }
+                            PresetPicker(if (custom) GamePreset.CUSTOM else preset) { p ->
+                                if (p == GamePreset.CUSTOM) {
+                                    custom = true
+                                } else {
+                                    custom = false
+                                    vm.setPreset(app.pkg, p)
+                                }
+                            }
+                            if (custom) {
+                                PerfControls(edited) { edited = it }
+                                Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                                    SecondaryButton("Save game settings", enabled = edited != (saved ?: PerfProfile())) {
+                                        vm.saveGameProfile(app.pkg, edited.takeIf { it != PerfProfile() })
+                                    }
+                                    if (saved != null) QuietButton("Remove") { custom = false; vm.saveGameProfile(app.pkg, null) }
+                                }
+                            }
                             Text(
                                 "Used when you start the game from Q2I. Q2I switches back to your all-games setting when the game ends.",
                                 style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                                SecondaryButton("Save game settings", enabled = edited != (saved ?: PerfProfile())) {
-                                    vm.saveGameProfile(app.pkg, edited.takeIf { it != PerfProfile() })
-                                }
-                                if (saved != null) QuietButton("Remove") { vm.saveGameProfile(app.pkg, null) }
-                            }
                         }
                     }
                 }

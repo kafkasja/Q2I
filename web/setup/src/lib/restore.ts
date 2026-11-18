@@ -21,6 +21,7 @@ export const STATE_FILES = [
     "updates.json",
     "quiet.json",
     "notifications.json",
+    "dns.json",
     "power.json",
 ] as const;
 export type StateFileName = (typeof STATE_FILES)[number];
@@ -44,7 +45,10 @@ export const NOTIFICATION_FLAGS: Readonly<Record<string, string>> = {
     REVOKED_COMPAT: "revoked-compat",
     REVOKE_WHEN_REQUESTED: "revoke-when-requested",
 };
-export const NOTIF_PERM = "android.permission.POST_NOTIFICATIONS";
+/** Private DNS modes dns.json may name, and the server name rule (the app's own check). */
+export const DNS_MODES: readonly string[] = ["off", "opportunistic", "hostname"];
+export const DNS_HOST_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+export const NOTIF_PERM ="android.permission.POST_NOTIFICATIONS";
 export const SHELL_STARTER = `${PKG}/dev.q2i.shell.ShellStarterReceiver`;
 export const SHELL_QUERY = `cmd package query-receivers --components -a android.intent.action.BOOT_COMPLETED -p ${PKG}`;
 
@@ -71,6 +75,7 @@ export type ActionKind =
     | "dnd"
     | "notifications"
     | "shell"
+    | "dns"
     | "power";
 
 export interface RestoreAction {
@@ -88,6 +93,7 @@ export interface StateFiles {
     updates?: unknown;
     quiet?: unknown;
     notifications?: unknown;
+    dns?: unknown;
     power?: unknown;
 }
 
@@ -425,6 +431,26 @@ export function buildRestorePlan(
         }
     }
 
+    // ---- dns.json: Private DNS filter. Only the three Android modes and a checked server name reach
+    // the shell; a missing original value means the setting wasn't there, so it is deleted.
+    if (isObj(files.dns) && isObj(files.dns.original)) {
+        const o = files.dns.original;
+        const mode = o.mode === undefined || o.mode === null ? null : oneLine(s(o.mode));
+        const spec = o.specifier === undefined || o.specifier === null ? null : oneLine(s(o.specifier));
+        const ok =
+            (mode === null || DNS_MODES.includes(mode)) &&
+            (spec === null || (spec.length <= 253 && DNS_HOST_RE.test(spec)));
+        if (!ok) plan.warnings.push("Ignoring an unknown Private DNS setting in dns.json");
+        else {
+            if (spec === null)
+                add("android", "Private DNS: server back to not set", "settings delete global private_dns_specifier", "dns");
+            else add("android", `Private DNS: server back to ${spec}`, `settings put global private_dns_specifier ${spec}`, "dns");
+            if (mode === null)
+                add("android", "Private DNS: back to automatic (not set)", "settings delete global private_dns_mode", "dns");
+            else add("android", `Private DNS: back to ${mode}`, `settings put global private_dns_mode ${mode}`, "dns");
+        }
+    }
+
     // ---- notifications.json: apps whose notifications Q2I blocked. Fixed permission and commands;
     // package names are checked and flags come from a fixed list.
     if (isObj(files.notifications)) {
@@ -560,6 +586,10 @@ export function describeAction(a: RestoreAction): string {
                   : "Clear the block on its notifications";
         case "shell":
             return "Switch off Shell mode (Horizon Home is the home again)";
+        case "dns":
+            return a.command.includes("private_dns_mode")
+                ? "Put the internet filter (Private DNS) back as it was"
+                : "Put the internet filter's server back as it was";
         case "power":
             return a.what.startsWith("sleep guard")
                 ? "Stop Q2I's sleep guard (until you open Q2I)"
