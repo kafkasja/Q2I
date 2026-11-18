@@ -55,6 +55,7 @@ fun PlacesColumn(s: FilesUiState, vm: FilesViewModel, modifier: Modifier = Modif
             PlaceRow("Download", Q2IIcons.Download, inFolder(FilePaths.DOWNLOAD)) { vm.openFolder(FilePaths.DOWNLOAD) }
             PlaceRow("Captures", Q2IIcons.Image, s.place == Place.Captures) { vm.open(Place.Captures) }
             PlaceRow("Storage", Q2IIcons.Storage, s.place == Place.Storage) { vm.open(Place.Storage) }
+            PlaceRow("Saved games", Q2IIcons.Restore, s.place == Place.Saves) { vm.open(Place.Saves) }
             PlaceRow("Apps' data", Q2IIcons.Folder, inFolder(FilePaths.ANDROID_DATA), locked = !s.bridgeConnected) { vm.openFolder(FilePaths.ANDROID_DATA) }
             PlaceRow("Game files", Q2IIcons.Storage, inFolder(FilePaths.ANDROID_OBB), locked = !s.bridgeConnected) { vm.openFolder(FilePaths.ANDROID_OBB) }
             if (s.pinned.isNotEmpty()) {

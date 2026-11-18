@@ -90,7 +90,8 @@ fun explain(path: String, label: String?): Explanation? {
         FilePaths.isUnder(path, "$r/QuestAppVersionSwitcher/Backups") -> Explanation("An app backup made by QuestAppVersionSwitcher.", false)
         listOf("ModData", "BMBFData", "QuestPatcher", "QuestAppVersionSwitcher/Mods").any { FilePaths.isUnder(path, "$r/$it") } ->
             Explanation("Mod files used by a mod manager.", true)
-        FilePaths.isUnder(path, FilePaths.BACKUP_DIR) -> Explanation("A game save backup made by Q2I.", true)
+        FilePaths.isUnder(path, FilePaths.BACKUP_DIR) || FilePaths.isUnder(path, FilePaths.SAVES_DIR) ->
+            Explanation("A game save backup made by Q2I. Restore it from Files > Saved games.", true)
         name.endsWith(".apk", true) -> Explanation("An app installer. Installed apps don't need it any more.", false)
         name.endsWith(".obb", true) -> Explanation("Game files waiting to be copied next to their game.", true)
         dev.q2i.core.FileNames.kind(name, false) == FileKind.SPLIT_APK -> Explanation("Split app package: Q2I can't install these yet.", false)

@@ -17,6 +17,8 @@
 #     with the permission flags they had before.
 #   * quiet.json (if present): puts Do not disturb back to the level it had before quiet mode
 #     switched it on for a game (only when it is still on as Q2I set it).
+#   * dns.json (if present): puts Private DNS (the ad or family filter) back exactly as it was
+#     before Q2I changed it; a setting that wasn't there is deleted again.
 #   * Shell mode: if it is on, switches it off (disables Q2I's starter component), so Horizon
 #     Home is the headset's home again. Q2I notices and shows that it was switched off from a PC.
 # Never reboots the headset and never touches packages that the snapshot, applied.json or
@@ -31,7 +33,7 @@ Usage: q2i-restore.sh [options]
   --dry-run           print the commands instead of running them
   --uninstall         also uninstall Q2I after restoring
   --yes               don't ask for confirmation
-  --state-from <dir>  use snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json saved earlier
+  --state-from <dir>  use snapshot.json / applied.json / optimizations.json / updates.json / quiet.json / notifications.json / dns.json saved earlier
                       (every run saves a copy and prints where) instead of reading them
                       from the headset
   --address <ip[:port]>
@@ -114,11 +116,11 @@ init_adb "$ADB_PATH"
 select_quest "$ADDRESS" "$SERIAL"
 
 # ---- state files
-SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""; UPDATES=""; QUIET=""; NOTIFICATIONS=""
+SNAPSHOT=""; APPLIED=""; OPTIMIZATIONS=""; UPDATES=""; QUIET=""; NOTIFICATIONS=""; DNS=""
 if [ -n "$STATE_FROM" ]; then
     step "Reading saved state from $STATE_FROM"
     [ -d "$STATE_FROM" ] || die "Folder not found: $STATE_FROM"
-    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json dns.json; do
         if [ ! -f "$STATE_FROM/$name" ]; then info "$name not found"; continue; fi
         require_json_tool
         if ! json_query takenAt "$STATE_FROM/$name" >/dev/null 2>&1; then warn "Could not parse $name"; continue; fi
@@ -129,13 +131,14 @@ if [ -n "$STATE_FROM" ]; then
             optimizations.json) OPTIMIZATIONS="$STATE_FROM/$name" ;;
             updates.json) UPDATES="$STATE_FROM/$name" ;;
             quiet.json) QUIET="$STATE_FROM/$name" ;;
+            dns.json) DNS="$STATE_FROM/$name" ;;
             notifications.json) NOTIFICATIONS="$STATE_FROM/$name" ;;
         esac
     done
 else
     step "Reading Q2I's state from the headset"
     COPY_DIR="${TMPDIR:-/tmp}/q2i-restore-$(date +%Y%m%d-%H%M%S)"
-    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json; do
+    for name in snapshot.json applied.json optimizations.json updates.json quiet.json notifications.json dns.json; do
         if ! adb_shell 30 "ls $STATE_DIR/$name"; then info "$name not found"; continue; fi
         mkdir -p "$COPY_DIR"
         local_file="$COPY_DIR/$name"
@@ -152,6 +155,7 @@ else
             optimizations.json) OPTIMIZATIONS=$local_file ;;
             updates.json) UPDATES=$local_file ;;
             quiet.json) QUIET=$local_file ;;
+            dns.json) DNS=$local_file ;;
             notifications.json) NOTIFICATIONS=$local_file ;;
         esac
     done
@@ -345,6 +349,36 @@ if [ -n "$QUIET" ]; then
             fi ;;
         *) warn "Ignoring an unknown Do not disturb level in quiet.json" ;;
     esac
+fi
+
+# ---- dns.json: Private DNS filter (Settings > Internet)
+# Only the three Android modes and a checked server name reach the shell; "null" means the
+# setting wasn't there before, so it is deleted.
+if [ -n "$DNS" ]; then
+    dns_line=$(json_query dnsorig "$DNS" | head -n 1)
+    if [ -n "$dns_line" ]; then
+        dns_mode=$(printf '%s' "$dns_line" | cut -f2)
+        dns_spec=$(printf '%s' "$dns_line" | cut -f3)
+        dns_ok=1
+        case "$dns_mode" in null|off|opportunistic|hostname) ;; *) dns_ok="" ;; esac
+        if [ "$dns_spec" != null ]; then
+            if [ "${#dns_spec}" -gt 253 ] || ! printf '%s' "$dns_spec" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'; then dns_ok=""; fi
+        fi
+        if [ -z "$dns_ok" ]; then
+            warn "Ignoring an unknown Private DNS setting in dns.json"
+        else
+            if [ "$dns_spec" = null ]; then
+                add_action android "Private DNS: server back to not set" "settings delete global private_dns_specifier"
+            else
+                add_action android "Private DNS: server back to $dns_spec" "settings put global private_dns_specifier $dns_spec"
+            fi
+            if [ "$dns_mode" = null ]; then
+                add_action android "Private DNS: back to automatic (not set)" "settings delete global private_dns_mode"
+            else
+                add_action android "Private DNS: back to $dns_mode" "settings put global private_dns_mode $dns_mode"
+            fi
+        fi
+    fi
 fi
 
 # ---- notifications.json: apps whose notifications Q2I blocked

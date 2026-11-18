@@ -137,6 +137,17 @@ class AppContainer(context: Context) {
     val uninstaller = dev.q2i.core.Uninstaller(bridge) { kind, pkg, detail, ok -> engine.log(kind, pkg, detail, dev.q2i.core.LogBy.user, ok) }
     val leftoverFinder = dev.q2i.data.LeftoverFinder(context.applicationContext)
 
+    /** Game save backups in Q2I/Saves, made before an uninstall and put back from Files > Saved games. */
+    val saves = dev.q2i.core.SaveBackup(
+        bridge, clock, log = { kind, pkg, detail, ok -> engine.log(kind, pkg, detail, dev.q2i.core.LogBy.user, ok) },
+    ) { cmd, timeout -> bridge.run(cmd, timeout) }
+
+    /** Private DNS filters (Settings > Internet); dns.json sits with the other state files and is mirrored for the PC script. */
+    val privateDns = dev.q2i.core.PrivateDnsControl(
+        dev.q2i.net.AndroidGlobalSettings(context.applicationContext, bridge), dev.q2i.net.AndroidDnsProbe(),
+        store.dir, store.log, clock, store.mirrorDir,
+    )
+
     // Update control: updates.json lives in device-protected storage (read before unlock), mirrored like the other state files.
     val updateStore = UpdateStore(UpdatePause.dir(context), context.getExternalFilesDir(null)?.let { File(it, "state") })
     val updates = UpdateControl(bridge, updateStore, engine, health, clock)
