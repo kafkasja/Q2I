@@ -51,12 +51,12 @@ data class BarRow(val id: String, val label: String, val value: Double, val deta
 
 data class BarPart(val label: String, val bytes: Long, val color: Color)
 
-private val axisStyle = Q2IType.chartAxis.copy(color = Q2IColors.textDim)
+internal val axisStyle = Q2IType.chartAxis.copy(color = Q2IColors.textDim)
 private val tipStyle = Q2IType.chartTip.copy(color = Q2IColors.text)
-private val labelStyle = Q2IType.chartLabel.copy(color = Q2IColors.text)
+internal val labelStyle = Q2IType.chartLabel.copy(color = Q2IColors.text)
 
 /** Tracks the pointer (controller rays send hover as Move events) inside a chart. */
-private fun Modifier.hover(key: Any? = Unit, onMove: (Offset?) -> Unit) = pointerInput(key) {
+internal fun Modifier.hover(key: Any? = Unit, onMove: (Offset?) -> Unit) = pointerInput(key) {
     awaitPointerEventScope {
         while (true) {
             val e = awaitPointerEvent()
@@ -68,7 +68,7 @@ private fun Modifier.hover(key: Any? = Unit, onMove: (Offset?) -> Unit) = pointe
     }
 }
 
-private fun DrawScope.tooltip(tm: TextMeasurer, text: String, anchor: Offset) {
+internal fun DrawScope.tooltip(tm: TextMeasurer, text: String, anchor: Offset) {
     val layout = tm.measure(text, tipStyle)
     val pad = 10.dp.toPx()
     val w = layout.size.width + pad * 2

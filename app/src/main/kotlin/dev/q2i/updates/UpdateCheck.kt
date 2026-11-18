@@ -13,6 +13,7 @@ import dev.q2i.core.LogBy
 import dev.q2i.core.LogKind
 import dev.q2i.core.UpdateCommands
 import dev.q2i.core.UpdateEvent
+import dev.q2i.core.UpdatePlanner
 import dev.q2i.core.UpdatePolicy
 import dev.q2i.core.UpdatesConfig
 import kotlinx.coroutines.CancellationException
@@ -58,9 +59,15 @@ object UpdateCheck {
             c.engine.log(LogKind.error, UpdateCommands.UPDATER, "Update pause check failed: ${e.message}", by, false)
             null
         }
-        if (event != null) {
+        // "Update when Q2I supports it": a Q2I update may have brought a catalog for a newer Horizon OS version.
+        val target = UpdatePlanner.supportedTarget(
+            c.catalogs.filter { it.file.device.isEmpty() || it.file.device == Build.DEVICE }.mapNotNull { it.file.vrosBuild },
+            c.vrosBuild,
+        )
+        val opened = c.updates.followPlan(Build.FINGERPRINT, c.vrosBuild, target, by)
+        if (event != null || opened) {
             UpdatePause.sync(context).onFailure {
-                c.engine.log(LogKind.error, UpdateCommands.UPDATER, "Could not pause system updates again: ${it.message}", by, false)
+                c.engine.log(LogKind.error, UpdateCommands.UPDATER, "Could not change the system update pause: ${it.message}", by, false)
             }
         }
         return event

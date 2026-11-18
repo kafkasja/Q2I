@@ -1,0 +1,44 @@
+ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)
+Last Timestamp of Persistence Into Persistent Storage: 2026-11-18 13:59:27.456
+  package: com.AgainstGravity.RecRoom
+    Historical Process Exit for uid=10141
+        ApplicationExitInfo #0:
+          timestamp=2026-08-24 23:40:17.164 pid=12096 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=13 (OTHER KILLS BY SYSTEM) subreason=1000 (UNKNOWN) status=0 procState=8
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #1:
+          timestamp=2026-06-23 00:31:34.159 pid=24250 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=13 (OTHER KILLS BY SYSTEM) subreason=1000 (UNKNOWN) status=0 procState=8
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #2:
+          timestamp=2025-10-21 21:47:38.694 pid=7847 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=13 (OTHER KILLS BY SYSTEM) subreason=1000 (UNKNOWN) status=0 procState=8
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #3:
+          timestamp=2025-01-18 18:17:27.417 pid=7361 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=13 (OTHER KILLS BY SYSTEM) subreason=1000 (UNKNOWN) status=0 procState=8
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #4:
+          timestamp=2024-04-26 18:39:40.356 pid=23960 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=2 (SIGNALED) subreason=0 (UNKNOWN) status=9 procState=8
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #5:
+          timestamp=2024-04-06 13:47:35.771 pid=24261 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=2 (SIGNALED) subreason=0 (UNKNOWN) status=9 procState=8
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #6:
+          timestamp=2023-07-19 22:37:15.567 pid=7268 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=2 (SIGNALED) subreason=0 (UNKNOWN) status=9 procState=0
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #7:
+          timestamp=2023-05-02 18:05:08.631 pid=5684 realUid=10141 packageUid=10141 definingUid=10141 user=0
+          process=com.AgainstGravity.RecRoom reason=2 (SIGNALED) subreason=3 (TOO MANY EMPTY PROCS) status=9 procState=0
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null

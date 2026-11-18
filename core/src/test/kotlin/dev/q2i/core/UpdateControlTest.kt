@@ -188,7 +188,8 @@ class UpdateControlTest {
         val c = store.readConfig()
         assertEquals(OsUpdateMode.UPDATING, c.osMode)
         assertEquals("B1", c.updatingFromBuild)
-        assertTrue(shell.commands.isEmpty())
+        // Only the read of Meta's package list for "What Meta changed" (it fails here, which never blocks the update).
+        assertEquals(listOf(UpdateCommands.LIST_ALL_PACKAGES), shell.commands)
     }
 
     @Test fun requestCheck() = runBlocking {

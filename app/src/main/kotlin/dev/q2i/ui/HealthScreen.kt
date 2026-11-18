@@ -77,6 +77,7 @@ fun HealthScreen(vm: HealthViewModel, state: HealthUiState, readOnly: ReadOnly?,
                 }
                 SecondaryButton("Export report", enabled = !state.cardsLoading) { vm.exportReport() }
                 SecondaryButton("Refresh", enabled = state.busy == null) { vm.refresh(force = true) }
+                PowerQuickActions()
             }
             if (!state.cardsLoading) {
                 ReadOnlyNotice(readOnly?.let { it.copy(text = it.text + " Battery, memory and history still work.") }, reconnect)
@@ -84,8 +85,11 @@ fun HealthScreen(vm: HealthViewModel, state: HealthUiState, readOnly: ReadOnly?,
         }
         item { BatterySection(vm, state) }
         item { HistorySection(vm, state) }
+        item { StandbySection(vm, state) }
+        item { ControllersSection(state) }
         item { ThermalSection(state.thermal, reconnectNow) }
         item { MemorySection(state) }
+        item { WifiSection(state) { vm.refresh(force = true) } }
         item { BackgroundSection(vm, state, reconnectNow) }
         item { StorageSection(state, reconnectNow) }
         item { OptimizeSection(vm, state, reconnectNow) }
@@ -182,6 +186,8 @@ private fun BatterySection(vm: HealthViewModel, state: HealthUiState) {
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim, modifier = Modifier.padding(top = Space.m),
                 )
             }
+            Gap(Space.m)
+            ChargeReminderRow(vm, state)
         }
     }
 }

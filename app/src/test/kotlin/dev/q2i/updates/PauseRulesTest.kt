@@ -34,6 +34,12 @@ class PauseRulesTest {
         assertTrue(PauseRules.shouldBlock(updating, t0.plus(Duration.ofMinutes(30)), "oculus/hollywood/2"))
     }
 
+    @Test fun planWindowLastsUntilTheBuildChanges() {
+        val open = UpdatePolicy.openUntilNewBuild(paused, t0, build)
+        assertFalse(PauseRules.shouldBlock(open, t0.plus(Duration.ofDays(30)), build), "no 24-hour limit")
+        assertTrue(PauseRules.shouldBlock(open, t0.plus(Duration.ofMinutes(5)), "oculus/hollywood/2"), "blocks before unlock after the update")
+    }
+
     @Test fun windowCheckRunsJustAfterTheEnd() {
         val end = t0.plus(Duration.ofHours(24))
         assertEquals(Duration.ofHours(24).toMillis() + PauseRules.GRACE_MS, PauseRules.delayUntil(end, t0))

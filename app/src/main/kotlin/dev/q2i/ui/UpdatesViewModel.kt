@@ -14,12 +14,15 @@ import dev.q2i.core.AppUpdateState
 import dev.q2i.core.Baseline
 import dev.q2i.core.LogBy
 import dev.q2i.core.LogKind
+import dev.q2i.core.MetaChanges
 import dev.q2i.core.OptResult
 import dev.q2i.core.OptimizationEngine
 import dev.q2i.core.OsUpdateMode
 import dev.q2i.core.PauseServiceState
 import dev.q2i.core.PauseStatus
 import dev.q2i.core.UpdateCommands
+import dev.q2i.core.UpdatePlan
+import dev.q2i.core.UpdatePlanner
 import dev.q2i.core.UpdatePolicy
 import dev.q2i.core.UpdatesConfig
 import dev.q2i.updates.UpdateCheck
@@ -60,6 +63,20 @@ data class UpdatesUiState(
     val securityPatch: String = "",
     val reminderDue: Boolean = false,
     val askToPause: Boolean = false,
+    /** ro.vros.build.version; null when unknown. */
+    val vros: Int? = null,
+    /** The newest Horizon OS version a bundled catalog covers. */
+    val newestCatalog: Int? = null,
+    /** The version "Update when Q2I supports it" would let through ([UpdatePlanner.supportedTarget]). */
+    val supportedTarget: Int? = null,
+    /** Q2I has Meta's package list for the installed build, so it can show what the next update changes. */
+    val listRecorded: Boolean = false,
+    /** The last Horizon OS update's changes to Meta's apps. */
+    val changes: MetaChanges? = null,
+    /** Package -> name, for the changes list. */
+    val labels: Map<String, String> = emptyMap(),
+    /** Packages Q2I turned off itself (a re-enabled one is shown as such). */
+    val q2iTurnedOff: Set<String> = emptySet(),
     val busy: String? = null,
     val message: String? = null,
 ) {
@@ -87,6 +104,8 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
 
     /** A pause is waiting for the user's answer in the VPN consent dialog. */
     @Volatile private var pendingPause = false
+    /** The plan to record with that pause. */
+    @Volatile private var pendingPlan: UpdatePlan? = null
     @Volatile private var bridgeReadAt = 0L
     private var refreshJob: Job? = null
 
@@ -120,6 +139,8 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
         if (c.updates.settle(Build.FINGERPRINT, LogBy.user) != null) {
             UpdatePause.sync(app).onFailure { message("Could not pause system updates again: ${it.message}") }
         }
+        val target = UpdatePlanner.supportedTarget(catalogVersions(), c.vrosBuild)
+        if (c.updates.followPlan(Build.FINGERPRINT, c.vrosBuild, target, LogBy.user)) letUpdateThrough(app, auto = true)
         val config = c.updateStore.readConfigOrNull()
         val cfg = config ?: UpdatesConfig()
         var status = UpdatePause.serviceStore(app).readStatus()
@@ -145,7 +166,19 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
             due -> c.updates.downloadedWhilePaused()
             else -> prev.downloadedBytes
         }
-        if (bridge && due) bridgeReadAt = SystemClock.elapsedRealtime()
+        if (bridge && due) {
+            bridgeReadAt = SystemClock.elapsedRealtime()
+            // Keeps Meta's package list current for this build; after an update, finds what Meta changed.
+            c.updates.trackBuild(Build.FINGERPRINT, c.vrosBuild, fresh = true)?.let {
+                message("Horizon OS was updated. Settings > Updates shows what Meta changed.")
+            }
+        }
+        val history = c.updateStore.readHistory()
+        val changes = history.lastChanges
+        val labels = changes?.let { ch ->
+            (ch.added + ch.removed + ch.reEnabled + ch.turnedOff).associateWith { p -> c.catalog?.get(p)?.label ?: p }
+        }.orEmpty()
+        val turnedOff = runCatching { c.store.readApplied().disabled.toSet() }.getOrDefault(emptySet())
         val now = Instant.now()
         _state.update {
             it.copy(
@@ -160,6 +193,13 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
                 securityPatch = patchDate(Build.VERSION.SECURITY_PATCH),
                 reminderDue = UpdatePolicy.reminderDue(cfg, now),
                 askToPause = config != null && cfg.osMode == OsUpdateMode.OFF && !c.updatesAsked,
+                vros = c.vrosBuild,
+                newestCatalog = catalogVersions().maxOrNull(),
+                supportedTarget = target,
+                listRecorded = history.snapshot?.build == Build.FINGERPRINT,
+                changes = changes,
+                labels = labels,
+                q2iTurnedOff = turnedOff,
             )
         }
     }
@@ -178,7 +218,32 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
         }
     }
 
-    private fun pause() = run("Pausing system updates…") {
+    /**
+     * Stay / when supported / always. Stay and when-supported need the pause (VPN consent may come first); always
+     * allows updates. Changing between the first two while paused only records the plan.
+     */
+    override fun setPlan(plan: UpdatePlan) {
+        val mode = _state.value.config.osMode
+        when {
+            plan == UpdatePlan.ALWAYS -> setOsPaused(false)
+            mode == OsUpdateMode.OFF -> pause(plan)
+            plan == UpdatePlan.STAY && mode == OsUpdateMode.UPDATING -> run("Pausing system updates…") {
+                val r = c.updates.pauseNow()
+                if (!r.ok) return@run report(r)
+                c.updates.choosePlan(plan)
+                startPauseAndReport("Staying on this version. System updates are paused.")
+            }
+            else -> run("Saving…") {
+                report(c.updates.choosePlan(plan))
+                val target = UpdatePlanner.supportedTarget(catalogVersions(), c.vrosBuild)
+                if (c.updates.followPlan(Build.FINGERPRINT, c.vrosBuild, target, LogBy.user)) letUpdateThrough(getApplication(), auto = true)
+            }
+        }
+    }
+
+    override fun dismissChanges() = run("Saving…") { c.updates.dismissChanges() }
+
+    private fun pause(plan: UpdatePlan? = null) = run("Pausing system updates…") {
         val app = getApplication<Application>()
         var consent = VpnService.prepare(app)
         if (consent != null && c.bridge.isConnected) {
@@ -196,22 +261,29 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
         }
         if (consent != null) {
             pendingPause = true
+            pendingPlan = plan
             _events.emit(UpdatesEvent.NeedVpnConsent(consent))
             return@run
         }
-        val r = c.updates.pauseOs(baseline())
+        val r = c.updates.pauseOs(baseline(), plan)
         c.updatesAsked = true
         if (!r.ok) return@run report(r)
         startPauseAndReport("System updates are paused")
+        if (plan == UpdatePlan.WHEN_SUPPORTED) {
+            val target = UpdatePlanner.supportedTarget(catalogVersions(), c.vrosBuild)
+            if (c.updates.followPlan(Build.FINGERPRINT, c.vrosBuild, target, LogBy.user)) letUpdateThrough(app, auto = true)
+        }
     }
 
     /** After the consent dialog. Refused: nothing changes (updates.json stays as it was). */
     fun vpnConsentResult(granted: Boolean) {
         val wanted = pendingPause
+        val plan = pendingPlan
         pendingPause = false
+        pendingPlan = null
         when {
             !wanted -> Unit
-            granted -> pause()
+            granted -> pause(plan)
             else -> message("Q2I can't pause updates without your OK")
         }
     }
@@ -219,7 +291,7 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
     /** Lets one update through: stop the tunnel, ask Meta's updater to check (bridge), open Software update. */
     override fun updateNow() = run("Allowing this update…") {
         val app = getApplication<Application>()
-        val r = c.updates.updateNow(Build.FINGERPRINT)
+        val r = c.updates.updateNow(Build.FINGERPRINT, c.vrosBuild)
         if (!r.ok) return@run report(r)
         // The pause comes back by itself when the window ends, even if Q2I isn't opened again.
         UpdatePolicy.windowEndsAt(c.updates.config())?.let { UpdateCheck.scheduleWindowEnd(app, it) }
@@ -263,6 +335,19 @@ class UpdatesViewModel(app: Application) : AndroidViewModel(app), UpdatesActions
     fun message(text: String) = _state.update { it.copy(message = text) }
 
     // ---- Helpers ----
+
+    /** Horizon OS versions the bundled catalogs cover, for this device. */
+    private fun catalogVersions(): List<Int> =
+        c.catalogs.filter { it.file.device.isEmpty() || it.file.device == Build.DEVICE }.mapNotNull { it.file.vrosBuild }
+
+    /** The plan opened an update window: stop the pause and ask Meta's updater to check (bridge). */
+    private suspend fun letUpdateThrough(app: Application, auto: Boolean) {
+        val asked = Instant.now()
+        UpdatePause.sync(app).onFailure { return message("Could not stop the pause: ${it.message}") }
+        UpdatePause.await(app, setOf(PauseServiceState.STOPPED), asked)
+        if (c.bridge.isConnected) c.updates.requestCheck()
+        if (auto) message("Q2I is ready for the next Horizon OS version, so system updates are allowed until it is installed.")
+    }
 
     private suspend fun startPauseAndReport(okText: String) {
         val app = getApplication<Application>()

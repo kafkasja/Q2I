@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,7 +40,12 @@ fun SettingsScreen(
     showIntro: () -> Unit,
 ) {
     var confirmRestore by remember { mutableStateOf(false) }
+    var metaPage by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    if (metaPage) {
+        MetaSettingsPage(onBack = { metaPage = false })
+        return
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         ScreenTitle("Settings")
         DamagedFilesNotice(state.damagedFiles, enabled = state.busy == null) { vm.setAsideDamaged(it) }
@@ -97,6 +103,12 @@ fun SettingsScreen(
 
         SectionHeader("Updates", "Pause Meta's system updates and choose how apps update.", Modifier.padding(top = Space.s))
         UpdatesPanel(updates, updatesVm)
+        MetaChangesPanel(updates, updatesVm)
+        FinalUpdatePanel(updates, updatesVm)
+
+        SectionHeader("Headset", "Restart, power off and quiet games.", Modifier.padding(top = Space.s))
+        PowerPanel(updateStaged = updates.downloadedAnyway)
+        QuietModeRow()
 
         SwitchRow(
             "Reconnect automatically after restart",
@@ -117,11 +129,14 @@ fun SettingsScreen(
         Panel {
             Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 Text("Meta settings", style = MaterialTheme.typography.titleLarge)
-                Text("Shortcuts into the headset's own settings.", style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
+                Text(
+                    "Shortcuts into the headset's own settings: Software update, Storage, Wi-Fi, Bluetooth and Quick settings, " +
+                        "plus where to find the ones Meta doesn't link to.",
+                    style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    SecondaryButton("Settings") { openSettings(Settings.ACTION_SETTINGS) }
+                    PrimaryButton("Open Meta settings shortcuts") { metaPage = true }
                     SecondaryButton("Apps") { openSettings(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS) }
-                    SecondaryButton("Wi-Fi") { openSettings(Settings.ACTION_WIFI_SETTINGS) }
                     SecondaryButton("Developer options") { openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
                 }
             }

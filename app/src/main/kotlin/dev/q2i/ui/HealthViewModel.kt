@@ -36,6 +36,9 @@ import dev.q2i.core.ThermalSnapshot
 import dev.q2i.core.durationText
 import dev.q2i.health.BatterySampler
 import dev.q2i.health.SnapshotResult
+import dev.q2i.health.ChargeReminder
+import dev.q2i.health.Guards
+import dev.q2i.core.WifiReport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +102,10 @@ data class HealthUiState(
     val perf: PerfUi? = null,
     val showExperimental: Boolean = false,
     val updatedAtEpochS: Long? = null,
+    /** Sleep guard, controller history, recent sessions and the Overview alerts (null until the full read). */
+    val guards: Guards? = null,
+    val wifi: Section<WifiReport> = Section.Loading,
+    val chargeReminder: Boolean = false,
 )
 
 sealed interface HealthEvent {
@@ -111,7 +118,7 @@ sealed interface HealthEvent {
 
 class HealthViewModel(app: Application) : AndroidViewModel(app) {
     private val c = app.container
-    private val _state = MutableStateFlow(HealthUiState(showExperimental = c.showExperimental))
+    private val _state = MutableStateFlow(HealthUiState(showExperimental = c.showExperimental, chargeReminder = ChargeReminder.isOn(app)))
     val state: StateFlow<HealthUiState> = _state
     private val _events = MutableSharedFlow<HealthEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<HealthEvent> = _events
@@ -152,6 +159,13 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
                 last = full
                 lastAt = System.currentTimeMillis()
                 publishFull(full, cards)
+                // Health guards: from files Q2I already keeps, plus one filtered Wi-Fi dump.
+                val guards = withContext(Dispatchers.IO) { runCatching { c.healthRepo.guards(full.snapshot, full.activity) }.getOrNull() }
+                _state.update { it.copy(guards = guards) }
+                val wifi = runCatching { c.healthRepo.wifi() }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                _state.update {
+                    it.copy(wifi = wifi?.let { (r, src) -> Section.Ready(r, src) } ?: Section.Failed("Q2I can't read Wi-Fi right now."))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -528,6 +542,27 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- Misc ----
+
+    /** The charging reminder switch; the screen asks for the notification permission first. */
+    fun setChargeReminder(on: Boolean) {
+        ChargeReminder.setOn(getApplication(), on)
+        _state.update { it.copy(chargeReminder = on) }
+        if (on) {
+            val canNotify = ChargeReminder.canNotify(getApplication())
+            message(
+                if (canNotify) "Q2I will remind you at ${ChargeReminder.LEVEL_PCT} % while charging."
+                else "Q2I isn't allowed to show notifications, so the reminder can't appear. Allow notifications for Q2I in Settings > Apps.",
+            )
+            viewModelScope.launch(Dispatchers.IO) {
+                BatterySampler.now(getApplication())?.let { ChargeReminder.onBattery(getApplication(), it.levelPct, it.plugged) }
+            }
+        }
+    }
+
+    /** Opens Meta's Power settings (Auto sleep, Auto Wake). */
+    fun openPowerSettings() {
+        _events.tryEmit(HealthEvent.OpenSettings(listOf(BATTERY_SAVER_SETTINGS, android.provider.Settings.ACTION_SETTINGS)))
+    }
 
     fun setShowExperimental(on: Boolean) {
         c.showExperimental = on

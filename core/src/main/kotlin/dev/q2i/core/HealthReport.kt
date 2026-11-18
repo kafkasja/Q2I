@@ -132,5 +132,6 @@ object HealthReport {
         DiagCommand.IDLE_WHITELIST -> "Apps that stay awake"
         DiagCommand.RC_PROPS -> "Headset settings set by other tools"
         DiagCommand.ANDROID_FOLDERS -> "App folders"
+        DiagCommand.WIFI_EVENTS -> "Wi-Fi connection history"
     }
 }

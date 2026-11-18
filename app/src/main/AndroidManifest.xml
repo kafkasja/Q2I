@@ -18,6 +18,8 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Health: the optional "unplug at 80 %" charging reminder (off by default) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Files: install an APK with Android's own installer when the system connection is off -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

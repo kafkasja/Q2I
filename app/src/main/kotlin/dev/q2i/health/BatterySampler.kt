@@ -109,6 +109,7 @@ object BatterySampler {
         runCatching { context.container.health.samples.append(s) }
             .onSuccess { LiveReceiver.remember(s.levelPct, s.plugged) }
             .onFailure { Log.e(TAG, "Could not write a battery sample", it) }
+        ChargeReminder.onBattery(context, s.levelPct, s.plugged)
     }
 
     /**
@@ -134,6 +135,7 @@ object BatterySampler {
                 try {
                     runCatching { app.container.health.samples.append(sample(app, n, reason)) }
                         .onFailure { Log.e(TAG, "Could not write a battery sample", it) }
+                    ChargeReminder.onBattery(app, n.levelPct, n.plugged)
                 } finally {
                     pending.finish()
                 }
@@ -163,6 +165,7 @@ class SampleJobService : JobService() {
         scope.launch {
             try {
                 BatterySampler.record(applicationContext, SampleReason.PERIODIC)
+                ControllerSampler.maybeSample(applicationContext)
                 val updating = runCatching { UpdatePause.serviceStore(applicationContext).readConfig().osMode == OsUpdateMode.UPDATING }
                     .getOrDefault(false)
                 if (updating) UpdateCheck.settle(applicationContext, LogBy.drift)

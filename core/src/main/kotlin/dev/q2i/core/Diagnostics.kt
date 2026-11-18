@@ -16,6 +16,8 @@ enum class DiagCommand(val cmd: String, val timeoutMs: Long, val appAllowed: Boo
     IDLE_WHITELIST("dumpsys deviceidle whitelist", 15_000, true),
     RC_PROPS("content call --uri content://com.oculus.rc --method GET_PROPERTY", 15_000, false),
     ANDROID_FOLDERS("du -sk /sdcard/Android/data/* /sdcard/Android/obb/*", 120_000, false),
+    /** StaEventList lines only (connect/disconnect history); the full dump is about 9000 lines. */
+    WIFI_EVENTS("dumpsys wifi | grep -E '^[0-9]{2}-[0-9]{2} [0-9:.]+ [A-Z][A-Z0-9_]+ '", 20_000, true),
 }
 
 /** Where a value came from, shown in the UI as a small caption. */

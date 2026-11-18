@@ -110,6 +110,7 @@ fun OverviewScreen(
         state.applying?.let { p -> item { ApplyingPanel(p) } }
         item { Hero(state, health, storage, openProfiles, openHealth) }
         if (updatesBannerCase(updates) != null) item { UpdatesBanner(updates, updatesVm) }
+        health.guards?.alerts?.takeIf { it.isNotEmpty() }?.let { alerts -> item { HealthAlertsPanel(alerts, openHealth) } }
 
         item { SectionHeader("Suggestions", modifier = Modifier.padding(top = Space.l)) }
         when {

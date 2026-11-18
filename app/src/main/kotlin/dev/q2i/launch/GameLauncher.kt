@@ -23,6 +23,8 @@ import dev.q2i.core.LogKind
 import dev.q2i.core.PerfEngine
 import dev.q2i.core.PerfProfile
 import dev.q2i.core.PropResult
+import dev.q2i.core.QuietMode
+import dev.q2i.core.QuietOutcome
 import dev.q2i.core.SessionPhase
 import dev.q2i.core.StateStore
 import dev.q2i.data.LibraryRepository
@@ -79,6 +81,9 @@ class GameLauncher(
 ) {
     private val mutex = Mutex()
 
+    /** Do not disturb while a game started here runs (Settings > Quiet mode); put back when its session ends. */
+    val quiet = QuietMode(bridge, store.dir, store.log, clock)
+
     private data class Launch(val id: Long, val pkg: String)
 
     /** The most recent prepare (set under [mutex]). Its id is the session id the watcher reports back with. */
@@ -128,6 +133,7 @@ class GameLauncher(
                         }
                     }
                     if (vr && !watched && props.isNotEmpty()) notes += "Q2I puts your settings back when you return to it."
+                    if (vr) quietStart(at, pkg, notes) else if (quiet.pending) quiet.end(null)
                     library.update { f ->
                         f.withPrefs(pkg) { p -> p.copy(lastLaunchedAt = clock.instant().toString(), launchCount = p.launchCount + 1) }
                     }
@@ -139,6 +145,16 @@ class GameLauncher(
                 }
             }
         }
+
+    private suspend fun quietStart(id: Long, pkg: String, notes: MutableList<String>) {
+        if (!quiet.enabled) return
+        if (!connected) {
+            notes += "Quiet mode is off for this game: Q2I isn't connected."
+            return
+        }
+        val r = quiet.start(id, pkg)
+        if (r.outcome == QuietOutcome.FAILED) notes += r.message + "."
+    }
 
     private suspend fun cleanLaunch(pkg: String, notes: MutableList<String>, onStage: (LaunchStage) -> Unit): CleanLaunchResult? {
         onStage(LaunchStage.CLEANING)
@@ -198,11 +214,14 @@ class GameLauncher(
         GameSessionService.stop(id)
         sessions.clearIf(id)
         runCatching { perf.restoreGlobal() }.onFailure(::rethrowCancellation)
+        quiet.end(id)
     }
 
     /** MainActivity.onResume: put the all-games settings back when no session is being watched. */
     suspend fun restoreIfNoSession(): List<PropResult> = withContext(Dispatchers.IO) {
         mutex.withLock {
+            // Also repairs Do not disturb after a crash or a lost connection (quiet.json keeps the level to put back).
+            if (sessions.active.value == null && quiet.pending) quiet.end(null)
             if (sessions.active.value == null && perf.hasPendingRestore()) perf.restoreGlobal() else emptyList()
         }
     }
@@ -218,8 +237,9 @@ class GameLauncher(
                 Log.i("Q2I", "Session $id of $pkg ended after a newer launch; leaving the settings alone")
                 return@withLock EndResult.SUPERSEDED
             }
+            val quietOk = quiet.end(id).outcome != QuietOutcome.FAILED
             val results = runCatching { perf.restoreGlobal() }.onFailure(::rethrowCancellation).getOrNull()
-            if (results != null && results.all { it.ok }) return@withLock EndResult.DONE
+            if (results != null && results.all { it.ok } && quietOk) return@withLock EndResult.DONE
             if (lastTry) {
                 // The perf.json record stays: the next resume or launch retries.
                 store.log.append(

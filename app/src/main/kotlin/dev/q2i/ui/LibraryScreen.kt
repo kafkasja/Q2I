@@ -1,5 +1,12 @@
 package dev.q2i.ui
 
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import dev.q2i.core.SessionReport
+import dev.q2i.health.HealthFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -407,6 +414,13 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
                     }
                 }
                 if (vr) {
+                    item {
+                        val context = LocalContext.current
+                        val reports by produceState(emptyList<SessionReport>(), app.pkg, s.file) {
+                            value = withContext(Dispatchers.IO) { runCatching { HealthFiles.sessions(context).forPackage(app.pkg) }.getOrDefault(emptyList()) }
+                        }
+                        SessionReportList(reports, prefs.cleanLaunch == true) { vm.setCleanLaunch(app.pkg, true) }
+                    }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                             Text("Clean launch for this game", style = MaterialTheme.typography.titleMedium)

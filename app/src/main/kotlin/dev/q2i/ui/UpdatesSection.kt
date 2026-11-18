@@ -19,6 +19,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.q2i.core.OsUpdateMode
 import dev.q2i.core.PauseServiceState
+import dev.q2i.core.MetaChanges
+import dev.q2i.core.SupportTimeline
+import dev.q2i.core.UpdatePlan
 import dev.q2i.core.UpdatePolicy
 import dev.q2i.core.UpdatesConfig
 import dev.q2i.core.formatBytes
@@ -36,6 +39,8 @@ interface UpdatesActions {
     fun setAppAutoUpdates(automatic: Boolean)
     fun dismissAsk()
     fun openSoftwareUpdate()
+    fun setPlan(plan: UpdatePlan)
+    fun dismissChanges()
 }
 
 private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
@@ -142,7 +147,11 @@ private fun PausedBody(s: UpdatesUiState, vm: UpdatesActions, idle: Boolean) {
 private fun UpdatingBody(s: UpdatesUiState, vm: UpdatesActions, idle: Boolean) {
     val until = dayTime(UpdatePolicy.windowEndsAt(s.config))
     Body(
-        (until?.let { "Updates are allowed until $it, then Q2I pauses them again." } ?: "Updates are allowed for now; Q2I pauses them again soon.") +
+        when {
+            s.config.untilNewBuild -> "Updates are allowed until the next Horizon OS version is installed, then Q2I pauses them again."
+            until != null -> "Updates are allowed until $until, then Q2I pauses them again."
+            else -> "Updates are allowed for now; Q2I pauses them again soon."
+        } +
             (s.downloadedBytes?.takeIf { it > 0 }?.let { " Meta has downloaded ${formatBytes(it)} so far." } ?: ""),
     )
     Actions {
@@ -201,12 +210,13 @@ private fun Busy(text: String) = Row(verticalAlignment = Alignment.CenterVertica
 // ---- Overview banner ----
 
 /** The single Overview banner, highest priority first. */
-enum class UpdatesBannerCase { PROBLEM, DOWNLOADED, REMINDER, UPDATING, ASK }
+enum class UpdatesBannerCase { PROBLEM, DOWNLOADED, CHANGED, REMINDER, UPDATING, ASK }
 
 fun updatesBannerCase(s: UpdatesUiState): UpdatesBannerCase? = when {
     s.loading -> null
     s.problem -> UpdatesBannerCase.PROBLEM
     s.downloadedAnyway -> UpdatesBannerCase.DOWNLOADED
+    s.changes?.seen == false -> UpdatesBannerCase.CHANGED
     s.reminderDue -> UpdatesBannerCase.REMINDER
     s.config.osMode == OsUpdateMode.UPDATING -> UpdatesBannerCase.UPDATING
     s.askToPause -> UpdatesBannerCase.ASK
@@ -228,6 +238,11 @@ fun UpdatesBanner(s: UpdatesUiState, vm: UpdatesActions) {
             }
         }
         UpdatesBannerCase.DOWNLOADED -> Banner(Icons.Filled.Info, downloadedText(s.downloadedBytes), Q2IColors.caution)
+        UpdatesBannerCase.CHANGED -> Banner(
+            Icons.Filled.Info,
+            s.changes?.let { changesSummary(it) + " Details in Settings > Updates." }.orEmpty(),
+            Q2IColors.action,
+        ) { QuietButton("OK", enabled = idle) { vm.dismissChanges() } }
         UpdatesBannerCase.REMINDER -> Banner(
             Icons.Filled.Refresh,
             "System updates have been paused for ${UpdatePolicy.pausedDays(s.config, Instant.now()) ?: 30} days. They include " +
@@ -271,6 +286,8 @@ private object NoUpdatesActions : UpdatesActions {
     override fun setAppAutoUpdates(automatic: Boolean) = Unit
     override fun dismissAsk() = Unit
     override fun openSoftwareUpdate() = Unit
+    override fun setPlan(plan: UpdatePlan) = Unit
+    override fun dismissChanges() = Unit
 }
 
 private val previewPaused = UpdatesUiState(
@@ -289,3 +306,15 @@ private fun UpdatesBannerReminderPreview() = Q2ITheme { UpdatesBanner(previewPau
 @Preview(widthDp = 1100)
 @Composable
 private fun UpdatesPanelPausedPreview() = Q2ITheme { UpdatesPanel(previewPaused.copy(reminderDue = false), NoUpdatesActions) }
+
+@Preview(widthDp = 1100)
+@Composable
+private fun FinalUpdatePreview() = Q2ITheme {
+    FinalUpdatePanel(
+        previewPaused.copy(
+            config = previewPaused.config.copy(plan = UpdatePlan.WHEN_SUPPORTED), vros = 210, newestCatalog = 209, listRecorded = true,
+            changes = MetaChanges("A", "B", 209, 210, "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", added = listOf("com.meta.x"), reEnabled = listOf("com.oculus.explore")),
+        ),
+        NoUpdatesActions,
+    )
+}

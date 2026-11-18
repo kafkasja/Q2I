@@ -36,6 +36,21 @@ import dev.q2i.core.SourceKind
 import dev.q2i.core.StorageScan
 import dev.q2i.core.ThermalSnapshot
 import dev.q2i.core.TimeRange
+import dev.q2i.core.ControllerAlert
+import dev.q2i.core.ControllerAnalyzer
+import dev.q2i.core.ControllerReading
+import dev.q2i.core.HealthAlert
+import dev.q2i.core.HealthAlerts
+import dev.q2i.core.PowerEvent
+import dev.q2i.core.PowerEventType
+import dev.q2i.core.SessionReport
+import dev.q2i.core.StandbyAnalyzer
+import dev.q2i.core.StandbyReport
+import dev.q2i.core.WifiCheck
+import dev.q2i.core.WifiNow
+import dev.q2i.core.WifiReport
+import android.net.wifi.WifiManager
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,6 +65,15 @@ data class SnapshotResult(
     val errors: List<String>,
     /** Foreground intervals used for drain classification (null without usage access). */
     val activity: List<TimeRange>?,
+)
+
+data class Guards(
+    val standby: StandbyReport?,
+    val controllerHistory: List<ControllerReading>,
+    val controllerAlerts: List<ControllerAlert>,
+    /** Newest first. */
+    val sessions: List<SessionReport>,
+    val alerts: List<HealthAlert>,
 )
 
 data class DeleteResult(val deleted: List<CleanupItem>, val failed: List<Pair<CleanupItem, String>>, val freedBytes: Long?)
@@ -126,6 +150,7 @@ class HealthRepository(
         val rc = cmd(DiagCommand.RC_PROPS) { DiagParsers.rcProps(it) }
         val meta = cmd(DiagCommand.LRU) { DiagParsers.lru(it).takeIf { l -> l.isNotEmpty() }?.let(DiagParsers::metaProcesses) }
         val controllers = cmd(DiagCommand.CONTROLLERS) { DiagParsers.controllers(it) }
+        controllers?.let { ControllerSampler.record(context, it) }
         val disk = cmd(DiagCommand.DISKSTATS) { DiagParsers.diskStats(it) }
         val exempt = cmd(DiagCommand.IDLE_WHITELIST) { DiagParsers.idleWhitelist(it).takeIf { s -> s.isNotEmpty() } }
 
@@ -214,6 +239,62 @@ class HealthRepository(
         }
         open.values.forEach { out += TimeRange(it / 1000, end / 1000) }
         return out
+    }
+
+    /** Screen on/off, shutdown and startup since [fromEpochS] (UsageStats keeps several days), or null without usage access. */
+    fun powerEvents(fromEpochS: Long): List<PowerEvent>? {
+        val ops = context.getSystemService(android.app.AppOpsManager::class.java)
+        val mode = ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName)
+        if (mode != android.app.AppOpsManager.MODE_ALLOWED) return null
+        val usm = context.getSystemService(UsageStatsManager::class.java) ?: return null
+        val events = usm.queryEvents(fromEpochS * 1000, clock.millis())
+        val out = mutableListOf<PowerEvent>()
+        val e = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            val type = when (e.eventType) {
+                UsageEvents.Event.SCREEN_INTERACTIVE -> PowerEventType.AWAKE
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> PowerEventType.ASLEEP
+                UsageEvents.Event.DEVICE_SHUTDOWN -> PowerEventType.SHUTDOWN
+                UsageEvents.Event.DEVICE_STARTUP -> PowerEventType.STARTUP
+                else -> null
+            } ?: continue
+            out += PowerEvent(e.timeStamp / 1000, type)
+        }
+        return out
+    }
+
+    /** The current Wi-Fi link from WifiManager plus the connection history (DUMP or the system connection). */
+    suspend fun wifi(): Pair<WifiReport, SourceKind> = withContext(Dispatchers.IO) {
+        val wm = context.applicationContext.getSystemService(WifiManager::class.java)
+        @Suppress("DEPRECATION")
+        val info = wm?.connectionInfo
+        val connected = wm?.isWifiEnabled == true && info != null && info.networkId != -1 && info.frequency > 0
+        val now = WifiNow(
+            connected = connected,
+            frequencyMhz = info?.frequency?.takeIf { connected && it > 0 },
+            rssiDbm = info?.rssi?.takeIf { connected && it > -127 && it < 0 },
+            linkMbps = info?.linkSpeed?.takeIf { connected && it > 0 },
+            standard = info?.wifiStandard?.takeIf { connected && it > 0 },
+        )
+        val out = runCatching { reader.read(DiagCommand.WIFI_EVENTS) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        val nowS = clock.instant().epochSecond
+        val events = out?.let { WifiCheck.parseEvents(it.stdout, nowS, ZoneId.systemDefault()) }
+        WifiCheck.check(now, events, nowS) to (out?.source ?: SourceKind.APP)
+    }
+
+    /** Sleep guard, controller history and the newest game session, from files Q2I already keeps. */
+    fun guards(s: DiagnosticsSnapshot, activity: List<TimeRange>?): Guards {
+        val now = s.takenAtEpochS
+        val samples = health.samples.readSince(now - StandbyAnalyzer.LOOKBACK_S - 86_400)
+        val cap = DrainAnalyzer.capacityMah(s.checkin?.learnedMah, s.battery, designMah)
+        val power = runCatching { powerEvents(now - StandbyAnalyzer.LOOKBACK_S - 2 * 86_400) }.getOrNull()
+        val standby = StandbyAnalyzer.latest(samples, activity, power, cap, now, ZoneId.systemDefault())
+        val readings = runCatching { HealthFiles.controllers(context).readSince(now - 7 * 86_400) }.getOrDefault(emptyList())
+        val ctrlAlerts = ControllerAnalyzer.alerts(readings, activity, now)
+        val sessions = runCatching { HealthFiles.sessions(context).read() }.getOrDefault(emptyList())
+        val alerts = HealthAlerts.from(standby, s.vrPower?.autoSleepMs, ctrlAlerts, sessions.lastOrNull(), ::label, now)
+        return Guards(standby, readings, ctrlAlerts, sessions.takeLast(10).reversed(), alerts)
     }
 
     private val storageRoot: File get() = Environment.getExternalStorageDirectory()

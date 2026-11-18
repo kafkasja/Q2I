@@ -19,6 +19,7 @@ import dev.q2i.core.SessionEvent
 import dev.q2i.core.SessionEventType
 import dev.q2i.core.SessionSignal
 import dev.q2i.core.SessionTracker
+import dev.q2i.health.SessionReporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -98,7 +99,10 @@ class GameSessionService : Service() {
                 for (s in tracker.tick(now, power.isInteractive)) {
                     Log.i(TAG, "Session $pkg: $s")
                     when (s) {
-                        SessionSignal.STARTED -> c.sessions.report(null)
+                        SessionSignal.STARTED -> {
+                            c.sessions.report(null)
+                            SessionReporter.sessionStarted(applicationContext, pkg, launchedAtMs)
+                        }
                         SessionSignal.BLOCKED -> c.sessions.report(LaunchProblem(pkg, ProblemKind.BLOCKED_BY_SYSTEM_MESSAGE))
                         SessionSignal.GAVE_UP -> {
                             // The game may be in front after all (an event the polls missed): check the whole session.
@@ -108,11 +112,15 @@ class GameSessionService : Service() {
                                 tracker = SessionTracker(pkg, launchedAtMs).apply { onEvent(SessionEvent(SessionEventType.RESUMED, pkg, cls, now)) }
                                 tracker.tick(now, power.isInteractive)
                                 c.sessions.report(null)
+                                SessionReporter.sessionStarted(applicationContext, pkg, launchedAtMs)
                             } else {
                                 ended = true // keeps the BLOCKED banner: the game never started and the user should know why
                             }
                         }
-                        SessionSignal.ENDED -> ended = true
+                        SessionSignal.ENDED -> {
+                            ended = true
+                            SessionReporter.sessionEnded(applicationContext, pkg, launchedAtMs)
+                        }
                     }
                 }
                 if (ended) {
@@ -125,6 +133,8 @@ class GameSessionService : Service() {
                 delay(POLL_MS)
             }
         } finally {
+            // Session report (close reason, heat, frame rate); a no-op when the game never started.
+            SessionReporter.sessionEnded(applicationContext, pkg, launchedAtMs)
             c.sessions.clearIf(launchedAtMs)
             wanted.compareAndSet(launchedAtMs, NONE)
             // Only stops the service when no newer start arrived since this one.

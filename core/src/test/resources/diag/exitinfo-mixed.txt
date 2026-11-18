@@ -1,0 +1,56 @@
+ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)
+Last Timestamp of Persistence Into Persistent Storage: 2026-11-18 13:59:27.456
+  package: com.mgatelabs.mobilevrstationthree
+    Historical Process Exit for uid=10035
+        ApplicationExitInfo #0:
+          timestamp=2024-04-06 12:24:19.807 pid=6851 realUid=10035 packageUid=10035 definingUid=10035 user=0
+          process=com.mgatelabs.mobilevrstationthree reason=2 (SIGNALED) subreason=0 (UNKNOWN) status=9 procState=19
+          importance=400 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #1:
+          timestamp=2024-02-21 16:57:05.180 pid=13721 realUid=10035 packageUid=10035 definingUid=10035 user=0
+          process=com.mgatelabs.mobilevrstationthree reason=4 (APP CRASH(EXCEPTION)) subreason=0 (UNKNOWN) status=0 procState=2
+          importance=100 pss=654MB rss=758MB description=crash: java.lang.NullPointerException: Attempt to invoke virtual method 'android.net.Uri android.content.Intent.getData()' on a null object reference state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #2:
+          timestamp=2024-02-03 16:37:46.351 pid=8337 realUid=10035 packageUid=10035 definingUid=10035 user=0
+          process=com.mgatelabs.mobilevrstationthree reason=2 (SIGNALED) subreason=3 (TOO MANY EMPTY PROCS) status=9 procState=8
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #3:
+          timestamp=2023-08-13 14:39:36.170 pid=5289 realUid=10035 packageUid=10035 definingUid=10035 user=0
+          process=com.mgatelabs.mobilevrstationthree reason=2 (SIGNALED) subreason=3 (TOO MANY EMPTY PROCS) status=9 procState=0
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #4:
+          timestamp=2023-07-29 18:36:20.971 pid=5615 realUid=10035 packageUid=10035 definingUid=10035 user=0
+          process=com.mgatelabs.mobilevrstationthree reason=2 (SIGNALED) subreason=3 (TOO MANY EMPTY PROCS) status=9 procState=0
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #5:
+          timestamp=2023-07-19 22:32:52.487 pid=6118 realUid=10035 packageUid=10035 definingUid=10035 user=0
+          process=com.mgatelabs.mobilevrstationthree reason=2 (SIGNALED) subreason=3 (TOO MANY EMPTY PROCS) status=9 procState=0
+          importance=230 pss=0.00 rss=0.00 description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+  package: com.oculus.vrbluetooth
+    Historical Process Exit for uid=1000
+        ApplicationExitInfo #0:
+          timestamp=2024-09-26 23:26:23.265 pid=6347 realUid=1000 packageUid=1000 definingUid=1000 user=0
+          process=com.oculus.vrbluetooth reason=3 (LOW_MEMORY) subreason=3 (TOO MANY EMPTY PROCS) status=0 procState=10
+          importance=300 pss=4.7MB rss=28MB description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #1:
+          timestamp=2024-09-17 00:23:11.884 pid=5082 realUid=1000 packageUid=1000 definingUid=1000 user=0
+          process=com.oculus.vrbluetooth reason=3 (LOW_MEMORY) subreason=4 (TRIM EMPTY) status=9 procState=10
+          importance=300 pss=4.3MB rss=30MB description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #2:
+          timestamp=2024-09-15 23:07:20.702 pid=4855 realUid=1000 packageUid=1000 definingUid=1000 user=0
+          process=com.oculus.vrbluetooth reason=3 (LOW_MEMORY) subreason=4 (TRIM EMPTY) status=9 procState=10
+          importance=300 pss=4.5MB rss=36MB description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null
+        ApplicationExitInfo #3:
+          timestamp=2024-05-06 00:10:04.398 pid=4563 realUid=1000 packageUid=1000 definingUid=1000 user=0
+          process=com.oculus.vrbluetooth reason=3 (LOW_MEMORY) subreason=3 (TOO MANY EMPTY PROCS) status=0 procState=10
+          importance=300 pss=4.4MB rss=34MB description=null state=empty trace=null
+         uptime=0 exitedAppVersion=null

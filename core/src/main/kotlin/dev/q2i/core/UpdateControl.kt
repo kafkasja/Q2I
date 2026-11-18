@@ -33,6 +33,10 @@ data class UpdatesConfig(
     val appUpdatesPaused: Boolean = false,
     /** Component -> its state before Q2I disabled it. Only names from [UpdateCommands.OCMS_AUTO_UPDATE] are acted on. */
     val components: Map<String, ComponentState> = emptyMap(),
+    /** The user's choice for Meta's last updates; null = not chosen (pause and allow work as before). */
+    val plan: UpdatePlan? = null,
+    /** UPDATING that lasts until the build changes instead of 24 hours (opened by [UpdatePlan.WHEN_SUPPORTED]). */
+    val untilNewBuild: Boolean = false,
 )
 
 @Serializable
@@ -65,6 +69,7 @@ data class PauseStatus(
 class UpdateStore(val dir: File, private val mirrorDir: File? = null) {
     private val configFile = File(dir, CONFIG)
     private val statusFile = File(dir, STATUS)
+    private val historyFile = File(dir, HISTORY)
 
     @Volatile
     var lastMirrorError: String? = null
@@ -98,6 +103,17 @@ class UpdateStore(val dir: File, private val mirrorDir: File? = null) {
         return next
     }
 
+    /** update-history.json; a missing or unreadable file is empty (it only feeds "What Meta changed"). */
+    @Synchronized
+    fun readHistory(): UpdateHistory = parseFile(historyFile, UpdateHistory.serializer()) ?: UpdateHistory()
+
+    @Synchronized
+    fun updateHistory(change: (UpdateHistory) -> UpdateHistory): UpdateHistory {
+        val next = change(readHistory())
+        writeAtomically(dir, historyFile, Json.encodeToString(UpdateHistory.serializer(), next))
+        return next
+    }
+
     fun readStatus(): PauseStatus =
         if (statusFile.isFile) parse(statusFile, PauseStatus.serializer()) ?: PauseStatus() else PauseStatus()
 
@@ -111,6 +127,7 @@ class UpdateStore(val dir: File, private val mirrorDir: File? = null) {
     companion object {
         const val CONFIG = "updates.json"
         const val STATUS = "update-pause-status.json"
+        const val HISTORY = "update-history.json"
     }
 }
 
@@ -119,6 +136,9 @@ enum class UpdateEvent { UPDATED, WINDOW_ENDED }
 /** Pure state changes for updates.json. Unparseable instants count as "due" so the safe path wins. */
 object UpdatePolicy {
     val REMIND_AFTER: Duration = Duration.ofDays(30)
+
+    /** "Stay on this version": Meta's security fixes for Quest 2 come quarterly, so one reminder per quarter. */
+    val REMIND_AFTER_STAY: Duration = Duration.ofDays(90)
     val UPDATE_WINDOW: Duration = Duration.ofHours(24)
 
     /** Below this, uid 1061 traffic is metadata or noise, not a downloaded update. */
@@ -126,16 +146,32 @@ object UpdatePolicy {
 
     fun blocks(c: UpdatesConfig): Boolean = c.osMode == OsUpdateMode.PAUSED
 
+    fun remindEvery(c: UpdatesConfig): Duration = if (c.plan == UpdatePlan.STAY) REMIND_AFTER_STAY else REMIND_AFTER
+
     fun pause(c: UpdatesConfig, now: Instant): UpdatesConfig = c.copy(
         osMode = OsUpdateMode.PAUSED,
         pausedSince = now.toString(),
-        remindAfter = now.plus(REMIND_AFTER).toString(),
+        remindAfter = now.plus(remindEvery(c)).toString(),
         updatingSince = null,
         updatingFromBuild = null,
+        untilNewBuild = false,
     )
 
-    fun resume(c: UpdatesConfig): UpdatesConfig =
-        c.copy(osMode = OsUpdateMode.OFF, pausedSince = null, remindAfter = null, updatingSince = null, updatingFromBuild = null)
+    fun resume(c: UpdatesConfig): UpdatesConfig = c.copy(
+        osMode = OsUpdateMode.OFF, pausedSince = null, remindAfter = null, updatingSince = null, updatingFromBuild = null,
+        untilNewBuild = false,
+    )
+
+    /** Records [plan]; while paused, the next reminder follows the plan's interval. */
+    fun choosePlan(c: UpdatesConfig, plan: UpdatePlan, now: Instant): UpdatesConfig {
+        val next = c.copy(plan = plan)
+        return if (next.osMode == OsUpdateMode.PAUSED) next.copy(remindAfter = now.plus(remindEvery(next)).toString()) else next
+    }
+
+    /** PAUSED -> UPDATING until the build changes (the plan found a supported newer version). */
+    fun openUntilNewBuild(c: UpdatesConfig, now: Instant, build: String): UpdatesConfig =
+        if (c.osMode != OsUpdateMode.PAUSED) c
+        else c.copy(osMode = OsUpdateMode.UPDATING, updatingSince = now.toString(), updatingFromBuild = build, untilNewBuild = true)
 
     /** Only from PAUSED; anything else is returned unchanged. */
     fun updateNow(c: UpdatesConfig, now: Instant, build: String): UpdatesConfig =
@@ -143,7 +179,7 @@ object UpdatePolicy {
         else c.copy(osMode = OsUpdateMode.UPDATING, updatingSince = now.toString(), updatingFromBuild = build)
 
     fun snooze(c: UpdatesConfig, now: Instant): UpdatesConfig =
-        if (c.osMode != OsUpdateMode.PAUSED) c else c.copy(remindAfter = now.plus(REMIND_AFTER).toString())
+        if (c.osMode != OsUpdateMode.PAUSED) c else c.copy(remindAfter = now.plus(remindEvery(c)).toString())
 
     fun reminderDue(c: UpdatesConfig, now: Instant): Boolean {
         if (c.osMode != OsUpdateMode.PAUSED) return false
@@ -151,14 +187,21 @@ object UpdatePolicy {
         return !now.isBefore(at)
     }
 
-    /** When the Update now window ends, or null when not UPDATING (or the start time can't be read). */
+    /**
+     * When the Update now window ends, or null when not UPDATING, the start time can't be read, or the window
+     * lasts until the build changes ([UpdatesConfig.untilNewBuild]).
+     */
     fun windowEndsAt(c: UpdatesConfig): Instant? =
-        if (c.osMode != OsUpdateMode.UPDATING) null else c.updatingSince?.let(::instant)?.plus(UPDATE_WINDOW)
+        if (c.osMode != OsUpdateMode.UPDATING || c.untilNewBuild) null else c.updatingSince?.let(::instant)?.plus(UPDATE_WINDOW)
 
-    /** UPDATING ends when the build changed (an update was installed) or the window is over. */
+    /**
+     * UPDATING ends when the build changed (an update was installed) or the window is over. A window that lasts
+     * until the build changes needs a recorded build; without one it ends at once (the safe path).
+     */
     fun settle(c: UpdatesConfig, now: Instant, build: String): Pair<UpdatesConfig, UpdateEvent?> {
         if (c.osMode != OsUpdateMode.UPDATING) return c to null
         if (c.updatingFromBuild != null && c.updatingFromBuild != build) return pause(c, now) to UpdateEvent.UPDATED
+        if (c.untilNewBuild) return if (c.updatingFromBuild != null) c to null else pause(c, now) to UpdateEvent.WINDOW_ENDED
         val end = windowEndsAt(c)
         if (end == null || !now.isBefore(end)) return pause(c, now) to UpdateEvent.WINDOW_ENDED
         return c to null
@@ -202,6 +245,9 @@ object UpdateCommands {
     }
 
     const val OCMS_DUMP = "dumpsys package $OCMS"
+
+    /** Every installed package (disabled ones too), as `package:<name>` lines. */
+    const val LIST_ALL_PACKAGES = "pm list packages"
 
     /** Runs the updater's check job now (job id 1, seen in dumpsys jobscheduler on v210). */
     const val RUN_UPDATE_CHECK = "cmd jobscheduler run -f $UPDATER 1"
@@ -307,8 +353,15 @@ class UpdateControl(
 
     fun config(): UpdatesConfig = store.readConfig()
 
-    suspend fun pauseOs(baseline: Baseline): OptResult = guarded("Pause system updates") {
-        val c = store.updateConfig { UpdatePolicy.pause(it, now()) }
+    /**
+     * Pauses system updates. [plan] records the user's choice in the same write; null keeps the current plan,
+     * except that "Always update" becomes "Stay on this version" (pausing contradicts it).
+     */
+    suspend fun pauseOs(baseline: Baseline, plan: UpdatePlan? = null): OptResult = guarded("Pause system updates") {
+        val c = store.updateConfig {
+            val p = plan ?: if (it.plan == UpdatePlan.ALWAYS) UpdatePlan.STAY else it.plan
+            UpdatePolicy.pause(it.copy(plan = p), now())
+        }
         val rec = health.append(
             OptimizationRecord(
                 OptId.PAUSE_OS_UPDATES, RecordStatus.APPLIED, now().toString(),
@@ -319,21 +372,111 @@ class UpdateControl(
         OptResult(true, "System updates are paused", rec)
     }
 
+    /** Allows updates. By the user that means "Always update"; Restore everything forgets the plan. */
     suspend fun resumeOs(by: LogBy = LogBy.user): OptResult = guarded("Allow system updates") {
-        store.updateConfig(UpdatePolicy::resume)
+        store.updateConfig { UpdatePolicy.resume(it).copy(plan = if (by == LogBy.restore) null else UpdatePlan.ALWAYS) }
         val rec = health.readOptimizations().current(OptId.PAUSE_OS_UPDATES)?.takeIf { it.status == RecordStatus.APPLIED }
             ?.let { health.append(it.copy(status = RecordStatus.REVERTED, revertedAt = now().toString())) }
         debloat.log(LogKind.info, UpdateCommands.UPDATER, "System updates are allowed again", by, true)
         OptResult(true, "Meta can install system updates again", rec)
     }
 
-    /** PAUSED -> UPDATING (config only). The app then stops the tunnel and, with the bridge, calls [requestCheck]. */
-    suspend fun updateNow(build: String): OptResult = guarded("Update now") {
+    /**
+     * PAUSED -> UPDATING (config only). The app then stops the tunnel and, with the bridge, calls [requestCheck].
+     * First records Meta's package list (bridge), so "What Meta changed" can compare after the update.
+     */
+    suspend fun updateNow(build: String, vros: Int? = null): OptResult = guarded("Update now") {
         if (store.readConfig().osMode != OsUpdateMode.PAUSED) return@guarded OptResult(false, "System updates aren't paused", null)
+        val recorded = trackBuildLocked(build, vros, fresh = true, by = LogBy.user) != null
         val c = store.updateConfig { UpdatePolicy.updateNow(it, now(), build) }
         val until = "Updates allowed until ${time(UpdatePolicy.windowEndsAt(c))}"
-        debloat.log(LogKind.info, UpdateCommands.UPDATER, until, LogBy.user, true)
+        debloat.log(LogKind.info, UpdateCommands.UPDATER, until + if (recorded) "" else NO_LIST, LogBy.user, true)
         OptResult(true, until, null)
+    }
+
+    /**
+     * Records the plan. Only the config changes: pausing or allowing (VPN, consent) is the caller's step, before
+     * or after this.
+     */
+    suspend fun choosePlan(plan: UpdatePlan): OptResult = guarded("Choose update plan") {
+        store.updateConfig { UpdatePolicy.choosePlan(it, plan, now()) }
+        debloat.log(LogKind.info, UpdateCommands.UPDATER, "Update plan: ${planText(plan)}", LogBy.user, true)
+        OptResult(true, "Update plan: ${planText(plan)}", null)
+    }
+
+    /**
+     * "Update when Q2I supports it": when paused and a bundled catalog covers a newer Horizon OS version ([target],
+     * from [UpdatePlanner.supportedTarget]), records the package list and lets updates through until the build
+     * changes. True when it opened the window; the app then stops the tunnel.
+     */
+    suspend fun followPlan(build: String, vros: Int?, target: Int?, by: LogBy): Boolean = lock.withLock {
+        try {
+            if (!UpdatePlanner.shouldOpen(store.readConfig(), target)) return@withLock false
+            val recorded = trackBuildLocked(build, vros, fresh = true, by = by) != null
+            store.updateConfig { UpdatePolicy.openUntilNewBuild(it, now(), build) }
+            val name = SupportTimeline.versionName(target) ?: "a newer version"
+            debloat.log(
+                LogKind.info, UpdateCommands.UPDATER,
+                "Q2I is ready for Horizon OS $name, so system updates are allowed until the next one is installed" +
+                    if (recorded) "" else NO_LIST,
+                by, true,
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching { debloat.log(LogKind.error, UpdateCommands.UPDATER, "Update plan failed: ${e.message}", by, false) }
+            false
+        }
+    }
+
+    /**
+     * Keeps update-history.json in step with the installed build (bridge). With no list yet, or [fresh], records the
+     * current list. When the build changed since the recorded list, compares Meta's packages, stores the result as
+     * the last changes and records the new list. Returns the changes found by this call (null otherwise or on failure).
+     */
+    suspend fun trackBuild(build: String, vros: Int?, fresh: Boolean = false): MetaChanges? = lock.withLock {
+        try {
+            if (trackBuildLocked(build, vros, fresh, LogBy.drift)?.second == true) store.readHistory().lastChanges else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** The user has read "What Meta changed". */
+    fun dismissChanges() {
+        store.updateHistory { h -> h.copy(lastChanges = h.lastChanges?.copy(seen = true)) }
+    }
+
+    /** Null when the list could not be read; otherwise the list now on file and whether a build change was found. */
+    private suspend fun trackBuildLocked(build: String, vros: Int?, fresh: Boolean, by: LogBy): Pair<PackageListSnapshot, Boolean>? {
+        val old = store.readHistory().snapshot
+        if (!fresh && old != null && old.build == build) return old to false
+        val current = readPackageList(build, vros) ?: return null
+        if (old != null && old.build != build) {
+            val changes = PackageDiff.between(old, current, now().toString())
+            store.updateHistory { it.copy(snapshot = current, lastChanges = changes) }
+            debloat.log(LogKind.info, UpdateCommands.UPDATER, changesText(changes), by, true)
+            return current to true
+        }
+        store.updateHistory { it.copy(snapshot = current) }
+        return current to false
+    }
+
+    private suspend fun readPackageList(build: String, vros: Int?): PackageListSnapshot? {
+        val all = runShell(UpdateCommands.LIST_ALL_PACKAGES)?.takeIf { it.ok } ?: return null
+        val installed = Parsers.disabledPackages(all.stdout) // the same `package:<name>` lines
+        if (installed.isEmpty()) return null // an empty read is never a real package list
+        val disabled = try {
+            debloat.disabledPackages()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        return PackageListSnapshot(build, vros, now().toString(), installed.sorted(), disabled.sorted())
     }
 
     /** Bridge: runs the updater's check job now. Call only after the tunnel is down. */
@@ -515,6 +658,24 @@ class UpdateControl(
     }
 
     private fun now(): Instant = clock.instant()
+
+    private fun planText(p: UpdatePlan) = when (p) {
+        UpdatePlan.STAY -> "stay on this version"
+        UpdatePlan.WHEN_SUPPORTED -> "update when Q2I supports the new version"
+        UpdatePlan.ALWAYS -> "always update"
+    }
+
+    private fun changesText(c: MetaChanges): String {
+        val from = SupportTimeline.versionName(c.fromVros) ?: "the old build"
+        val to = SupportTimeline.versionName(c.toVros) ?: "a new build"
+        val parts = listOfNotNull(
+            c.added.size.takeIf { it > 0 }?.let { "$it Meta apps added" },
+            c.removed.size.takeIf { it > 0 }?.let { "$it removed" },
+            c.reEnabled.size.takeIf { it > 0 }?.let { "$it switched back on" },
+            c.turnedOff.size.takeIf { it > 0 }?.let { "$it switched off" },
+        )
+        return "Horizon OS changed from $from to $to: " + if (parts.isEmpty()) "no changes to Meta's apps" else parts.joinToString(", ")
+    }
     private fun day(iso: String?): String =
         iso?.let(UpdatePolicy::instant)?.let { DAY.withZone(clock.zone).format(it) } ?: "?"
     private fun time(at: Instant?): String = at?.let { DAY_TIME.withZone(clock.zone).format(it) } ?: "?"
@@ -522,5 +683,6 @@ class UpdateControl(
     private companion object {
         val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
         val DAY_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH)
+        const val NO_LIST = " (Q2I couldn't record Meta's app list first, so it can't show what the update changes)"
     }
 }
