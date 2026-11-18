@@ -158,7 +158,8 @@ private fun historyCost(h: HistoryInterval): String = when (h) {
             "controller check still runs if it is on."
     else ->
         "One short reading every ${h.minutes} min, also while the headset sleeps (no wake lock). Feeds the battery " +
-            "chart and the standby report." + if (h != HistoryInterval.M15) " Fewer readings make the chart coarser." else ""
+            "chart and the standby report." + (if (h != HistoryInterval.M15) " Fewer readings make the chart coarser." else "") +
+            " Once a day it also saves your play time totals (a few milliseconds)."
 }
 
 private fun wirelessCost(s: FootprintUiState): String {

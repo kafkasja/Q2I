@@ -94,6 +94,14 @@ internal object BootChecks {
         } catch (e: Exception) {
             c.engine.log(LogKind.error, null, "Could not put game settings back after restart: ${e.message}", LogBy.boot, false)
         }
+        // Recording quality resets with every restart too.
+        try {
+            c.captureQuality.reapplyAtBoot()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            c.engine.log(LogKind.error, null, "Could not put recording quality back after restart: ${e.message}", LogBy.boot, false)
+        }
         return true
     }
 

@@ -402,7 +402,7 @@ if ($plan.Count -eq 0) {
 if ($null -ne $applied -and (Test-Has $applied 'props') -and $null -ne $applied.props) {
     $props = @($applied.props.PSObject.Properties | ForEach-Object { $_.Name })
     if ($props.Count -gt 0) {
-        Write-Info "Performance properties set by Q2I ($($props -join ', ')) reset at the next headset restart."
+        Write-Info "Performance and recording-quality properties set by Q2I ($($props -join ', ')) reset at the next headset restart."
     }
 }
 if ($autoSleepNote) { Write-Info $autoSleepNote }

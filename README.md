@@ -336,6 +336,11 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
   game starts and put back when it ends.
 - Quiet mode: turns on Do not disturb for games started from Q2I and puts it back afterwards. Meta's own
   pop-ups may ignore it.
+- Play time (Library > Play time): how long you played each game today, this week, per day for the last 7
+  days and per week for the last 4 weeks, and your most played games. Games started from Meta's menu count
+  too; time with the headset off your head doesn't. Each game's options show "Played 3 h 20 min this week".
+  The headset only keeps the details for about a week, so Q2I saves daily totals and your history keeps
+  growing. Optional daily goal with a gentle reminder (off unless you set one).
 
 ### Debloat profiles and per-app control
 - Profiles: **Minimal** (everything optional off), **Balanced** (promotions, Explore, Horizon Worlds,
@@ -376,6 +381,9 @@ The restore script works the same way; see [Safety and undo in detail](#safety-a
   Copies and moves never overwrite; deleted files go to a 7-day trash with Undo.
 - Picture, video and text viewers, APK install (with OBB files), captures grouped by month and app, and
   storage used per app.
+- Recording quality (Files > Captures): **Default (Meta)**, **Sharp** (wide 1920 x 1080, best for YouTube),
+  **Small files** (good for sending) or **Smooth motion** (every frame instead of every second one). Q2I sets
+  it again after each restart; choose Default or Undo everything to go back.
 - Access to `Android/data` and `Android/obb` through the bridge, since Android 14 blocks apps from reading
   them directly.
 

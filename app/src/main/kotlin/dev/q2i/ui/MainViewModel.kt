@@ -482,7 +482,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun restoreAll() = run("Restoring everything…") {
         // Under the launch lock: game settings and Do not disturb can't change under a game starting or ending.
-        val results = c.launcher.restoreEverything { c.engine.restoreAll(c.perf) }
+        val results = c.launcher.restoreEverything {
+            c.engine.restoreAll(c.perf).also { runCatching { c.captureQuality.reset(LogBy.restore) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it } }
+        }
         val updates = c.updates.restoreAll()
         val notifs = c.notifications.restoreAll()
         UpdatePause.sync(getApplication()).onFailure { message("Could not stop the update pause: ${it.message}") }

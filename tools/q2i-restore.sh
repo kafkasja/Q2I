@@ -402,7 +402,7 @@ else
 fi
 if [ -n "$APPLIED" ]; then
     PROPS=$(json_query props "$APPLIED" | awk 'NF' | paste -sd, - | sed 's/,/, /g')
-    [ -n "$PROPS" ] && info "Performance properties set by Q2I ($PROPS) reset at the next headset restart."
+    [ -n "$PROPS" ] && info "Performance and recording-quality properties set by Q2I ($PROPS) reset at the next headset restart."
 fi
 [ -n "$AUTO_SLEEP_NOTE" ] && info "$AUTO_SLEEP_NOTE"
 [ -n "$QUIET_NOTE" ] && info "$QUIET_NOTE"

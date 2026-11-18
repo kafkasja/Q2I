@@ -409,6 +409,7 @@ private fun LibraryAppDialog(app: LibraryApp, s: LibraryUiState, vm: LibraryView
                         if (changes) SecondaryButton("Play without changes", enabled = s.launching == null) { vm.play(app.pkg, plain = true) }
                     }
                 }
+                item { PlaytimeLine(app.pkg) }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                         SwitchRow("Favourite", "Shown at the top of your library.", prefs.favourite) { vm.toggleFavourite(app.pkg) }
