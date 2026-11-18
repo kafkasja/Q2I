@@ -681,3 +681,22 @@ Internet filter (Settings > Internet):
 10. **Off / Undo everything / PC script:** each one puts both settings back to `null` (`settings get` prints
    `null`), and dns.json no longer has `original`. For the PC script: switch a filter on, run
    `tools/q2i-restore.ps1 -DryRun`, then for real. Pass: it lists "Private DNS: back to automatic (not set)".
+
+## Results, 2026-11-18 evening (v210, headset off-face, driven over adb)
+
+- **Game presets:** Smooth on SUPERHOT VR Demo set `refreshRate=90`, `foveation.level=2`, `foveation.dynamic=1`; the
+  runtime reported `TargetRefreshRate : 90` and the session report "90 fps on average (target 90)". Props were cleared
+  when the game closed. Default sets nothing. Tune all preview listed 28 games (cancelled).
+- **Play time:** works; the Store was counted as a game, now left out with Meta's utility apps.
+- **Internet filter:** Block ads set `private_dns_mode=hostname`, `dns.adguard-dns.com`; Meta hosts resolved,
+  doubleclick.net went to 127.0.0.1. Off deleted both settings (back to null). Family filter checked by hand: same.
+- **Meta Power Saving:** not `low_power`. `dumpsys DumpsysProxy VrRuntime` shows `batterySaverModeEnabled 1/0`
+  (verified both ways). Meta's Power page opens with action `com.oculus.action.SETTINGS` and extra `uri=/power`.
+- **Keep awake:** `prox_close` / `automation_disable` verified. A store-like session (`pm install-create -i
+  com.oculus.ocms`) showed the downloads card; keep-awake started and ended by itself about 2 minutes after the session
+  was abandoned. A staged updater session from August 2025 had been mistaken for a download; fixed.
+- **Bluetooth off:** `cmd bluetooth_manager disable` leaves both Touch controllers connected (own link).
+- **Recording quality:** Sharp sets width/height/bitrate (read back). Recordings can't be started over adb
+  (`horizonos.appactions.START_RECORDING` needs a result messenger), so the clip check needs the user.
+- **Open:** a real recording at Sharp; a real Store download; the sleep guard cycle (needs the headset unlocked so Q2I
+  can run); Wi-Fi off while asleep (drops adb over Wi-Fi, test over USB).
