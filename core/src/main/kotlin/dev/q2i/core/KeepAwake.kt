@@ -130,6 +130,29 @@ object KeepAwakePolicy {
     }
 }
 
+enum class KeepAwakeState {
+    /** No journal. */
+    NONE,
+    /** The journal said on but the headset is back to normal: journal cleared. */
+    CLEARED,
+    /** The headset still acts as worn. */
+    ON,
+    /** Couldn't read the state (no connection). */
+    UNKNOWN,
+}
+
+/** Retries of a failed "let the headset sleep again": backoff, bounded. */
+object KeepAwakeRetry {
+    const val MAX_ATTEMPTS = 8
+    private val DELAYS_MIN = listOf(2L, 4L, 8L, 15L)
+
+    /** Delay before retry [attempt] (1-based), or null when Q2I should stop retrying and tell the user. */
+    fun delayMs(attempt: Int): Long? {
+        if (attempt < 1 || attempt > MAX_ATTEMPTS) return null
+        return DELAYS_MIN[(attempt - 1).coerceAtMost(DELAYS_MIN.size - 1)] * 60_000L
+    }
+}
+
 /** Starts and ends keep-awake. The journal is written before `prox_close` and cleared only after a confirmed undo. */
 class KeepAwake(
     private val shell: Shell,
@@ -148,8 +171,8 @@ class KeepAwake(
         // An unreadable state with an accepted broadcast counts as "on" (the journal stays, so it is undone later).
         val ok = r?.ok == true && (state == null || KeepAwakeCommands.isClose(state))
         if (!ok) {
-            run(KeepAwakeCommands.OFF)
-            store.update { it.copy(keepAwake = null) }
+            // The journal goes only once the undo is confirmed; otherwise a later stop or repair undoes it.
+            if (run(KeepAwakeCommands.OFF)?.ok == true) store.update { it.copy(keepAwake = null) }
         }
         val who = if (by == KeepAwakeBy.AUTO) "automatically, a download was running" else "until downloads finish"
         logInfo(log, clock.instant().toString(), if (ok) "Keeping the headset awake ($who)" else "Couldn't keep the headset awake", ok)
@@ -168,6 +191,20 @@ class KeepAwake(
             ok,
         )
         return ok
+    }
+
+    /**
+     * Compares the journal with the headset's real state ("Virtual proximity state:"), never assuming a restart
+     * reset it. Already back to normal: the journal is cleared without a command. Still on: [KeepAwakeState.ON].
+     */
+    suspend fun reconcile(): KeepAwakeState {
+        store.read().keepAwake ?: return KeepAwakeState.NONE
+        val r = run(KeepAwakeCommands.STATE)
+        val state = r?.takeIf { it.exitCode == 0 }?.let { KeepAwakeCommands.parseState(it.stdout) } ?: return KeepAwakeState.UNKNOWN
+        if (KeepAwakeCommands.isClose(state)) return KeepAwakeState.ON
+        store.update { it.copy(keepAwake = null) }
+        logInfo(log, clock.instant().toString(), "The headset can sleep normally again (keep-awake had already ended)", true)
+        return KeepAwakeState.CLEARED
     }
 
     private suspend fun run(cmd: String): ShellResult? = try {

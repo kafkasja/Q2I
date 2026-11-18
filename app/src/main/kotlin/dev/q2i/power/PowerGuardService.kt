@@ -121,7 +121,7 @@ class PowerGuardService : Service() {
         scope.launch {
             job?.cancel()
             job?.join()
-            guard { PowerGuards.keepAwake(applicationContext).stop(reason) }
+            guard { PowerGuards.stopKeepAwake(applicationContext, reason) }
             afterKeepAwake()
         }
     }
@@ -140,7 +140,7 @@ class PowerGuardService : Service() {
             val ka = PowerGuards.keepAwake(app)
             if (by != null) {
                 app.container.bridge.connect()
-                if (!ka.start(by, PowerGuards.boot(app))) return
+                if (!PowerGuards.startKeepAwake(app, by)) return
             } else if (ka.active == null) {
                 return
             }
@@ -152,7 +152,7 @@ class PowerGuardService : Service() {
                 when (val step = KeepAwakePolicy.step(j, Instant.now(), d, quiet)) {
                     is KeepAwakeStep.Continue -> quiet = step.quiet
                     is KeepAwakeStep.End -> {
-                        withContext(NonCancellable) { ka.stop(step.reason) }
+                        withContext(NonCancellable) { PowerGuards.stopKeepAwake(app, step.reason) }
                         return
                     }
                 }
@@ -161,7 +161,7 @@ class PowerGuardService : Service() {
             throw e
         } catch (e: Exception) {
             Log.e(PowerGuards.TAG, "Keep awake failed", e)
-            withContext(NonCancellable) { runCatching { PowerGuards.keepAwake(app).stop(KeepAwakeEnd.CANCELLED) } }
+            withContext(NonCancellable) { runCatching { PowerGuards.stopKeepAwake(app, KeepAwakeEnd.CANCELLED) } }
         } finally {
             lease.release()
             if (keepJob === currentCoroutineContext()[Job]) keepJob = null

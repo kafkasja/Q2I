@@ -29,6 +29,8 @@ import dev.q2i.core.InstallSessions
 import dev.q2i.core.KeepAwake
 import dev.q2i.core.KeepAwakeEnd
 import dev.q2i.core.KeepAwakePolicy
+import dev.q2i.core.KeepAwakeRetry
+import dev.q2i.core.KeepAwakeState
 import dev.q2i.core.LogBy
 import dev.q2i.core.LogEntry
 import dev.q2i.core.LogKind
@@ -43,6 +45,8 @@ import dev.q2i.core.SleepGuard
 import dev.q2i.core.SleepGuardPolicy
 import dev.q2i.footprint.WirelessKeeper
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
@@ -76,6 +80,7 @@ object PowerGuards {
     private const val KEY_SAVER_KEPT = "powerSaverKeptOn"
     private const val ALERT_CHANNEL = "power_alert"
     private const val ALERT_ID = 31
+    private const val KEEP_ALERT_ID = 32
     private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
 
     const val ACTION_SETTLE = "dev.q2i.power.SETTLE"
@@ -221,7 +226,12 @@ object PowerGuards {
         val sleepId = SystemClock.elapsedRealtime()
         prefs(app).edit { putLong(KEY_SLEEP_ID, sleepId) }
         val s = store(app).read()
-        if (s.keepAwake != null) return
+        if (s.keepAwake != null) {
+            if (PowerGuardService.keepAwakeRunning) return
+            // A journal no loop runs for: check the real state (cleared when the headset reads normal), so a stale
+            // record doesn't switch the sleep guard off. Settle and power off still skip while it stays.
+            SleepGuardJobService.enqueue(app, SleepGuardJobService.REPAIR, -1)
+        }
         scheduleAlarms(app, s.config, sleepId)
     }
 
@@ -269,9 +279,19 @@ object PowerGuards {
 
     // ---- the alarm work (run in SleepGuardJobService, which holds a wake lock)
 
-    suspend fun settle(ctx: Context, sleepId: Long) {
-        val app = ctx.applicationContext
-        if (interactive(app) || currentSleepId(app) != sleepId) return
+    /**
+     * One lock for every step that reads or writes power.json's journals or switches what they record: settle,
+     * wake, power off, repair, Undo everything, and keep-awake start/stop. A wake queued while settle is half-way
+     * waits for it and then sees its journal, so a radio is never switched off without a record. Never held across
+     * the keep-awake loop's one-minute waits.
+     */
+    val lock = Mutex()
+
+    suspend fun settle(ctx: Context, sleepId: Long) = lock.withLock { settleLocked(ctx.applicationContext, sleepId) }
+
+    private suspend fun settleLocked(app: Context, sleepId: Long) {
+        fun asleep() = !interactive(app) && currentSleepId(app) == sleepId
+        if (!asleep()) return
         val s = store(app).read()
         if (!(s.config.wifiOff || s.config.bluetoothOff)) return
         val bridge = app.container.bridge
@@ -284,33 +304,36 @@ object PowerGuards {
             ?.takeIf { it.exitCode == 0 && it.stdout.isNotBlank() }?.let { AdbClients.remote(it.stdout) > 0 }
         val ctxt = SleepContext(
             loopbackReady = bridge.loopbackOpen(),
-            downloading = (downloads(app, deep = true).count ?: 0) > 0,
+            downloading = SleepGuardPolicy.downloading(downloads(app, deep = true).count),
             pcConnected = pc,
             keepAwake = store(app).read().keepAwake != null,
             adbWifiOn = adbWifiOn(app),
         )
-        if (interactive(app)) return
-        sleepGuard(app).applySleep(sleepId, boot(app), ctxt)
+        // Checked again right before each radio command, inside the lock.
+        sleepGuard(app).applySleep(sleepId, boot(app), ctxt, stillAsleep = ::asleep)
         // Woke up while switching: put it back right away.
-        if (interactive(app)) wake(app)
+        if (interactive(app)) wakeLocked(app)
     }
 
-    suspend fun powerOff(ctx: Context, sleepId: Long) {
-        val app = ctx.applicationContext
+    suspend fun powerOff(ctx: Context, sleepId: Long) = lock.withLock { powerOffLocked(ctx.applicationContext, sleepId) }
+
+    private suspend fun powerOffLocked(app: Context, sleepId: Long) {
         prefs(app).edit { remove(KEY_POWER_OFF_AT) }
-        val s = store(app).read()
-        val decision = SleepGuardPolicy.powerOff(
-            s.config, sleepId, currentSleepId(app), interactive(app), plugged(app), s.keepAwake != null,
-            (downloads(app, deep = false).count ?: 0) > 0,
-        )
-        if (decision is PowerOffDecision.Skip) {
-            if (s.config.powerOffHours > 0 && !interactive(app)) log(app, "Sleep guard didn't power off: ${decision.reason}", true)
-            return
-        }
+        val first = store(app).read()
+        if (first.config.powerOffHours <= 0 || interactive(app) || currentSleepId(app) != sleepId) return
         val bridge = app.container.bridge
         if (!bridge.isConnected) bridge.connect()
         if (!bridge.isConnected) {
             log(app, "Sleep guard couldn't power off: no connection to the headset", false)
+            return
+        }
+        val s = store(app).read()
+        val decision = SleepGuardPolicy.powerOff(
+            s.config, sleepId, currentSleepId(app), interactive(app), plugged(app), s.keepAwake != null,
+            SleepGuardPolicy.downloading(downloads(app, deep = true).count),
+        )
+        if (decision is PowerOffDecision.Skip) {
+            if (!interactive(app)) log(app, "Sleep guard didn't power off: ${decision.reason}", true)
             return
         }
         // Wi-Fi and Bluetooth stay as they are across a restart: put them back before the headset goes down.
@@ -323,16 +346,23 @@ object PowerGuards {
     }
 
     /** Puts back Wi-Fi and Bluetooth; switches wireless debugging back on once Wi-Fi is connected. */
-    suspend fun wake(ctx: Context) {
-        val app = ctx.applicationContext
+    suspend fun wake(ctx: Context) = lock.withLock { wakeLocked(ctx.applicationContext) }
+
+    private suspend fun wakeLocked(app: Context) {
         val j = store(app).read().sleep ?: return
-        if (!j.pending) return
+        if (!j.pending) {
+            store(app).update { if (it.sleep?.pending == false) it.copy(sleep = null) else it }
+            return
+        }
         val bridge = app.container.bridge
         // With Wi-Fi off, the TLS route is gone: the loopback port is the way in (allowTcp).
         if (!bridge.isConnected) bridge.connect(allowTcp = true)
         val w = sleepGuard(app).wake()
         if (!w.ok) {
-            notifyRadiosOff(app, w.message.ifBlank { "Q2I turned Wi-Fi or Bluetooth off while the headset slept and couldn't turn it back on." })
+            notifyAlert(
+                app, "Wi-Fi or Bluetooth is still off",
+                w.message.ifBlank { "Q2I turned Wi-Fi or Bluetooth off while the headset slept and couldn't turn it back on." },
+            )
             return
         }
         cancelAlert(app)
@@ -353,24 +383,84 @@ object PowerGuards {
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
     }.getOrDefault(false)
 
+    // ---- keep awake: start, stop and retries (all under the lock)
+
+    suspend fun startKeepAwake(ctx: Context, by: String): Boolean {
+        val app = ctx.applicationContext
+        val ok = lock.withLock { keepAwake(app).start(by, boot(app)) }
+        // Failed, and the undo of the half-start couldn't be confirmed: keep trying to let the headset sleep.
+        if (!ok && store(app).read().keepAwake != null) scheduleStopRetry(app, 1)
+        return ok
+    }
+
+    /** Lets the headset sleep again; on failure retries with backoff ([KeepAwakeRetry]) until it works. */
+    suspend fun stopKeepAwake(ctx: Context, reason: KeepAwakeEnd): Boolean {
+        val app = ctx.applicationContext
+        val ok = lock.withLock { keepAwake(app).stop(reason) }
+        if (ok) cancelAlert(app, KEEP_ALERT_ID) else scheduleStopRetry(app, 1)
+        return ok
+    }
+
+    private fun scheduleStopRetry(app: Context, attempt: Int) {
+        val delayMs = KeepAwakeRetry.delayMs(attempt)
+        if (delayMs == null) {
+            notifyAlert(
+                app, "The headset may not sleep by itself",
+                "Q2I kept the headset awake for downloads and couldn't switch that off. Open Q2I and press Try again, or restart the headset.", KEEP_ALERT_ID,
+            )
+            return
+        }
+        SleepGuardJobService.enqueueLater(app, SleepGuardJobService.STOP_RETRY, delayMs, attempt)
+    }
+
+    /** The retry job: reads the real state first; sends the undo only while the headset still acts as worn. */
+    suspend fun retryStop(ctx: Context, attempt: Int) {
+        val app = ctx.applicationContext
+        val done = lock.withLock {
+            val k = keepAwake(app)
+            when (k.reconcile()) {
+                KeepAwakeState.NONE, KeepAwakeState.CLEARED -> true
+                else -> k.stop(KeepAwakeEnd.STALE)
+            }
+        }
+        if (done) {
+            cancelAlert(app, KEEP_ALERT_ID)
+            ensureService(app)
+        } else {
+            scheduleStopRetry(app, attempt + 1)
+        }
+    }
+
+    /** A keep-awake journal with no loop running for it: shown on Home with Try again. */
+    fun keepAwakeStale(ctx: Context): Boolean = store(ctx).read().keepAwake != null && !PowerGuardService.keepAwakeRunning
+
     /**
-     * After a restart or when Q2I opens: ends a keep-awake no loop runs for (unless [PowerGuardService] can resume
-     * it), and puts back Wi-Fi/Bluetooth left off by a sleep Q2I didn't see end.
+     * After a restart or when Q2I opens: compares a keep-awake journal with the headset's real state (a journal from
+     * before a restart is cleared only when the headset reads normal), resumes or ends it, and puts back
+     * Wi-Fi/Bluetooth left off by a sleep Q2I didn't see end.
      */
     suspend fun repair(ctx: Context) {
         val app = ctx.applicationContext
-        val s = store(app).read()
-        val ka = s.keepAwake
-        if (ka != null && !PowerGuardService.keepAwakeRunning) {
-            if (KeepAwakePolicy.mayResume(ka, Instant.now(), boot(app)) && PowerGuardService.running) {
-                PowerGuardService.instance?.resumeKeepAwake()
-            } else if (!KeepAwakePolicy.mayResume(ka, Instant.now(), boot(app))) {
-                keepAwake(app).stop(KeepAwakeEnd.STALE)
-            } else {
-                ensureService(app)
+        var retry = false
+        lock.withLock {
+            val ka = store(app).read().keepAwake
+            if (ka != null && !PowerGuardService.keepAwakeRunning) {
+                val k = keepAwake(app)
+                when (k.reconcile()) {
+                    KeepAwakeState.NONE, KeepAwakeState.CLEARED -> Unit
+                    KeepAwakeState.ON, KeepAwakeState.UNKNOWN -> {
+                        val resumable = KeepAwakePolicy.mayResume(ka, Instant.now(), boot(app))
+                        when {
+                            resumable && PowerGuardService.running -> PowerGuardService.instance?.resumeKeepAwake()
+                            resumable -> Unit // ensureService below starts the service, which resumes it
+                            !k.stop(KeepAwakeEnd.STALE) -> retry = true
+                        }
+                    }
+                }
             }
+            if (store(app).read().sleep?.pending == true && interactive(app)) wakeLocked(app)
         }
-        if (s.sleep?.pending == true && interactive(app)) wake(app)
+        if (retry) scheduleStopRetry(app, 1)
         ensureService(app)
     }
 
@@ -379,11 +469,14 @@ object PowerGuards {
         val app = ctx.applicationContext
         val failed = mutableListOf<String>()
         PowerGuardService.instance?.cancelKeepAwakeLoop()
-        if (!keepAwake(app).stop(KeepAwakeEnd.RESTORE)) failed += "keeping the headset awake"
-        val w = sleepGuard(app).wake("Undo everything")
-        if (!w.ok) failed += "Wi-Fi or Bluetooth"
-        if (!powerSaving(app).undo("Undo everything").ok) failed += "battery saver"
-        store(app).update { it.copy(config = PowerGuardConfig()) }
+        lock.withLock {
+            if (!keepAwake(app).stop(KeepAwakeEnd.RESTORE)) failed += "keeping the headset awake"
+            val w = sleepGuard(app).wake("Undo everything")
+            if (!w.ok) failed += "Wi-Fi or Bluetooth"
+            if (!powerSaving(app).undo("Undo everything").ok) failed += "battery saver"
+            store(app).update { it.copy(config = PowerGuardConfig()) }
+        }
+        if ("keeping the headset awake" in failed) scheduleStopRetry(app, 1)
         cancelAlarms(app)
         ensureService(app)
         return failed
@@ -391,15 +484,15 @@ object PowerGuards {
 
     // ---- notifications, log, footprint
 
-    private fun notifyRadiosOff(ctx: Context, text: String) {
+    private fun notifyAlert(ctx: Context, title: String, text: String, id: Int = ALERT_ID) {
         runCatching {
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(NotificationChannel(ALERT_CHANNEL, "Sleep guard problems", NotificationManager.IMPORTANCE_DEFAULT))
             val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             nm.notify(
-                ALERT_ID,
+                id,
                 Notification.Builder(ctx, ALERT_CHANNEL)
-                    .setContentTitle("Wi-Fi or Bluetooth is still off")
+                    .setContentTitle(title)
                     .setContentText(text)
                     .setStyle(Notification.BigTextStyle().bigText(text))
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -410,8 +503,8 @@ object PowerGuards {
         }.onFailure { Log.w(TAG, "Notification failed", it) }
     }
 
-    private fun cancelAlert(ctx: Context) {
-        runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(ALERT_ID) }
+    private fun cancelAlert(ctx: Context, id: Int = ALERT_ID) {
+        runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(id) }
     }
 
     fun log(ctx: Context, detail: String, ok: Boolean) {

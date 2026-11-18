@@ -48,6 +48,7 @@ class SleepGuardJobService : JobService() {
                         POWER_OFF -> PowerGuards.powerOff(applicationContext, sleepId)
                         WAKE -> PowerGuards.wake(applicationContext)
                         REPAIR -> PowerGuards.repair(applicationContext)
+                        STOP_RETRY -> PowerGuards.retryStop(applicationContext, params.extras.getInt(EXTRA_ATTEMPT, 1))
                     }
                 }
             } catch (e: CancellationException) {
@@ -74,10 +75,29 @@ class SleepGuardJobService : JobService() {
         const val POWER_OFF = "powerOff"
         const val WAKE = "wake"
         const val REPAIR = "repair"
+        /** Another try at letting the headset sleep again after keep-awake ([dev.q2i.core.KeepAwakeRetry]). */
+        const val STOP_RETRY = "stopRetry"
         private const val EXTRA_WHAT = "what"
+        private const val EXTRA_ATTEMPT = "attempt"
         private const val BUDGET_MS = 3 * 60_000L
-        private val IDS = mapOf(SETTLE to 4230, POWER_OFF to 4231, WAKE to 4232, REPAIR to 4233)
+        private val IDS = mapOf(SETTLE to 4230, POWER_OFF to 4231, WAKE to 4232, REPAIR to 4233, STOP_RETRY to 4234)
         val JOB_IDS: Collection<Int> get() = IDS.values
+
+        /** A one-off job after [delayMs] (not expedited: those can't wait). */
+        fun enqueueLater(context: Context, what: String, delayMs: Long, attempt: Int) {
+            val js = context.getSystemService(JobScheduler::class.java) ?: return
+            val extras = PersistableBundle().apply {
+                putString(EXTRA_WHAT, what)
+                putInt(EXTRA_ATTEMPT, attempt)
+            }
+            val job = JobInfo.Builder(IDS.getValue(what), ComponentName(context, SleepGuardJobService::class.java))
+                .setMinimumLatency(delayMs)
+                .setOverrideDeadline(delayMs + 60_000L)
+                .setExtras(extras)
+                .build()
+            val ok = runCatching { js.schedule(job) == JobScheduler.RESULT_SUCCESS }.getOrDefault(false)
+            if (!ok) Log.w(PowerGuards.TAG, "Could not schedule sleep guard job $what")
+        }
 
         fun enqueue(context: Context, what: String, sleepId: Long) {
             val js = context.getSystemService(JobScheduler::class.java) ?: return

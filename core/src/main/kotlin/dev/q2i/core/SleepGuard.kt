@@ -96,6 +96,9 @@ object SleepGuardPolicy {
     }
 
     fun powerOffDelayMs(hours: Int): Long = hours * 3_600_000L
+
+    /** A download count Q2I couldn't read counts as "downloading": never cut a download or power off on a guess. */
+    fun downloading(count: Int?): Boolean = count == null || count > 0
 }
 
 data class SleepResult(val wifiOff: Boolean, val bluetoothOff: Boolean, val note: String?)
@@ -115,7 +118,12 @@ class SleepGuard(
     private val clock: Clock,
     private val verifyDelayMs: Long = 500,
 ) {
-    suspend fun applySleep(sleepId: Long, boot: Int, ctx: SleepContext): SleepResult {
+    /**
+     * Switches off what the options ask for. [stillAsleep] is checked right before each command: a headset that woke
+     * up meanwhile keeps its radios. A command that was sent stays recorded even when the radio doesn't read as off
+     * in time (wake only switches on a radio that reads off, so this is harmless and never leaves one off unrecorded).
+     */
+    suspend fun applySleep(sleepId: Long, boot: Int, ctx: SleepContext, stillAsleep: () -> Boolean = { true }): SleepResult {
         val s = store.read()
         val wifiNow = radios.wifiOn()
         val btNow = radios.bluetoothOn()
@@ -124,6 +132,7 @@ class SleepGuard(
             plan.wifiSkipped?.let { logInfo(log, now(), "Sleep guard kept Wi-Fi on: $it", true) }
             return SleepResult(false, false, plan.wifiSkipped)
         }
+        if (!stillAsleep()) return SleepResult(false, false, "the headset woke up")
         // Journal first: what is about to be switched off.
         val prior = s.sleep?.takeIf { it.sleepId == sleepId }
         store.update {
@@ -136,23 +145,35 @@ class SleepGuard(
                 ),
             )
         }
+        var btSent = false
         var btOff = false
         if (plan.bluetoothOff) {
-            run(RadioCommands.BLUETOOTH_OFF)
-            btOff = settles { radios.bluetoothOn() == false }
-            if (!btOff) store.update { it.copy(sleep = it.sleep?.copy(bluetoothOffByQ2i = false)) }
+            if (stillAsleep()) {
+                btSent = true
+                run(RadioCommands.BLUETOOTH_OFF)
+                btOff = settles { radios.bluetoothOn() == false }
+            } else if (prior?.bluetoothOffByQ2i != true) {
+                store.update { it.copy(sleep = it.sleep?.copy(bluetoothOffByQ2i = false)) }
+            }
         }
+        var wifiSent = false
         var wifiOff = false
         if (plan.wifiOff) {
-            // The reply may never come when the command's own connection runs over Wi-Fi: the radio state decides.
-            run(RadioCommands.WIFI_OFF)
-            wifiOff = settles { radios.wifiOn() == false }
-            if (!wifiOff) store.update { it.copy(sleep = it.sleep?.copy(wifiOffByQ2i = false, adbWifiWasOn = false)) }
+            if (stillAsleep()) {
+                wifiSent = true
+                // The reply may never come when the command's own connection runs over Wi-Fi: the radio state decides.
+                run(RadioCommands.WIFI_OFF)
+                wifiOff = settles { radios.wifiOn() == false }
+            } else if (prior?.wifiOffByQ2i != true) {
+                store.update { it.copy(sleep = it.sleep?.copy(wifiOffByQ2i = false, adbWifiWasOn = prior?.adbWifiWasOn == true)) }
+            }
         }
+        // Nothing was sent and nothing older waits: no journal is left behind.
+        store.update { st -> if (st.sleep?.pending == false) st.copy(sleep = null) else st }
         val parts = listOfNotNull("Wi-Fi".takeIf { wifiOff }, "Bluetooth".takeIf { btOff })
         if (parts.isNotEmpty()) logInfo(log, now(), "Sleep guard: turned ${parts.joinToString(" and ")} off while the headset sleeps", true)
-        if (plan.wifiOff && !wifiOff) logInfo(log, now(), "Sleep guard: Wi-Fi didn't turn off", false)
-        if (plan.bluetoothOff && !btOff) logInfo(log, now(), "Sleep guard: Bluetooth didn't turn off", false)
+        if (wifiSent && !wifiOff) logInfo(log, now(), "Sleep guard: Wi-Fi didn't read as off yet", false)
+        if (btSent && !btOff) logInfo(log, now(), "Sleep guard: Bluetooth didn't read as off yet", false)
         plan.wifiSkipped?.let { logInfo(log, now(), "Sleep guard kept Wi-Fi on: $it", true) }
         return SleepResult(wifiOff, btOff, plan.wifiSkipped)
     }

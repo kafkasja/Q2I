@@ -61,6 +61,8 @@ const BUCKET_NAMES: Readonly<Record<number, string>> = {
 };
 
 const PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+/** The only property names a restore clears (what Q2I sets: performance and recording-quality props). */
+const PROP_RE = /^debug\.oculus\.[A-Za-z0-9_.]+$/;
 export function isValidPackageName(p: string): boolean {
     return p.length <= 255 && PACKAGE_RE.test(p);
 }
@@ -76,7 +78,8 @@ export type ActionKind =
     | "notifications"
     | "shell"
     | "dns"
-    | "power";
+    | "power"
+    | "prop";
 
 export interface RestoreAction {
     pkg: string;
@@ -520,7 +523,8 @@ export function buildRestorePlan(
         const sl = isObj(p.sleep) ? p.sleep : {};
         if (sl.bluetoothOffByQ2i === true) add("android", "Bluetooth: back on", "cmd bluetooth_manager enable", "power");
         if (sl.wifiOffByQ2i === true) add("android", "Wi-Fi: back on", "cmd wifi set-wifi-enabled enabled", "power");
-        if (isObj(p.saver) && (dev.lowPower ?? "").replace(/[\r\n ]/g, "") !== "1")
+        // Only when the read worked (lowPower is null when it failed), as the scripts do.
+        if (isObj(p.saver) && typeof dev.lowPower === "string" && dev.lowPower.replace(/[\r\n ]/g, "") !== "1")
             add("android", "battery saver: back on", "cmd power set-mode 1", "power");
     }
 
@@ -533,12 +537,25 @@ export function buildRestorePlan(
         else shellNote = "Shell mode is already off.";
     }
 
-    // ---- notes, in the scripts' order
-    if (isObj(files.applied)) {
-        const props = isObj(files.applied.props) ? Object.keys(files.applied.props).sort().filter((k) => k.trim()) : [];
-        if (props.length > 0)
-            plan.notes.push(`Performance properties set by Q2I (${props.join(", ")}) reset at the next headset restart.`);
+    // ---- applied.json props: performance and recording-quality properties Q2I set (debug.oculus.*).
+    // Cleared now instead of waiting for a restart; only debug.oculus.* names with plain characters reach the shell.
+    const propNames: string[] = [];
+    if (isObj(files.applied) && isObj(files.applied.props)) {
+        for (const k of Object.keys(files.applied.props).filter((x) => x.trim()).sort()) {
+            if (!PROP_RE.test(k) || k.length > 91) {
+                plan.warnings.push("Skipping an unknown property name in applied.json");
+                continue;
+            }
+            propNames.push(k);
+            add("android", `property: clear ${k}`, `setprop ${k} ''`, "prop");
+        }
     }
+
+    // ---- notes, in the scripts' order
+    if (propNames.length > 0)
+        plan.notes.push(
+            `Performance and recording-quality properties set by Q2I (${propNames.join(", ")}) are cleared; any that can't be cleared reset at the next headset restart.`,
+        );
     if (autoSleepNote) plan.notes.push(autoSleepNote);
     if (quietNote) plan.notes.push(quietNote);
     if (shellNote) plan.notes.push(shellNote);
@@ -590,6 +607,8 @@ export function describeAction(a: RestoreAction): string {
             return a.command.includes("private_dns_mode")
                 ? "Put the internet filter (Private DNS) back as it was"
                 : "Put the internet filter's server back as it was";
+        case "prop":
+            return "Clear a game or recording setting Q2I set";
         case "power":
             return a.what.startsWith("sleep guard")
                 ? "Stop Q2I's sleep guard (until you open Q2I)"

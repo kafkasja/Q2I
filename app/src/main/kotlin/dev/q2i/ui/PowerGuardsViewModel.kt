@@ -35,6 +35,8 @@ data class PowerUiState(
     val saverUndoable: Boolean = false,
     val downloads: Downloads? = null,
     val keepAwake: KeepAwakeJournal? = null,
+    /** A keep-awake record with no loop running for it: Q2I couldn't confirm the headset sleeps normally again. */
+    val keepAwakeStale: Boolean = false,
     /** Q2I turned Wi-Fi or Bluetooth off during sleep and they are still off while the headset is awake. */
     val radiosLeftOff: Boolean = false,
     /** adbd listens on 127.0.0.1:5555, which "Wi-Fi off while asleep" needs. null = not checked. */
@@ -97,7 +99,7 @@ class PowerGuardsViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         loaded = true, config = s.config, saver = status, saverKeptOn = PowerGuards.saverKeptOn(ctx),
-                        saverUndoable = s.saver != null, downloads = downloads, keepAwake = s.keepAwake,
+                        saverUndoable = s.saver != null, downloads = downloads, keepAwake = s.keepAwake, keepAwakeStale = PowerGuards.keepAwakeStale(ctx),
                         radiosLeftOff = s.sleep?.pending == true && PowerGuards.interactive(ctx),
                         loopbackOpen = loopback, powerOffAt = PowerGuards.powerOffAt(ctx),
                     )
@@ -113,7 +115,7 @@ class PowerGuardsViewModel(app: Application) : AndroidViewModel(app) {
             val loopback = if (s.config.wifiOff) c().bridge.loopbackOpen() else null
             _state.update {
                 it.copy(
-                    config = s.config, keepAwake = s.keepAwake, saverUndoable = s.saver != null, loopbackOpen = loopback,
+                    config = s.config, keepAwake = s.keepAwake, keepAwakeStale = PowerGuards.keepAwakeStale(ctx), saverUndoable = s.saver != null, loopbackOpen = loopback,
                     radiosLeftOff = s.sleep?.pending == true && PowerGuards.interactive(ctx), powerOffAt = PowerGuards.powerOffAt(ctx),
                 )
             }
@@ -154,6 +156,14 @@ class PowerGuardsViewModel(app: Application) : AndroidViewModel(app) {
             message("Q2I couldn't start this: ${e.message ?: e::class.simpleName}")
         }
         later()
+    }
+
+    /** The stale keep-awake card: read the real state, undo if still on. */
+    fun retryKeepAwakeStop() = work {
+        PowerGuards.retryStop(ctx, 1)
+        val left = PowerGuards.store(ctx).read().keepAwake != null
+        message(if (left) "Still not confirmed. Q2I keeps trying; restarting the headset also helps." else "The headset can sleep normally again.")
+        reloadLocal()
     }
 
     fun stopKeepAwake() {

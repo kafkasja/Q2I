@@ -134,7 +134,21 @@ fun PowerGuardsHomePanel(standbyAbnormal: Boolean, vm: PowerGuardsViewModel = vi
         }
         val ka = s.keepAwake
         val d = s.downloads
-        if (ka != null) {
+        if (ka != null && s.keepAwakeStale) {
+            Panel(accent = Q2IColors.caution) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("The headset may not go to sleep by itself", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Q2I kept it awake for downloads and couldn't confirm that it switched this off. Until it does, the " +
+                                "screen may stay on and the sleep guard waits. Q2I keeps trying by itself; restarting the headset also helps.",
+                            style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
+                        )
+                    }
+                    PrimaryButton("Try again", enabled = !s.busy, onClick = vm::retryKeepAwakeStop)
+                }
+            }
+        } else if (ka != null) {
             Panel(accent = Q2IColors.action) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
