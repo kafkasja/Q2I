@@ -21,6 +21,7 @@ them first and stop if anything in them fails. Later sessions can be done in any
 | 9. Optional edge cases | Varies | as time allows |
 | 10. Shell mode | Headset on, the PIN, one VR game, an evening for the battery check | 40 min + 1 night |
 | 11. Uninstall and leftovers | Headset on, a game you can reinstall | 15 min |
+| 13. Web setup | Headset on, a USB data cable, Chrome or Edge on a PC; a charge-only cable for one check | 30 min |
 
 ## Conventions
 
@@ -575,3 +576,73 @@ steps need a person at the headset and a real USB connection.
    install. Choose 4. Pass: "Nothing was changed."
 6. **Restore menu:** double-click `tools/Q2I-Restore.cmd`, choose 3. Pass: the plan is listed, "Dry run
    finished; nothing was changed."
+
+---
+
+## 13. Web setup (30 min, needs a USB data cable and Chrome or Edge)
+
+The page is `web/setup` (`npm run build`, then serve `web/setup/dist`; `npx vite preview` serves it on
+`http://localhost:4173`, and localhost counts as secure for WebUSB). Its unit tests run `tools/q2i-restore.sh`
+against a fake adb and check both plan the same commands; nothing below was done on a headset yet. Put
+`Q2I.apk` (a release build) next to `index.html` in `dist`, or use "A Q2I file on this computer". Open the
+"Technical log" at the bottom before starting: every command the page sends is listed there.
+
+Before starting: quit SideQuest, Meta Quest Developer Hub and Android Studio, and run `adb kill-server`, or the
+page can't claim the headset (that is check 6).
+
+1. **Unsupported browser:** open the page in Firefox (and, if at hand, Safari or an iPhone). Pass: a red box
+   "Firefox can't talk to USB devices" naming Chrome or Edge; every button is greyed out.
+2. **Happy path (Windows, Chrome):** revoke USB debugging authorizations in the headset's developer settings
+   first, so the browser key is new. Click "My headset is plugged in", then Connect. Pass: Chrome's device list
+   shows the Quest (as "Quest 2" or a serial); after picking it, the page says "Now put on your headset…".
+   Put it on: "Allow USB debugging?" shows a key fingerprint. Tick Always allow, Allow. Pass: the page shows
+   "Oculus Quest 2", the build, "Q2I knows this system version", and moves to step 3.
+3. **Set up:** click Set up Q2I with "The latest version". Pass: six tasks go green in order (Check, Get Q2I
+   with a download bar, Install with a copy bar, permissions with one line each, Check everything, Switch on
+   the wireless connection). The last one says "The headset's connection restarts for a moment…", then
+   "Wireless connection is on (port 5555)" and the headset's Wi-Fi address. Step 4 "Done!" shows "Q2I is
+   installed and ready." Check from the PC: `adb shell getprop service.adb.tcp.port` is `5555`;
+   `adb shell appops get dev.q2i GET_USAGE_STATS` is `allow`; `adb shell dumpsys package dev.q2i | grep granted=true`
+   lists WRITE_SECURE_SETTINGS, PACKAGE_USAGE_STATS, DUMP, BATTERY_STATS, POST_NOTIFICATIONS. (Run `adb
+   kill-server` again afterwards, before the next check.) If "Allow USB debugging?" showed up again after the
+   restart of the connection, write that down: it means the browser key wasn't remembered.
+4. **Open Q2I as step 4 says:** App Library → All → Unknown Sources → Q2I. Pass: the wording on the page matches
+   what the headset shows; Q2I's own "Allow USB debugging?" appears once; Q2I shows Connected.
+5. **Local file and the release zip:** reload the page, Connect, choose "A Q2I file on this computer" and pick
+   the release zip (not the APK). Pass: "Using Q2I-…/Q2I.apk from Q2I-<version>.zip", install succeeds
+   (`pm install -r` keeps Q2I's data: its Activity log still has older entries). Then pick a random `.txt`
+   renamed to `.apk`. Pass: "That file isn't Q2I". Remove `Q2I.apk` from `dist` and use "The latest version".
+   Pass: "Couldn't download Q2I" with the Releases link, and the file option is selected.
+6. **Device busy:** run `adb devices` on the PC (starts the adb server, which grabs the headset), then click
+   Connect on a freshly loaded page. Pass: "Another program is using the headset" with SideQuest / restart /
+   Task Manager adb.exe steps (Windows) and the technical cause. Run `adb kill-server`, click Connect again.
+   Pass: connects.
+7. **Charge-only cable:** plug in with a charge-only cable and click Connect. Pass: the device list is empty;
+   closing it shows "No headset was chosen" with the data-cable, Developer Mode and (Windows) driver steps.
+8. **Deny / no answer:** revoke authorizations, Connect, press Deny in the headset. Pass: after 60 s the page
+   adds "Still waiting for Allow" with what to do; Cancel stops the wait and Connect works again after
+   unplug/replug.
+9. **Unplug mid-setup:** start Set up Q2I and pull the cable during "Install". Pass: "The headset
+   disconnected" with plain steps; the page goes back to step 2; after Connect, Set up Q2I completes.
+10. **Fix connection:** restart the headset (needs the PIN), plug in, More tools → Fix connection. Pass: "Wireless
+    connection is on (port 5555)"; Q2I shows Connected within a few seconds.
+11. **Close the network port:** with Q2I Connected, More tools → Close the network port. Pass: "Port 5555 is
+    closed"; `getprop service.adb.tcp.port` is empty or 0; Q2I reconnects over wireless debugging.
+12. **Undo everything, preview only:** apply the Balanced profile and block one app's notifications in Q2I
+    first. More tools → Show what would be undone. Pass: the list matches `tools/q2i-restore.ps1 -DryRun` line
+    for line (same packages, same commands under each line), with the same notes; "Save a copy of Q2I's
+    records" downloads a JSON with the six files found. Nothing changed on the headset (`pm list packages -d`
+    is the same before and after).
+13. **Undo everything, run:** click "Undo N change(s)" and confirm. Pass: every line green, "Done. Q2I's changes
+    are undone."; `pm list packages -d --user 0` matches the stock list; the blocked app can notify again;
+    Shell mode is off. Show what would be undone again: "Nothing to undo".
+14. **Undo and remove:** tick "Also remove Q2I", run. Pass: "Q2I removed"; `pm path dev.q2i` prints nothing.
+    Then do check 3 again to put Q2I back.
+15. **Mac and Android:** on a Mac with Chrome, repeat checks 2 and 3. On an Android phone with Chrome and a
+    USB-C to USB-C cable (phone as host), repeat check 2. Pass: same as on Windows. Write down the phone model.
+16. **Windows driver (only if the Quest never appears in Chrome's list on some PC with a data cable and
+    Developer Mode on):** check Device Manager for the Quest's ADB interface. Install the Oculus ADB Drivers as
+    the page says, replug, Connect. Pass: it appears. Write down the Windows version and what Device Manager
+    showed before.
+
+Undo for the whole session: More tools → Undo everything (or `tools/q2i-restore`), then set Q2I up again.

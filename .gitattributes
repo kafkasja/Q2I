@@ -5,3 +5,4 @@ gradlew text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.command text eol=lf
+web/setup/test/fixtures/fake-adb text eol=lf

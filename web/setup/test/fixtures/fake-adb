@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# A stand-in for adb that answers the read-only commands q2i-restore.sh sends, from files in
+# $FAKE_ADB_DIR. Used to check that the web page plans exactly what the script plans.
+d="$FAKE_ADB_DIR"
+[ "$1" = "-s" ] && shift 2
+case "$1" in
+    version) echo "Android Debug Bridge version 1.0.41 (fake)" ;;
+    start-server|wait-for-device|connect) ;;
+    devices) printf 'List of devices attached\nFAKE123        device product:hollywood model:Quest_2 device:hollywood transport_id:1\n' ;;
+    shell)
+        shift
+        c="$*"
+        case "$c" in
+            "getprop "*) f="$d/prop_${c#getprop }"; [ -f "$f" ] && cat "$f"; exit 0 ;;
+            "pm list packages -d --user 0") cat "$d/disabled.txt" ;;
+            "pm list packages --user 0") cat "$d/installed.txt" ;;
+            "am get-standby-bucket") cat "$d/buckets.txt" ;;
+            "cmd appops query-op RUN_ANY_IN_BACKGROUND ignore") cat "$d/ignored.txt" ;;
+            "cmd appops get "*" RUN_ANY_IN_BACKGROUND")
+                p=${c#cmd appops get }; p=${p% RUN_ANY_IN_BACKGROUND}
+                if [ -f "$d/bg_$p" ]; then echo "Uid mode: RUN_ANY_IN_BACKGROUND: $(cat "$d/bg_$p")"; else echo "No operations."; fi ;;
+            "settings get global zen_mode") cat "$d/zen.txt" ;;
+            "cmd package query-receivers"*)
+                if [ -f "$d/receivers_fail" ]; then echo "Error: failed" ; exit 1; fi
+                cat "$d/receivers.txt" ;;
+            *) echo "fake-adb: unexpected shell command: $c" >&2; exit 1 ;;
+        esac ;;
+    *) echo "fake-adb: unexpected: $*" >&2; exit 1 ;;
+esac

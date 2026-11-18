@@ -1,0 +1,97 @@
+name: Web setup
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/setup/**'
+      - 'catalog/**'
+      - 'tools/q2i-setup.*'
+      - 'tools/q2i-restore.*'
+      - 'tools/q2i-common.*'
+      - '.github/workflows/web-setup.yml'
+  pull_request:
+    paths:
+      - 'web/setup/**'
+      - 'catalog/**'
+      - 'tools/q2i-setup.*'
+      - 'tools/q2i-restore.*'
+      - 'tools/q2i-common.*'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web/setup
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up Node
+        uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/setup/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      # The tests also run tools/q2i-restore.sh against a fake adb to check both plan the same.
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # GitHub doesn't let web pages download release files (no CORS headers), so the page
+      # loads Q2I.apk from its own site. Take it from the latest release: the Q2I.apk asset if
+      # there is one, otherwise from inside the release zip. No release yet: the page asks for a file.
+      - name: Add the latest release's APK
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          tmp=$(mktemp -d)
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern 'Q2I.apk' --dir "$tmp" 2>/dev/null; then
+            cp "$tmp/Q2I.apk" dist/Q2I.apk
+          elif gh release download --repo "$GITHUB_REPOSITORY" --pattern 'Q2I-*.zip' --dir "$tmp" 2>/dev/null; then
+            zip=$(ls "$tmp"/Q2I-*.zip | head -n 1)
+            entry=$(unzip -Z1 "$zip" | grep -E '(^|/)Q2I\.apk$' | head -n 1 || true)
+            if [ -n "$entry" ]; then unzip -p "$zip" "$entry" > dist/Q2I.apk; fi
+          fi
+          if [ -f dist/Q2I.apk ]; then ls -l dist/Q2I.apk; else echo "No release APK found; the page will ask for a file."; fi
+
+      - name: Upload site
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3.0.1
+        with:
+          path: web/setup/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4.0.5
