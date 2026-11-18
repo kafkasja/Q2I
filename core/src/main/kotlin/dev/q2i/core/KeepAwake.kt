@@ -27,11 +27,17 @@ data class InstallSession(
     val appPackage: String?,
     /** 0..1, null when unknown. */
     val progress: Float? = null,
+    /** Staged for the next restart (system updates). Not a download that sleep would interrupt. */
+    val staged: Boolean = false,
 )
 
 object InstallSessions {
-    /** Meta's store and installers: their sessions are downloads or installs of games and apps. */
-    val STORE_INSTALLERS = setOf("com.oculus.ocms", "com.oculus.updater", "com.oculus.store", "com.oculus.horizon")
+    /**
+     * Meta's store and installers: their sessions are downloads or installs of games and apps. Meta's system updater
+     * (com.oculus.updater) is left out: its sessions are system updates staged for the next restart and can sit
+     * there for months (seen on v210: one created in August 2025, still at 0 %).
+     */
+    val STORE_INSTALLERS = setOf("com.oculus.ocms", "com.oculus.store", "com.oculus.horizon")
 
     /**
      * Fallback through the bridge when the app's PackageInstaller API doesn't list Meta's sessions. Only the
@@ -39,9 +45,11 @@ object InstallSessions {
      */
     const val DUMPSYS = "dumpsys package 2>/dev/null | sed -n '/Active install sessions:/,/Historical install sessions:/p' | head -n 600"
 
-    private val header = Regex("""^\s*Session (\d+):""")
+    /** "Active Session 123:" and "Active Child Session 456:" on v210; plain "Session 123:" on other builds. */
+    private val header = Regex("""^\s*(?:Active\s+)?(?:Child\s+)?Session (\d+):""")
     private val installerRe = Regex("""(?:mOriginalInstallerPackageName|mInstallerPackageName|installerPackageName)=([\w.]+)""")
     private val appRe = Regex("""appPackageName=([\w.]+)""")
+    private val stagedRe = Regex("""(?<![\w.])isStaged=true""")
     private val progressRe = Regex("""(?<![A-Za-z])mProgress=([\d.]+)""")
 
     /** Parses the dump's "Active install sessions:" section. Unknown layouts give an empty list. */
@@ -52,9 +60,10 @@ object InstallSessions {
         var installer: String? = null
         var app: String? = null
         var progress: Float? = null
+        var staged = false
         fun flush() {
-            id?.let { out += InstallSession(it, installer, app, progress) }
-            id = null; installer = null; app = null; progress = null
+            id?.let { out += InstallSession(it, installer, app, progress, staged) }
+            id = null; installer = null; app = null; progress = null; staged = false
         }
         for (line in text.lineSequence()) {
             val t = line.trim()
@@ -68,13 +77,15 @@ object InstallSessions {
             if (installer == null) installerRe.find(line)?.let { v -> installer = v.groupValues[1].takeIf { it != "null" } }
             if (app == null) appRe.find(line)?.let { v -> app = v.groupValues[1].takeIf { it != "null" } }
             if (progress == null) progressRe.find(line)?.let { v -> progress = v.groupValues[1].toFloatOrNull() }
+            if (stagedRe.containsMatchIn(line)) staged = true
         }
         flush()
         return out
     }
 
-    /** Sessions of Meta's store or installers. */
-    fun downloads(sessions: List<InstallSession>): List<InstallSession> = sessions.filter { it.installer in STORE_INSTALLERS }
+    /** Sessions of Meta's store or installers that aren't staged for a restart. */
+    fun downloads(sessions: List<InstallSession>): List<InstallSession> =
+        sessions.filter { it.installer in STORE_INSTALLERS && !it.staged }
 }
 
 enum class KeepAwakeEnd(val text: String) {

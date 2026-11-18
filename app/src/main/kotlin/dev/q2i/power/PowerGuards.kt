@@ -82,9 +82,8 @@ object PowerGuards {
     const val ACTION_POWER_OFF = "dev.q2i.power.POWER_OFF"
     const val EXTRA_SLEEP_ID = "sleepId"
 
-    /** Meta's Power page first, then Android's battery saver page and settings (Meta relays them). */
+    /** Fallbacks when Meta's Power page can't be opened by its route: Android's battery saver page and settings. */
     val POWER_SETTINGS = listOf(
-        "com.oculus.action.POWER_SETTINGS",
         "android.settings.BATTERY_SAVER_SETTINGS",
         "com.oculus.action.SETTINGS",
         Settings.ACTION_SETTINGS,
@@ -174,7 +173,7 @@ object PowerGuards {
         val app = ctx.applicationContext
         val api = runCatching {
             app.packageManager.packageInstaller.allSessions.map {
-                InstallSession(it.sessionId, it.installerPackageName, it.appPackageName, it.progress)
+                InstallSession(it.sessionId, it.installerPackageName, it.appPackageName, it.progress, it.isStaged)
             }
         }.onFailure { Log.i(TAG, "Install sessions unavailable: $it") }.getOrNull()
         var found = api?.let(InstallSessions::downloads)

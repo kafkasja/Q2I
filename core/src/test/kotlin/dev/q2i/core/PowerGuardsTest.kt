@@ -299,4 +299,29 @@ class PowerGuardsTest {
         File(dir, PowerGuardStore.FILE + ".bak").writeText("{broken")
         assertEquals(PowerGuardState(), store.read())
     }
+
+    @Test
+    fun `a staged system update from Meta's updater is not a download`() {
+        // Shape seen on v210: an updater session from August 2025, staged, still at 0 %, with a child session.
+        val dump = """
+Active install sessions:
+  Active Session 695557755:
+    userId=0 mOriginalInstallerUid=10027 mOriginalInstallerPackageName=com.oculus.updater 
+    installerPackageName=com.oculus.updater installInitiatingPackageName=com.oculus.updater 
+    mode=1 installFlags=0x440002 sizeBytes=-1 appPackageName=null 
+    installerPackageName=null isMultiPackage=true isStaged=true forceQueryable=false 
+    mClientProgress=0.0 mProgress=0.0 mCommitted=false 
+    mFinalMessage=null params.isMultiPackage=true params.isStaged=true mParentSessionId=-1 
+  Active Session 12345:
+    userId=0 mOriginalInstallerUid=10009 mOriginalInstallerPackageName=com.oculus.ocms 
+    appPackageName=com.example.game isStaged=false 
+    mClientProgress=0.4 mProgress=0.4 mCommitted=false 
+Historical install sessions:
+""".trimIndent()
+        val all = InstallSessions.parse(dump)
+        assertEquals(2, all.size)
+        assertTrue(all.first { it.id == 695557755 }.staged)
+        assertEquals(listOf(12345), InstallSessions.downloads(all).map { it.id })
+        assertTrue(InstallSessions.downloads(listOf(InstallSession(1, "com.oculus.updater", "com.oculus.ocms", 0f))).isEmpty())
+    }
 }

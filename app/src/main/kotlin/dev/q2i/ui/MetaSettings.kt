@@ -68,6 +68,17 @@ private val HOW_TO = listOf(
 private fun resolves(context: Context, action: String): Boolean =
     context.packageManager.resolveActivity(Intent(action), PackageManager.MATCH_DEFAULT_ONLY) != null
 
+/**
+ * Opens one page of Meta's Settings app by its route (for example "/power"), through Meta's settings action with the
+ * route in the "uri" extra. Verified on v210: works whether Settings is closed or already open on another page.
+ * False when Meta's Settings app isn't there or refused to start.
+ */
+fun openMetaSettingsPage(context: Context, route: String): Boolean {
+    val intent = Intent("com.oculus.action.SETTINGS").putExtra("uri", route).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) == null) return false
+    return runCatching { context.startActivity(intent) }.isSuccess
+}
+
 /** Opens the first of [actions] that starts; false when none did. */
 fun openFirst(context: Context, actions: List<String>): Boolean =
     actions.any { a -> runCatching { context.startActivity(Intent(a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess }

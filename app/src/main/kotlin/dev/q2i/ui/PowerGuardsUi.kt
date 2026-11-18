@@ -59,7 +59,7 @@ private fun CapActions(vm: PowerGuardsViewModel, s: PowerSavingStatus, busy: Boo
     if (s.meta == true) {
         PrimaryButton("Open Power settings") {
             vm.openedMetaSettings()
-            if (!openFirst(context, PowerGuards.POWER_SETTINGS)) vm.message("Open Settings > Power from the Meta menu and switch Power Saving off.")
+            if (!openMetaSettingsPage(context, "/power") && !openFirst(context, PowerGuards.POWER_SETTINGS)) vm.message("Open Settings > Power from the Meta menu and switch Power Saving off.")
         }
     } else {
         PrimaryButton(if (busy) "Switching off…" else "Turn battery saver off", enabled = !busy, onClick = vm::turnOffAndroidSaver)
