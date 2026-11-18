@@ -2,6 +2,8 @@ package dev.q2i
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import dev.q2i.bridge.AdbKeys
@@ -10,12 +12,38 @@ import dev.q2i.core.Catalog
 import dev.q2i.core.DebloatEngine
 import dev.q2i.core.InsightsEngine
 import dev.q2i.core.StateStore
+import dev.q2i.core.HealthStore
+import dev.q2i.core.OptimizationEngine
+import dev.q2i.core.PerfEngine
+import dev.q2i.core.SampleReason
+import dev.q2i.health.AppDumpReader
+import dev.q2i.health.BatterySampler
+import dev.q2i.health.BridgeReader
+import dev.q2i.health.ChainedReader
+import dev.q2i.health.HealthRepository
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import dev.q2i.data.DeviceRepository
 import java.io.File
 import java.time.Clock
 
 class Q2IApp : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Battery history: periodic job, a sample now, and level/plug changes while the process lives.
+        BatterySampler.schedule(this)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { BatterySampler.record(this@Q2IApp, SampleReason.APP_START) }
+        ContextCompat.registerReceiver(
+            this, BatterySampler.LiveReceiver(), IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_EXPORTED,
+        )
+    }
 }
 
 val Context.container: AppContainer get() = (applicationContext as Q2IApp).container
@@ -26,21 +54,58 @@ class AppContainer(context: Context) {
     val osBuild: String = Build.DISPLAY
     val vrosBuild: Int? = systemProperty("ro.vros.build.version")?.toIntOrNull()
 
-    /** state/ in the app's external files dir so PC scripts can read it over adb. */
-    val store = StateStore(File(context.getExternalFilesDir(null) ?: context.filesDir, "state"))
+    /**
+     * App-private state/ is the copy Q2I reads and trusts. Every write is mirrored to state/ in the
+     * external files dir, where the PC scripts read it over adb (other tools can write there too,
+     * so it is never read back). Older versions kept the only copy there: it is moved in once.
+     */
+    val store: StateStore = run {
+        val shared = context.getExternalFilesDir(null)?.let { File(it, "state") }
+        StateStore(File(context.filesDir, "state"), shared).apply {
+            if (shared != null) {
+                runCatching { migrateFrom(shared) }
+                    .onSuccess { if (it.isNotEmpty()) Log.i("Q2I", "Moved state files to private storage: $it") }
+                    .onFailure { Log.e("Q2I", "Could not move state files to private storage", it) }
+            }
+        }
+    }
 
     val catalogs: List<Catalog> = loadCatalogs(context)
     val catalog: Catalog? = Catalog.select(catalogs, Build.DEVICE, osBuild, vrosBuild)
 
     val bridge = Bridge(context, AdbKeys(File(context.filesDir, "adb")))
-    val engine = DebloatEngine(bridge, catalog, store, osBuild, clock)
+    val engine = DebloatEngine(bridge, catalog, store, osBuild, clock, isUserApp = { isUserApp(context, it) })
     val insights = InsightsEngine(clock)
     val device = DeviceRepository(context, clock)
     val prefs = context.getSharedPreferences("q2i", Context.MODE_PRIVATE)
 
+    // Health: diagnostics, battery history and measured optimizations.
+    val health = HealthStore(store.dir, context.getExternalFilesDir(null)?.let { File(it, "state") })
+    val diagnostics = ChainedReader(listOf(AppDumpReader(), BridgeReader(bridge)))
+    val perf = PerfEngine(bridge, store, health, clock)
+    val optimizer = OptimizationEngine(bridge, engine, health, perf, clock)
+    val healthRepo = HealthRepository(context, diagnostics, bridge, health, catalog, engine, clock)
+
+    /** Show experimental optimizations (off by default). */
+    var showExperimental: Boolean
+        get() = prefs.getBoolean("showExperimental", false)
+        set(v) = prefs.edit().putBoolean("showExperimental", v).apply()
+
     var autoReapply: Boolean
         get() = prefs.getBoolean("autoReapply", true)
         set(v) = prefs.edit().putBoolean("autoReapply", v).apply()
+
+    /** After a restart, switch wireless debugging back on so Q2I reconnects without a PC. */
+    var autoReconnect: Boolean
+        get() = prefs.getBoolean("autoReconnect", true)
+        set(v) = prefs.edit().putBoolean("autoReconnect", v).apply()
+
+    /** A third-party app: installed and not part of the system image. Unknown packages are not. */
+    private fun isUserApp(context: Context, pkg: String): Boolean = try {
+        (context.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM) == 0
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
+    }
 
     private fun loadCatalogs(context: Context): List<Catalog> {
         val names = context.assets.list("catalog").orEmpty().filter { it.endsWith(".json") }

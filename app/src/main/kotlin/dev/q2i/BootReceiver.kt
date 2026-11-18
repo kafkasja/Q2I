@@ -6,6 +6,8 @@ import android.content.Intent
 import dev.q2i.bridge.BridgeState
 import dev.q2i.core.LogBy
 import dev.q2i.core.LogKind
+import dev.q2i.core.SampleReason
+import dev.q2i.health.BatterySampler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +27,8 @@ class BootReceiver : BroadcastReceiver() {
         val c = context.container
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                BatterySampler.record(context, SampleReason.BOOT)
+                BatterySampler.schedule(context)
                 withTimeoutOrNull(50_000) { check(c) }
                     ?: c.engine.log(LogKind.info, null, "Drift check after restart timed out", LogBy.boot, false)
             } catch (e: Exception) {
@@ -36,12 +40,15 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     private suspend fun check(c: AppContainer) {
-        // Wireless debugging needs a few seconds after unlock before it is advertised.
-        var state = c.bridge.connect()
+        // The one place besides an explicit Reconnect where Q2I may switch wireless debugging on
+        // (the user can turn that off in Settings). It needs a few seconds after unlock before it
+        // is advertised.
+        val enable = c.autoReconnect
+        var state = c.bridge.connect(enableWireless = enable)
         repeat(2) {
             if (state is BridgeState.Connected) return@repeat
             delay(5_000)
-            state = c.bridge.connect()
+            state = c.bridge.connect(enableWireless = enable)
         }
         if (state !is BridgeState.Connected) {
             c.engine.log(LogKind.info, null, "Bridge unavailable after restart", LogBy.boot, false)
@@ -54,6 +61,11 @@ class BootReceiver : BroadcastReceiver() {
             else -> drift.forEach {
                 c.engine.log(LogKind.drift, it.pkg, "${it.label} was ${it.actual} after restart", LogBy.boot, true)
             }
+        }
+        // Game settings reset with every restart: put the all-games profile back (PerfEngine logs each prop).
+        runCatching { c.perf.reapplyAtBoot() }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            c.engine.log(LogKind.error, null, "Could not put game settings back after restart: ${it.message}", LogBy.boot, false)
         }
     }
 }

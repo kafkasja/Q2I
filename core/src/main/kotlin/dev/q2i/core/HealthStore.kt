@@ -78,8 +78,9 @@ data class OptimizationsFile(val schema: Int = 1, val records: List<Optimization
 /**
  * optimizations.json, perf.json and battery.csv next to StateStore's files, with the same atomic write.
  * An unreadable JSON file counts as empty and is kept as `<name>.bad`, so restore information is never lost silently.
+ * Like StateStore, every JSON write is copied to [mirrorDir] (read by the PC scripts, never read back).
  */
-class HealthStore(val dir: File) {
+class HealthStore(val dir: File, private val mirrorDir: File? = null) {
     private val optimizationsFile = File(dir, "optimizations.json")
     private val perfFile = File(dir, "perf.json")
     val samples = SampleLog(File(dir, "battery.csv"))
@@ -121,5 +122,15 @@ class HealthStore(val dir: File) {
         return null
     }
 
-    private fun write(file: File, text: String) = writeAtomically(dir, file, text)
+    /** Why the last copy to the PC-readable mirror failed, or null. */
+    @Volatile
+    var lastMirrorError: String? = null
+        private set
+
+    private fun write(file: File, text: String) {
+        writeAtomically(dir, file, text)
+        val m = mirrorDir ?: return
+        lastMirrorError = runCatching { writeAtomically(m, File(m, file.name), text) }
+            .exceptionOrNull()?.let { "Could not copy ${file.name} for PC scripts: ${it.message}" }
+    }
 }
