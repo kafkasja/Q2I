@@ -12,9 +12,14 @@
 
 ```
 ./gradlew :core:test :app:testDebugUnitTest      # unit tests
+./gradlew :app:lintDebug                         # lint (should report 0 errors)
 ./gradlew :app:assembleDebug                     # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease                   # app/build/outputs/apk/release/
 ```
+
+Release builds are shrunk with R8 (`app/proguard-rules.pro`) and are about 5.5 MB; a debug build is
+about 40 MB and starts several times slower. The app needs Android 14 (minSdk 34), which is what the
+Quest 2 runs.
 
 Use release builds for everyday use. A debug build is debuggable, so anyone with USB access
 to the headset can read Q2I's connection key from it.
@@ -61,3 +66,7 @@ which also removes Q2I's settings).
 First time, with the headset on USB: `tools/q2i-setup.ps1` (Windows) or `tools/q2i-setup.sh`.
 It installs the newest APK it finds (release first), grants Q2I's permissions and switches on
 the bridge. For a quick reinstall of a build: `adb install -r <apk>`.
+
+Checks that need someone wearing the headset (applying profiles, game sessions, the update pause,
+restarts) are listed in `docs/device-test-plan.md`. The state files Q2I writes are described in
+PLAN.md section 9.

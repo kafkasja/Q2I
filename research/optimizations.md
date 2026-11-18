@@ -608,10 +608,14 @@ Regex `Type:\s+(\w+), Model: (\w+).*?Battery:\s+(\d+)%.*?Status: (\w+)`. `dumpsy
 
 ## 5. Open items
 
+Items 1, 3, 4 and the clean-launch number in section 3 (#10) are scheduled in `docs/device-test-plan.md`.
+
 1. Confirm the sign of `CURRENT_NOW` while discharging and measure live off-face drain before and after a
    shorter auto-sleep (needs the headset off the charger; user present to change the setting).
-2. Test whether Q2I with `pm grant … DUMP BATTERY_STATS READ_LOGS` can read batterystats / thermal / logcat
-   without the bridge.
+2. Answered 2026-11-18 (see PLAN.md section 1.3): with `DUMP` + `BATTERY_STATS` the app reads thermal,
+   controllers, the idle allowlist, Wi-Fi events and exit info itself, and the LRU list once
+   `PACKAGE_USAGE_STATS` is also granted. `vrpowermanager`, `diskstats` and `batterystats -c` still need the
+   bridge; `READ_LOGS` was not granted, so logcat (VrApi frame rates) needs the bridge too.
 3. Test whether "auto-update apps" off removes the ocms `AutoUpdateJobService` runs and `installer_lock`.
 4. Test `dumpsys deviceidle whitelist -com.oculus.ocms` and its revert, user present.
 5. Check whether `settings put system screen_brightness_for_vr` moves the panel brightness.

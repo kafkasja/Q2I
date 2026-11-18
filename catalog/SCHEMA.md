@@ -3,8 +3,21 @@
 One JSON file per OS build: `catalog/<device>-<ro.build.display.id>-vros<ro.vros.build.version>.json`,
 for example `catalog/hollywood-UP1A.231005.007.A1-vros209.json`.
 
-Q2I refuses to change packages on a build that has no catalog. Packages that are not in the catalog
-are treated as `protected`.
+Q2I picks the catalog whose `osBuild` matches `ro.build.display.id` (and `device`, when set), preferring
+the one whose `vrosBuild` matches exactly, then the newest. Q2I refuses to change packages on a build that
+has no catalog. When the chosen catalog was verified on a different Horizon OS version (for example a v209
+catalog on v210, which shares the build id), Q2I shows "Catalog verified on v209, you're on v210" and never
+re-applies changes automatically after a drift check; the user can still apply them by hand.
+
+Packages that are not in the catalog are treated as `protected`, with one exception: an app the user
+installed (not a system app) may be put into deep sleep, never disabled. A catalog entry, including its
+`protected` flag, always wins over that exception.
+
+The bundled catalogs also decide two other things: the Library hides packages in the `setup`,
+`environment` and `system` categories, and the "Update when Q2I supports it" plan opens the update window
+only when a catalog for a newer `vrosBuild` than the installed one is bundled.
+
+The state files Q2I writes on the headset are described in PLAN.md section 9.
 
 ```jsonc
 {

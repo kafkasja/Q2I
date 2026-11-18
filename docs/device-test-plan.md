@@ -1,0 +1,397 @@
+# Device test plan
+
+Everything below is built and unit-tested, but still needs a person wearing the headset: taps, playing a game,
+a restart with the PIN, or a night unplugged. Read-only checks that could be done without anyone present were
+done on 2026-11-18 and are recorded in PLAN.md section 1.
+
+The sessions are ordered. Sessions 1 and 2 cover everything that changes the headset and how to undo it; do
+them first and stop if anything in them fails. Later sessions can be done in any order.
+
+| Session | Needs | Time |
+|---|---|---|
+| 0. Before you start | PC, headset on Wi-Fi | 5 min |
+| 1. Undo and restore | Headset on | 20 min |
+| 2. Update pause and quiet mode | Headset on, one short VR game | 25 min |
+| 3. Walk through the panel | Headset on | 15 min |
+| 4. Files | Headset on, a small APK on the PC | 15 min |
+| 5. One game session | Headset on, VAIL or another VR game, controllers | 30 min |
+| 6. Restart and connection | Headset on, the PIN, a USB cable | 20 min |
+| 7. Overnight and 24 hours | Headset unplugged overnight | 2 mornings |
+| 8. After the next system update | Whenever Meta's next update installs | 10 min |
+| 9. Optional edge cases | Varies | as time allows |
+
+## Conventions
+
+- `adb` is `"$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe"`. Add `-s <ip>:5555` (or the TLS address from
+  `adb mdns services`) when more than one device is listed.
+- `state` = Q2I's private state folder. With a **debug build** it can be read with
+  `adb shell run-as dev.q2i cat files/state/<file>`. With a release build only the mirror can be read:
+  `adb shell cat /sdcard/Android/data/dev.q2i/files/state/<file>`. Use the debug build for this plan.
+- `updates.json` lives in device-protected storage:
+  `adb shell run-as dev.q2i cat /data/user_de/0/dev.q2i/files/state/updates.json`.
+- "Pass" lines say what you should see. If you see something else, write down what happened, run the "Undo"
+  steps of that check, and stop that session.
+- File formats are described in PLAN.md section 9.
+
+---
+
+## 0. Before you start (5 min)
+
+1. Connect: `adb devices`. If the headset isn't listed, `adb mdns services`, then `adb connect <ip>:<port>`.
+2. Install the current debug build: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+3. Save a "before" picture of the headset to compare against at the end of each session:
+
+   ```
+   mkdir -p before
+   adb shell pm list packages -d                                   > before/disabled.txt
+   adb shell am get-standby-bucket                                 > before/buckets.txt
+   adb shell cmd appops get com.oculus.explore RUN_ANY_IN_BACKGROUND > before/explore-bg.txt
+   adb shell cmd appops get com.oculus.browser RUN_ANY_IN_BACKGROUND > before/browser-bg.txt
+   adb shell "getprop | grep debug.oculus"                          > before/props.txt
+   adb shell settings get global zen_mode                           > before/zen.txt
+   adb shell settings get global adb_wifi_enabled                   > before/adbwifi.txt
+   adb shell "dumpsys package com.oculus.ocms | grep -A6 disabledComponents" > before/ocms.txt
+   adb shell "cmd deviceidle whitelist | grep ocms"                 > before/doze.txt
+   adb shell run-as dev.q2i ls -la files/state                      > before/state-ls.txt
+   ```
+
+4. In Q2I, open Settings and check the connection chip says Connected.
+
+Pass: every command ran; `before/zen.txt` is usually `0`; `before/ocms.txt` is empty or lists no
+`AutoUpdate` component.
+
+---
+
+## 1. Undo and restore (20 min, safety-critical)
+
+### 1.1 Turn one app off and undo it
+Steps:
+1. Apps → Explore → Deep sleep. A snackbar says it was put to deep sleep, with Undo.
+2. `adb shell am get-standby-bucket com.oculus.explore` and
+   `adb shell cmd appops get com.oculus.explore RUN_ANY_IN_BACKGROUND`.
+3. Press Undo in the snackbar. Run the same two commands again.
+4. `adb shell run-as dev.q2i cat files/state/overrides.json`.
+
+Pass: after step 1 the bucket is `45` and the mode is `ignore`. After Undo they match `before/` (bucket 40 or
+whatever it was, mode `default` or absent). `overrides.json` has no entry for `com.oculus.explore` after
+Undo (or no file). The Activity tab shows both lines, each with the right wording.
+
+Undo if it fails: Apps → Explore → Follow profile. If that fails too:
+`adb shell am set-standby-bucket com.oculus.explore active && adb shell cmd appops set com.oculus.explore RUN_ANY_IN_BACKGROUND default`.
+
+### 1.2 The confirm dialog for a risky app
+Steps: Apps → Browser → Turn off. A confirm dialog lists what stops working. Press Cancel.
+
+Pass: `adb shell pm list packages -d | grep browser` prints nothing. Activity has no new line.
+
+### 1.3 Apply a profile, watch progress, undo it
+Steps:
+1. Profiles → Minimal. The preview lists about 23 changes. Untick one line (for example Store).
+2. Apply. The right pane shows "Applying N of M…" with a bar, then "Checking the result…".
+3. `adb shell pm list packages -d` and `adb shell am get-standby-bucket`.
+4. Check the state files exist privately and in the mirror:
+   `adb shell run-as dev.q2i ls files/state` and `adb shell ls /sdcard/Android/data/dev.q2i/files/state`.
+5. `adb shell run-as dev.q2i cat files/state/applied.json`.
+6. Press Undo in the snackbar ("Applied Minimal: N changes").
+7. Repeat step 3 and compare with `before/`.
+
+Pass: the unticked app is not changed. `snapshot.json`, `applied.json` and `log.jsonl` exist in both places.
+`applied.json` lists the disabled and sleeping apps and `"profile": "minimal"`. After Undo, `pm list
+packages -d` and the buckets match `before/`, and Overview no longer shows Minimal as active.
+
+Undo if it fails: go straight to 1.5.
+
+### 1.4 Deep sleep from Health and its undo
+Steps:
+1. Health → Optimize → the background-apps card → Put to deep sleep (if the card says no apps need it, skip
+   this check and note it).
+2. Undo it from the same card.
+3. `adb shell run-as dev.q2i cat files/state/overrides.json` and
+   `adb shell run-as dev.q2i cat files/state/optimizations.json`.
+
+Pass: after the undo the apps are back in their old buckets, `overrides.json` has no entries for them (apps
+you had set yourself keep your setting), and `optimizations.json` has a `sleep_background` record with
+status `reverted`.
+
+### 1.5 Restore everything
+Steps:
+1. Apply Minimal again (Profiles → Minimal → Apply), so there is something to restore.
+2. On the PC, check the rescue script would work: `tools/q2i-restore.sh --dry-run` (or
+   `tools/q2i-restore.ps1 -DryRun`). It prints the commands it would run and changes nothing.
+3. Settings → Undo everything Q2I did → the dialog lists the apps → Restore N apps.
+4. Run every command from step 0.3 again into `after/` and compare: `diff -r before after`.
+
+Pass: the dry run lists `pm enable` / bucket / appops lines for the apps Minimal changed. After the restore the
+message says "Everything is back to how it was before Q2I". `diff` shows no difference except `state-ls.txt`.
+Overrides you set are kept (by design).
+
+Undo if it fails: run `tools/q2i-restore.sh` (no `--dry-run`) from the PC, then compare again.
+
+---
+
+## 2. Update pause and quiet mode (25 min, safety-critical)
+
+### 2.1 Pause system updates
+Steps:
+1. Optional: pre-grant VPN consent: `adb shell cmd appops set dev.q2i ACTIVATE_VPN allow`. Without it Android
+   asks once; note how that prompt looks in the headset.
+2. Settings → Updates → Pause updates.
+3. `adb shell "dumpsys connectivity | grep -E 'NetworkAgentInfo.*ni\{VPN'"`
+4. `adb shell run-as dev.q2i cat /data/user_de/0/dev.q2i/files/state/updates.json` and
+   `adb shell cat /sdcard/Android/data/dev.q2i/files/state/updates.json`.
+5. Note whether a key icon or notification appears in the headset.
+
+Pass: one VPN line whose owner uid is dev.q2i's and whose uid range is only 10027. Both copies of
+`updates.json` say `"osMode": "paused"`. Health shows a "System updates are paused" card.
+
+### 2.2 Everything else still works
+Steps: open the Store and browse; install a small free app; update an app from the Store if one is pending;
+check friends/People; start casting to a phone or TV; start Air Link if you use it.
+Also: `adb shell ping -c1 graph.oculus.com`.
+
+Pass: all of these work as before; the ping resolves and answers.
+
+### 2.3 The updater is really blocked
+Steps:
+1. `adb shell cmd jobscheduler run -f com.oculus.updater 1`
+2. Wait 15 s, then `adb shell run-as dev.q2i cat /data/user_de/0/dev.q2i/files/state/update-pause-status.json`.
+3. Open Meta's Settings → System → Software update.
+
+Pass: `"state": "running"`, and `refusedLookups` or `resetConnections` is above 0. Software update can't check.
+
+### 2.4 Update now, then pause again
+Steps: Settings → Updates → Update now. Run the grep from 2.1 step 3. In Software update, check. Then press
+Pause now (Pause again) and run the grep again.
+
+Pass: during Update now the grep prints nothing and Software update can check. After Pause now the VPN line is
+back. **Note:** if Software update finds an update during this window, it may download; it then installs at the
+next restart. Press Pause now right away if you don't want it.
+
+### 2.5 Meta's automatic app updates
+Steps:
+1. Settings → Updates → switch automatic app updates off (Pause app updates).
+2. `adb shell "dumpsys package com.oculus.ocms | grep -A6 disabledComponents"` and
+   `adb shell "dumpsys jobscheduler | grep -A40 AutoUpdateJobService | grep readyComponentEnabled"`.
+3. Update one app by hand from the Store.
+4. Switch it back on (Turn them back on) and repeat step 2.
+
+Pass: step 2 lists `AutoUpdateJobService`, `AutoUpdateWhenChargingJobService` and
+`AutoUpdateOnScreenOffAlarmReceiver`, and `readyComponentEnabled` is `false`. The manual Store update works.
+After step 4 none of the three is listed (compare with `before/ocms.txt`).
+
+### 2.6 Final-update plan
+Steps: Settings → Updates. Check the timeline (today marker, v2.13, end of security fixes in December 2027).
+Choose "Stay on this version", then "Update when Q2I supports it", then "Always update", reading
+`updates.json` after each.
+
+Pass: `plan` is `stay`, `when_supported`, then `always`. Always update stops the pause (VPN grep empty). With
+"Update when Q2I supports it" the pause stays on, because no newer catalog is bundled.
+Undo: finish on the setting you want to keep (normally Pause updates with "Stay").
+
+### 2.7 Restore everything with the pause on
+Steps: pause updates again and switch app updates off, then Settings → Undo everything Q2I did.
+Alternative from the PC: `tools/q2i-restore.sh` (also checks `cmd appops get dev.q2i ACTIVATE_VPN` is back to
+`default`).
+
+Pass: VPN grep empty, `updates.json` `"osMode": "off"`, the three ocms components not disabled.
+Note: the Updates panel may only refresh on the next visit; that is a known gap.
+
+### 2.8 Quiet mode restores Do not disturb
+Steps:
+1. Settings → Quiet mode during games → on.
+2. Library → Play a short VR game (for example the Beat Saber demo).
+3. While it runs: `adb shell settings get global zen_mode` and `adb shell run-as dev.q2i cat files/state/quiet.json`.
+4. Quit the game from the Meta menu. Wait 5 s. Read `zen_mode` and `quiet.json` again.
+5. Start the game again. While it runs: `adb shell am force-stop dev.q2i`. Quit the game, open Q2I, wait 5 s,
+   read `zen_mode`.
+6. Start the game again, and during it switch Do not disturb off yourself in Meta's quick settings. Quit.
+7. Watch whether Meta's own pop-ups (friend requests, store messages) still appear during the game.
+
+Pass: step 3 shows `1` and a `journal` with `"previous": "off"`. Step 4 shows `0` and `"journal": null`. Step 5
+shows `0` after reopening. In step 6 Q2I leaves your choice alone. Write down the result of step 7: it is
+unknown whether Meta's VR pop-ups respect Do not disturb.
+
+Undo: Settings → Quiet mode off; if `zen_mode` is not `0`: `adb shell cmd notification set_dnd off`.
+
+---
+
+## 3. Walk through the panel (15 min)
+
+1. **Focus:** with a keyboard or the controller, move through Apps, Profiles and Library. Pass: a visible 3 dp
+   ring on the focused item; D-pad focus can reach list rows (known not to work yet; note what happens).
+2. **Apps detail:** Apps → any Meta app. Pass: four choices (Follow profile / Keep on / Deep sleep / Turn off)
+   with captions; protected apps show a lock and the reason.
+3. **Custom profile:** Profiles → New profile… → name it, base Balanced → Edit apps → set one app to Keep on →
+   Rename → Delete. `adb shell run-as dev.q2i cat files/state/profiles.json` after each step. Pass: the file
+   follows each step and is an empty list at the end. Nothing changes on the headset (no Apply pressed).
+4. **Overview:** scroll to Top optimizations. Pass: up to three cards and "All in Health". Battery → Details
+   opens Health.
+5. **Health:** Pass: the battery chart is readable (plugged-in band, no broken lines), and the four newer
+   sections show: While put away, Controller batteries, Wi-Fi and streaming, and the charging reminder switch.
+   The Restart / Power off quick actions fit next to Export and Refresh.
+6. **Auto sleep card:** Open Power settings. Pass: Meta's Power page opens. Don't change anything yet (session 7).
+7. **Meta settings shortcuts:** Settings → Meta settings → press each Open. Pass: each lands on the right page
+   (Software update, Storage, Wi-Fi, Bluetooth, Quick settings, Settings).
+8. **Library preferences:** ⋮ on any app → Favourite on. `adb shell run-as dev.q2i cat files/state/library.json`
+   shows `"favourite": true`. Hide another app; the Hidden filter shows "(1)". Sort by Size. Close Q2I
+   (`adb shell am force-stop dev.q2i`) and reopen. Pass: favourite, hidden and sort survive. Then turn
+   Favourite off and un-hide; the entries disappear from `library.json`.
+9. **Custom cover and search:** set a custom cover from a screenshot; type "bs" in Library search. Pass: the
+   cover shows on the card; Beat Saber is first.
+10. **Onboarding:** Settings → Show introduction again → walk to Confirm → "Skip, change nothing". Pass:
+    `pm list packages -d` unchanged.
+
+---
+
+## 4. Files (15 min)
+
+1. **Trash round trip:** Files → Select → tap two files in Download → Move to trash → confirm. Open Trash.
+   Press Undo in the snackbar. Pass: Trash shows "removed in 7 days"; after Undo the files are back where
+   they were; `adb shell ls /sdcard/Q2I/.Trash` holds only `index.json` and `.nomedia`.
+2. **APK install:** `adb push small.apk /sdcard/Download/` → Files → Download → tap it → Install. Pass: the
+   sheet shows the name, version and size; Android's installer opens; the app appears in Library.
+   Undo: uninstall that app from Library.
+3. **APK with OBB** (only if you have one): same, with the `.obb` next to it. Pass:
+   `adb shell ls /sdcard/Android/obb/<package>` lists it.
+4. **Video and thumbnails:** Captures → play a recording; scroll a folder with many pictures. Pass: playback
+   works; thumbnails appear within about a second.
+5. **Sorting and details:** Oculus/VideoShots → sort by size, then date; ⋮ → Details; Copy path.
+6. **Launcher entry:** in Meta's app library look for "Q2I Files". Pass: it opens Q2I on the Files tab.
+7. **Apps' data:** Files → Apps' data → Beat Saber → files. Pass: the list shows PlayerData.dat; folders you
+   may not change show a lock and the reason.
+
+---
+
+## 5. One game session (30 min)
+
+1. **Game settings during play:** Library → ⋮ on VAIL → Game settings → Refresh rate 90 Hz → Save → Play.
+   While it runs: `adb shell getprop debug.oculus.refreshRate` and
+   `adb shell run-as dev.q2i cat files/state/perf.json`. Pass: `90`, and `perf.json` has a `session` with
+   `com.AEXLAB.VAIL`.
+2. **Menu and off-face:** during the game open the Meta menu for 10 s, then take the headset off for 30 s and
+   put it back. Pass: the prop stays `90`. Save `adb logcat -d -s Q2I > session-log.txt`.
+3. **Game end:** quit VAIL. Within about 5 s: Pass: `getprop debug.oculus.refreshRate` is back to its value in
+   `before/props.txt` (usually empty) and `perf.json` has no `session`.
+4. **Session report:** play a game for more than 5 minutes, quit from the Meta menu. Pass: Activity shows
+   "Played X for N min: Closed normally…" with fps; Library → ⋮ → Recent sessions shows it. A close from the
+   Meta menu counts as a normal close.
+5. **Controllers:** with the controllers on, refresh Health. Pass: the controller chart gets a point with
+   status Active (spelling of that status not seen yet; note it).
+6. **Clean launch:** open the Store panel. Then
+   `adb shell grep MemAvailable /proc/meminfo` and `adb shell "dumpsys activity lru | grep -c cch"`.
+   Library → Launch options → "Clean launch for every game" on → Play BONELAB. Run the two commands again
+   once the game runs. Pass: Activity and "Last clean launch" show which apps were closed and the memory
+   freed; the numbers agree roughly with yours. Write the number into `research/optimizations.md` section 3
+   (#10). Undo: switch clean launch off; force-stopped apps open normally.
+7. **Blocked by a dialog:** leave a harmless system message open (for example the Wi-Fi panel) and Play a VR
+   game. Pass: after about 12 s a "hasn't started" banner; after you close the message, Try again starts the
+   game. Capture `adb shell "dumpsys activity activities | grep -E 'topResumed|ResumedActivity'"`.
+8. **Global game settings from Health:** Health → Game settings → All games → 90 Hz → Apply, then clear them.
+   Pass: `getprop debug.oculus.refreshRate` is `90`, then back to the `before/` value.
+
+Undo for the whole session: `getprop | grep debug.oculus` matches `before/props.txt`; `perf.json` has no
+`session`. If a prop is stuck: `adb shell setprop debug.oculus.refreshRate ""` (it also resets at restart).
+
+---
+
+## 6. Restart and connection (20 min, needs the PIN)
+
+1. **Wireless debugging stays off when you turn it off:** in Meta's developer settings switch wireless
+   debugging off (or `adb shell settings put global adb_wifi_enabled 0` over USB). Open Q2I and refresh
+   Overview. Pass: `adb -d shell settings get global adb_wifi_enabled` stays `0`; Overview says wireless
+   debugging is off with "Turn on". Press Turn on. Pass: it becomes `1` and Q2I connects.
+2. **Set up something to re-apply:** Health → Game settings → All games → 90 Hz → Apply; keep updates paused.
+3. **Restart from Q2I:** Settings → Restart and power off → Restart. Read the confirm text (PIN, unsaved
+   progress, staged update). Time how long until the headset is back.
+4. Unlock with the PIN. Then, over USB if Wi-Fi ADB isn't back yet:
+   - `adb shell "logcat -b events -d | grep -E 'am_proc_start.*(dev.q2i:vpn|com.oculus.updater)'"`: the
+     `dev.q2i:vpn` start should come before or very soon after the updater's. Write both times into PLAN.md
+     section 1.5 (this is the boot race).
+   - `adb shell "dumpsys jobscheduler | grep -A40 OSUpdateCheckJobService | grep 'Last successful run'"`.
+   - `adb shell getprop debug.oculus.refreshRate`: `90` (re-applied without opening Q2I).
+   - VPN grep from 2.1: the pause is back.
+   - Activity: "Checked after restart: everything is as Q2I left it" (from the boot check job).
+   - `adb shell run-as dev.q2i cat files/state/perf.json`: no `session`.
+5. **Game end with the connection down:** right after the restart (port 5555 is closed until a PC opens it),
+   start VAIL with its 90 Hz setting from session 5, then over USB:
+   `adb -d shell settings put global adb_wifi_enabled 0`. Quit the game. Within 1-2 minutes set it back to `1`
+   (`adb -d shell settings put global adb_wifi_enabled 1`). Pass: the game's settings are put back within
+   about 4 minutes (the watcher retries); Activity has no error line if it succeeded on a retry.
+6. **Power off:** Settings → Restart and power off → Power off. Time it against Meta's own power off menu
+   another time. Pass: the headset turns off in seconds, not minutes.
+
+Undo: Health → Game settings → clear the all-games setting. If you don't want the pause, Settings → Updates
+→ Allow automatic updates.
+
+---
+
+## 7. Overnight and 24 hours
+
+Evening:
+1. Note the battery level, unplug, put the headset away as usual.
+2. Optional, measures the biggest battery lever: in Meta's Power settings set Auto sleep to 15 minutes or
+   less, and in Health press the Auto sleep card's verify step (it records the old value). Undo later the
+   same way; the old value is in `optimizations.json` (`auto_sleep`, `settingBefore`).
+
+Next morning:
+3. Health → While put away. Pass: drain asleep near 0.3-0.5 %/h, and any wake times listed. Compare with
+   Meta's own battery figure.
+4. Health → Battery: check the sign of the live current while unplugged (should read as discharging), and
+   that drain per hour when idle now has a value.
+5. Controller batteries: a drain while stored shows an alert if the controllers lost 10 points or more.
+6. `adb shell run-as dev.q2i cat files/state/battery.csv | tail`: PERIODIC lines about every 15 minutes
+   through the night.
+7. `adb shell "dumpsys meminfo dev.q2i:vpn | grep TOTAL"` (target under 30 MB) and
+   `adb shell pidof dev.q2i:vpn`.
+8. After 24 hours with updates paused: Health → the pause card shows the updater's background time before and
+   after. Same for automatic app updates if you left them off (is `AutoUpdateJobService` still running?).
+9. Charging reminder: Health → switch "Remind me to unplug at 80 %" on (allow the notification prompt), plug
+   in above 80 %. Pass: one notification; unplugging clears it.
+10. CPU cost of the sampler: `adb shell "dumpsys batterystats dev.q2i | grep -i cpu"`. Pass: under about
+    10 s of CPU a day.
+
+Not recommended overnight: leaving Update now open (an available update would download and install at the
+next restart).
+
+---
+
+## 8. After the next system update
+
+1. Settings → Updates → What Meta changed. Pass: lists Meta packages added, removed, switched back on or off,
+   with "Q2I had turned this off" where it applies.
+2. Activity after the first restart on the new version: drift lines for anything Meta switched back on.
+   With "re-apply automatically" on, Q2I re-applies only if the bundled catalog matches the new version;
+   otherwise it only reports.
+3. Overview: "Catalog verified on vNNN, you're on vMMM".
+4. If updates were paused through the update: check whether `update_engine` downloaded anyway
+   (Activity: "Meta downloaded a system update … while updates were paused").
+
+---
+
+## 9. Optional edge cases
+
+- **Damaged state file** (debug build): `adb shell run-as dev.q2i sh -c 'echo x > files/state/overrides.json; echo x > files/state/overrides.json.bak'`.
+  Reopen Q2I. Pass: Overview and Settings show the damaged-file notice and changes are disabled. "Set aside
+  and start fresh" renames both to `*.damaged-<time>` and changes work again.
+- **Health without the bridge:** switch wireless debugging off (session 6 step 1). Pass: bridge-only
+  sections say "Needs the system connection" with Reconnect; cards needing it have a disabled button.
+- **A turned-off app in the Library:** turn off Browser in Apps, then open Library. Pass: Browser is listed;
+  Play asks "Turn on Browser?". Undo: turn it on.
+- **Uninstall while Library is open:** uninstall the test APK from session 4. Pass: it disappears without a crash.
+- **No usage access:** `adb shell cmd appops set dev.q2i GET_USAGE_STATS default`, open Q2I. Pass: one hint to
+  allow it; games still start (without settings put back automatically). Undo:
+  `adb shell cmd appops set dev.q2i GET_USAGE_STATS allow`.
+- **No file access:** `adb shell cmd appops set dev.q2i MANAGE_EXTERNAL_STORAGE default`. Pass: Files shows one
+  empty state with Allow. Undo: `... MANAGE_EXTERNAL_STORAGE allow`.
+- **Doze allowlist (experimental):** Health → show experimental → remove ocms from the doze allowlist, then undo.
+  `adb shell "cmd deviceidle whitelist | grep ocms"` before, after, after undo. Pass: gone, then back as in
+  `before/doze.txt`.
+- **Clear caches:** Health → caches card → clear. Pass: Storage shows the freed amount for 7 days. (Caches
+  regrow; nothing to undo.)
+- **Release build:** install a signed release build, connect, and repeat 1.1. Pass: same result, no crash.
+- **Setup script warnings:** run `tools/q2i-setup` for real on a headset where one optional grant is refused.
+  Pass: a `[warn]` line that says what's missing, and setup continues.
+- **First run enabling wireless debugging:** only on a fresh install (uninstalling removes Q2I's state). Pass:
+  the first open switches it on once; later opens don't.
+- **Brightness:** whether `settings put system screen_brightness_for_vr` moves the panel brightness
+  (research item, `research/optimizations.md` section 5).

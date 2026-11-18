@@ -2,48 +2,90 @@
 
 Q2I is a Meta Quest 2 app that replaces the Horizon experience with a fast, clean shell. Every Meta feature (Store, social, Horizon Worlds, Link, Browser, TV) stays available, but nothing is forced on the user. Target: public release via SideQuest and GitHub.
 
+Status as of 2026-11-18: the 2D control panel (`app/`, Android Compose) and the system layer (`core/`) are built and run on the headset. The immersive Shell mode (Godot) is not started. Checks that still need someone wearing the headset are collected in [docs/device-test-plan.md](docs/device-test-plan.md).
+
 ## 1. Verified device constraints (Quest 2, Horizon OS on Android 14 / SDK 34)
 
-Tested on a retail Quest 2 on 2026-11-17. Every change was reverted afterwards.
+Tested on a retail Quest 2 on 2026-11-17 and 2026-11-18 (Horizon OS v210, build `UP1A.231005.007.A1`, during the 11-18 checks). Every change was reverted afterwards.
+
+### 1.1 System access
 
 | Capability | Result | Consequence |
 |---|---|---|
 | `pm disable-user` from the ADB shell | Works on most Meta packages (Horizon Worlds, Explore, Store, Social, Assistant, promotions, metrics, ad ID) | Debloat is feasible and reversible |
 | Disabling `com.oculus.vrshell` | **Allowed. That is dangerous** | Hard-coded protected list is required |
 | Disabling `com.oculus.updater` | Blocked (protected package) | Update control uses a VPN that only applies to the updater (section 3.4) |
-| How updates arrive (read-only, 2026-11-18) | `com.oculus.updater` (uid 10027) runs its check job every 4 h and about 15 s after boot. If it finds an update, `update_engine` (root) downloads it in the background into the inactive slot: uid 1061 received 216 MB on 11-17 and 1.1 GB on 11-07. The next restart installs it (boot reason `reboot,ota`). No setting, property or Meta key switches updates off | Q2I keeps the updater itself offline; a download that already started still installs at the next restart, and Q2I shows it |
-| Host-name blocking | OS updates, the Store, login, social and casting share `graph.oculus.com` and Meta's CDNs (`*.oculuscdn.com`, `*.fbcdn.net`) | A DNS blocklist cannot stop OS updates alone; it would break the Store and login |
 | `setprop debug.oculus.*`, `settings put` | Works from the shell; properties reset on reboot | Performance profiles are feasible; they must be re-applied after boot |
 | Third-party HOME app | **Blocked.** Meta filters third-party HOME activities; the HOME role is locked to `com.oculus.systemux` | Q2I cannot replace Horizon Home; it runs on top of it (section 3.1) |
 | Device owner (`dpm set-device-owner`) | **Refused:** "there are already some accounts on the device" (tested 2026-11-18) | Update control uses a per-app VPN (section 3.4) |
+| Deep sleep (`am set-standby-bucket <pkg> restricted` + `RUN_ANY_IN_BACKGROUND ignore`) | Works from the shell; fully reversible (tested 2026-11-18, `com.oculus.explore` bucket 40 → 45 → 40) | A softer option than disabling: the app still opens on demand but can't run in the background |
+| Root | Not available on retail Quest 2 | No changes to the boot logo, Meta menu, Guardian or the compositor |
+| `svc power reboot` / `svc power shutdown` | Both listed in `svc power` usage on v210 (read-only check; not run yet) | Restart and Power off buttons (section 3.12) |
+| Do not disturb | `settings get global zen_mode` readable; `cmd notification set_dnd` exists (not run yet) | Quiet mode (section 3.12); whether Meta's VR pop-ups respect it is unverified |
+| Meta settings pages | All six shortcut actions resolve on v210 (`cmd package resolve-activity`), including `com.oculus.action.BLUETOOTH_SETTINGS` | Settings shortcuts (section 3.12) |
+
+### 1.2 Bridge (shell access on the headset)
+
+| Capability | Result | Consequence |
+|---|---|---|
+| Wireless debugging (Android 11+ pairing) | Setting `adb_wifi_enabled=1` opens an "Allow wireless debugging on this network?" prompt. Until the user accepts, the setting flips back to 0. `persist.adb.tcp.port` can't be set | After the user accepted "always allow on this network", `adb_wifi_enabled=1` stuck and adbd opened a TLS port (advertised over mDNS as `_adb-tls-connect._tcp`). That port accepts any already-authorized key without a pairing code. **Reboot test passed (2026-11-18):** a boot receiver with `WRITE_SECURE_SETTINGS` set `adb_wifi_enabled=1` at about 37 s of uptime, no prompt appeared, and an ADB client connected over TLS at about 45 s. The first acceptance did not survive a reboot. The second did, once the user had approved the network again. **No PC needed after the first setup** |
+| ADB over TCP after `adb tcpip 5555` | adbd listens on all interfaces, including localhost, until the next reboot | Fallback transport for the bridge (section 3.2) |
+| libadb-android 3.1.1 end of stream | Unreliable: a command's close can arrive while output is still queued, which hangs the read or cuts output short (70 000 bytes came back as 16 384). Reproduced on both TLS and TCP | The bridge never relies on the library's close handling: it ends each command with a random marker and its exit code (section 3.2) |
+| Large command output through the bridge | After the fix: 7 KB, 288 KB and 3 MB outputs read completely on both transports, 3 rounds each (3 MB in 95-140 ms) | `dumpsys batterystats` and file listings are practical |
+
+### 1.3 What the app can read without the bridge (dev-grants from setup)
+
+| Capability | Result | Consequence |
+|---|---|---|
+| Usage access (`GET_USAGE_STATS` app-op) | An app granted it can read app-switch events, screen on/off events and usage stats (tested 2026-11-18) | Watcher, session watcher, "you never use this app" insights, sleep guard |
+| `DUMP` + `BATTERY_STATS` granted with `pm grant` | Partly useful. In-app `dumpsys` works for `thermalservice`, `OVRRemoteService` (controllers), `deviceidle`, `wifi` (event list in about 0.5 s) and `activity exit-info`. `dumpsys activity lru` also needs `pm grant … PACKAGE_USAGE_STATS` (the app-op alone isn't enough). `vrpowermanager` and `diskstats` are hidden from apps ("Can't find service"), and `batterystats -c` needs `INTERACT_ACROSS_USERS` | These three use the bridge; the rest work read-only |
+| `ActivityManager.getHistoricalProcessExitReasons` for other apps | Works in-app with `DUMP` granted | Session reports explain why a game closed without the bridge |
+| `logcat` as the app uid | No `READ_LOGS`; `logcat -d` as the app hung instead of failing | Frame-rate lines (VrApi) need the bridge |
+| VrApi lines in the main log | The buffer is 256 KiB and holds only about 9 minutes of VrApi lines | Session reports read the log every 4 minutes during a game |
+| `dumpsys vrpowermanager` event log | A ring of about 200 entries covering about 2.5 hours | Useless overnight; the sleep guard uses UsageStats screen events instead |
+| JobScheduler | A 15-minute periodic job (5-minute flex, persisted) ran on schedule; the first periodic run came about 13 minutes after scheduling | Battery history sampling without a running service |
+
+### 1.4 Boot, shell and launcher behaviour
+
+| Capability | Result | Consequence |
+|---|---|---|
 | Boot auto-start | A `BOOT_COMPLETED` receiver ran at about 37 s of uptime (after the PIN unlock) and launched the app (tested 2026-11-18) | Shell mode auto-start works |
-| Deep sleep (`am set-standby-bucket <pkg> restricted` + `RUN_ANY_IN_BACKGROUND ignore`) | Works from the shell; fully reversible (tested 2026-11-18) | A softer option than disabling: the app still opens on demand but can't run in the background |
-| Usage access (`GET_USAGE_STATS` appop) | An app granted it can read app-switch events and usage stats (tested 2026-11-18) | Enables the watcher and "you never use this app" insights |
-| Wireless debugging (Android 11+ pairing) | Setting `adb_wifi_enabled=1` opens an "Allow wireless debugging on this network?" prompt. Until the user accepts, the setting flips back to 0. `persist.adb.tcp.port` can't be set | After the user accepted "always allow on this network", `adb_wifi_enabled=1` stuck and adbd opened a TLS port (advertised over mDNS as `_adb-tls-connect._tcp`). That port accepts any already-authorized key without a pairing code. **Reboot test passed (2026-11-18):** a boot receiver with `WRITE_SECURE_SETTINGS` set `adb_wifi_enabled=1` at about 37 s of uptime, no prompt appeared, and an ADB client connected over TLS at about 45 s. The first acceptance did not survive a reboot. The second did, once the user had approved the network again | **No PC needed after the first setup.** Q2I re-opens its own shell access on every boot |
-| ADB over TCP after `adb tcpip 5555` | adbd listens on all interfaces, including localhost, until the next reboot | Q2I's bridge connects to localhost:5555 (section 3.2) |
 | Watcher relaunch after an immersive app exits | Works: Horizon Home resumed, and the spike was back in front about 0.5 s later (tested 2026-11-18) | Shell mode is viable; a short flash of Home is unavoidable |
 | Horizon Home while a 2D app is open | `vrshell` HomeActivity stays resumed next to 2D panel apps | The watcher only needs to act when an immersive app exits |
-| VR app launch while an OS dialog is open | Blocked ("a Reprojected OS dialog is currently showing") | The launcher must surface this instead of silently failing |
-| Root | Not available on retail Quest 2 | No changes to the boot logo, Meta menu, Guardian or the compositor |
+| VR app launch while an OS dialog is open | Blocked ("a Reprojected OS dialog is currently showing") | The launcher shows a "hasn't started" banner instead of silently failing |
+| Screenshots while off-face | `screencap` is black when nobody wears the headset; controller input can't be injected | UI checks without the user are limited to `uiautomator dump` |
+| App start time | Release build (R8, 5.5 MB): cold start 193-233 ms, 148-157 ms after the baseline-profile compile. Debug build (40 MB): about 1.3 s | Use release builds for everyday use |
+
+### 1.5 Updates
+
+| Capability | Result | Consequence |
+|---|---|---|
+| How updates arrive (read-only, 2026-11-18) | `com.oculus.updater` (uid 10027, the only package on that uid) runs its check job every 4 h and about 15 s after boot. If it finds an update, `update_engine` (root) downloads it in the background into the inactive slot: uid 1061 received 216 MB on 11-17 and 1.1 GB on 11-07. The next restart installs it (boot reason `reboot,ota`). No setting, property or Meta key switches updates off | Q2I keeps the updater itself offline; a download that already started still installs at the next restart, and Q2I shows it |
+| Download bytes | `dumpsys netstats --full --uid 1061` gives the bytes received since a given time (matched the real dump: 216 813 013 bytes) | "Meta downloaded an update anyway" notice |
+| Host-name blocking | OS updates, the Store, login, social and casting share `graph.oculus.com` and Meta's CDNs (`*.oculuscdn.com`, `*.fbcdn.net`) | A DNS blocklist cannot stop OS updates alone; it would break the Store and login |
+| Meta's automatic app updates | `com.oculus.ocms` has three components for them (`.updates.auto.AutoUpdateJobService`, `.AutoUpdateWhenChargingJobService`, `.AutoUpdateOnScreenOffAlarmReceiver`), all in their default state on v210. `dumpsys package` on Android 14 prints column-0 `overlay paths:` lines inside the user block | The parser skips those lines |
+| Support timeline | Meta announced on 2026-11-02 that v2.13 (Jan-Mar 2027) is the last feature update for Quest 2, with quarterly security fixes until December 2027 | Final-update planner (section 3.4) |
 
 ## 2. What the user experiences
 
 1. **One-time setup on a PC.** Plug in the headset and run `q2i-setup` (Windows/macOS/Linux). It installs Q2I, grants its permissions, and runs a health check. The PC is not needed after that.
-2. **First launch.** Q2I shows a short setup screen:
-   - Choose a debloat profile: Minimal, Balanced or Stock.
-   - Choose whether to turn on *Shell mode*.
-   - Choose whether to pause OS updates.
-3. **Shell mode on.** After boot and unlock, Q2I opens automatically in its own VR environment. Quitting a game returns you to Q2I, not to Horizon Home. Turning Shell mode off returns the headset to normal.
-4. **Inside Q2I:**
-   - A single library of every app, including sideloaded ones, with search, favourites and sorting. No store rows, ads or Horizon promotions.
-   - One-tap launch. Q2I applies that game's performance profile and closes background services first.
-   - Settings: debloat toggles, performance profiles, update control, Shell mode, and shortcuts into Meta's own settings pages.
+2. **First launch.** Q2I shows a four-step introduction (built):
+   - What Q2I does.
+   - Check access: connection, usage access and catalog, with "Continue read-only".
+   - Choose a debloat profile: Minimal, Balanced, Stock or Decide later, with a live preview where each line can be unticked.
+   - Confirm, including "Pause system updates (recommended)", on by default. "Skip, change nothing" is always possible.
+3. **Shell mode on (not built yet).** After boot and unlock, Q2I opens automatically in its own VR environment. Quitting a game returns you to Q2I, not to Horizon Home. Turning Shell mode off returns the headset to normal.
+4. **Inside Q2I (the 2D panel today):**
+   - Library: every app, including sideloaded ones, with search, favourites and sorting. No store rows, ads or Horizon promotions.
+   - One-tap launch. Q2I applies that game's performance profile and can close background apps first.
+   - Files: a file manager for the headset's storage.
+   - Overview, Health, Apps, Profiles, Activity and Settings: debloat, overrides, measured optimizations, diagnostics, update control and shortcuts into Meta's own settings pages.
    - An "Update now" button: lifts the update pause, lets the OS update, then pauses again.
-   - "Restore everything": returns every package and setting to how it was before Q2I.
+   - "Undo everything Q2I did" (Restore everything): returns every package and setting to how it was before Q2I.
 
 ## 3. Components
 
-### 3.1 Shell mode ("runs like an OS")
+### 3.1 Shell mode ("runs like an OS") — not built
 - Q2I's VR app is an immersive Godot 4 OpenXR app, so it owns the full view in the same way a game does.
 - A `BOOT_COMPLETED` receiver starts a foreground watcher service, which launches Q2I.
 - The watcher reads app-switch events (UsageStats). When the user leaves an app and lands in Horizon Home, the watcher relaunches Q2I.
@@ -53,166 +95,316 @@ Tested on a retail Quest 2 on 2026-11-17. Every change was reverted afterwards.
   - The Meta button still opens Meta's menu.
   - The boot logo, the lock screen, Guardian and system prompts stay Meta's.
   - Horizon Home briefly appears before Q2I opens.
+- Built pieces it will reuse: the boot receiver, the game session watcher (section 3.5) and the relaunch spike in `spikes/home-test`.
 
-### 3.2 Privileged bridge (shell access on the headset)
-- At setup, the PC runs `adb tcpip 5555`. adbd then listens on localhost:5555 until the next reboot.
-- Q2I connects to localhost:5555 with an embedded ADB client (dadb). The user accepts a one-time "Allow USB debugging?" prompt for Q2I's key. Q2I can then disable packages, put apps into deep sleep, set performance properties and stop processes.
-- After a reboot, Q2I turns wireless debugging back on itself (`adb_wifi_enabled=1`, using `WRITE_SECURE_SETTINGS` from setup). It finds the TLS port over mDNS and connects with the same key. The key is already authorized, so no pairing code is needed. This needs the user to have accepted "always allow wireless debugging on this network" once. On a new Wi-Fi network, the prompt appears again.
-- Fallback when that fails (new network, prompt dismissed): `q2i-setup --reconnect-only` from a PC.
-- Without the bridge, Q2I still works read-only: disabled packages and deep-sleep buckets survive reboots. Only `debug.oculus.*` performance properties are lost, and Q2I tells the user plainly.
+### 3.2 Privileged bridge (shell access on the headset) — built
+- `app/.../bridge/Bridge.kt` with an embedded ADB client (libadb-android 3.1.1) and Q2I's own key in `files/adb/`.
+- **Transport order: TLS first.** Q2I finds wireless debugging's TLS port over mDNS (`_adb-tls-connect._tcp`) and connects with its key. The key is already authorized, so no pairing code is needed. This needs the user to have accepted "always allow wireless debugging on this network" once; on a new Wi-Fi network the prompt appears again. Fallback: plain ADB to `127.0.0.1:5555`, open after a PC ran `adb tcpip 5555`, until the next reboot. The first connection there shows a one-time "Allow USB debugging?" prompt for Q2I's key.
+- **When Q2I may switch wireless debugging on** (`adb_wifi_enabled=1`, using `WRITE_SECURE_SETTINGS` from setup): only at boot when "Reconnect automatically after restart" is on, on an explicit Reconnect / Turn on, and on the very first app open before any successful connection. Opening Q2I or refreshing never switches it on. If the user switched it off, Overview and Settings say so and offer "Turn on".
+- **Command protocol:** each command runs as `( cmd ) 2>&1; echo <random marker>$?`, and output is read until the marker line, so a command's exit code is exact and the library's end-of-stream bug (section 1.2) never matters. Default timeout 30 s; after a timeout a 3 s probe decides whether the connection is dead. A dropped connection reconnects on the next command (at most once per 10 s, 20 s budget). Output is capped at 32 MB. Commands are logged, output never.
+- If the key files are damaged, Q2I never replaces them silently: it says "run q2i-restore -Uninstall, then q2i-setup".
+- Fallback when no transport works (new network, prompt dismissed): `q2i-setup --reconnect-only` from a PC.
+- Without the bridge, Q2I still works read-only: disabled packages and deep-sleep buckets survive reboots. Only `debug.oculus.*` performance properties are lost, and every screen shows one plain notice with Reconnect.
 - Verified 2026-11-18: after a reboot the TLS route reconnected with no PC and no prompt. Over the TLS link, `tcpip:5555` can be re-enabled as well.
 
-### 3.3 Debloat engine
-- A package catalog (JSON, versioned by OS build). For each package:
-  - Category: Horizon content, promotions, telemetry, social, store, media, system.
-  - A plain description and what stops working when it is disabled.
-  - A risk level and a `protected` flag.
-- Profiles:
+### 3.3 Debloat engine — built
+- A package catalog (JSON, versioned by OS build; format in `catalog/SCHEMA.md`). For each package: category, a plain description, what stops working when it is disabled, a risk level, a `protected` flag, the allowed actions and what each profile does.
+- **Profiles:**
   - **Minimal:** everything optional is off. Store, social, Horizon Worlds, Explore, promotions, telemetry, assistant and ads are disabled.
   - **Balanced:** promotions, Explore, Horizon Worlds, telemetry and ads are off. Store, social, browser and TV stay on.
   - **Stock:** nothing is changed.
-- Any package can be toggled individually. Meta features can always be switched back on, either per item or automatically on demand. Example: opening "Store" from Q2I re-enables it first.
-- Before the first change, Q2I takes a snapshot of every package's original state. "Restore everything" replays that snapshot.
-- Protected list, which can never be disabled: `vrshell`, `systemux`, `systemdriver`, `guardian*`, `vrruntimeservice`, the input, tracking and permission services, plus anything the catalog marks `protected`. Packages missing from the catalog are blocked by default.
+  - **Custom profiles:** start from Minimal or Balanced and set each app to As base / Keep on / Deep sleep / Turn off. They can be renamed and deleted (`profiles.json`).
+- **Per-app overrides** always win over profiles: Follow profile (default), Keep on, Deep sleep, Turn off (`overrides.json`). A manual toggle is recorded as an override. Protection and the catalog's allowed actions still win over an override. Overrides are kept by Restore everything (they are preferences).
+- **Plans:** every profile apply is a dry-run plan first; each line can be unticked; applying always asks for confirmation and lists risky lines first. Progress shows "Applying 7 of 23…". Each step re-reads overrides and skips a step the user contradicted since the preview ("Skipped: you changed this app since the preview").
+- **Checked results:** after each disable/enable Q2I reads the headset's actual state (`pm`'s "new state:" line or `pm list packages -d`). A half-done change stays recorded so it can be undone; a change the headset ignored is not recorded. DISABLE and SLEEP are recorded in `applied.json` before the shell command runs.
+- **Snapshot:** before the first change, Q2I records each package's original state (enabled, standby bucket, background mode) in `snapshot.json`. Existing entries always win, and a package Q2I already changed is never recorded as "original". Package states are read in batches (one bucket call plus one `appops get` per 40 packages).
+- **Protected list,** which can never be disabled or put to sleep: `vrshell`, `systemux`, `systemdriver`, `guardian*`, `vrruntimeservice`, the input, tracking and permission services, plus anything the catalog marks `protected`. Packages missing from the catalog are protected, except user-installed apps (not system apps), which may be put into deep sleep only. Restore re-checks protection: a protected package is never restored into a disabled, restricted or `ignore` state.
+- **Drift:** if Meta re-enabled or woke something Q2I had changed, Q2I reports it. It re-applies automatically only when "re-apply automatically" is on and the catalog was verified on this exact Horizon OS version; Keep-on overrides are never re-applied. The drift card offers "Re-apply" and "Keep it on".
+- One engine-wide lock covers apply, re-apply, restore, snapshot and drift, so they never interleave.
 
-### 3.4 Update control
+### 3.4 Update control — built (device checks open)
 - **Route A (ruled out 2026-11-18):** Q2I as device owner applying Android's `SystemUpdatePolicy`. Device owner is refused while accounts exist.
-- **Route B (chosen): a local VPN that only applies to `com.oculus.updater`.** Q2I's VPN service lists the updater as its only app (`addAllowedApplication`), so no other app, the Store, login, casting or Air Link goes through it. Every packet the updater sends is answered at once with a failure: lookups get "no such name", connections get a reset. Q2I refuses to start when the updater shares its uid with other apps (only its own app uid of 10000 or more qualifies). If Q2I stops, Android removes the VPN and updates are allowed again (fail-open; no always-on or lockdown mode).
-- **Paused by default:** onboarding offers "Pause system updates (recommended)", switched on; existing installs get one question on Overview.
-- **Update now:** stops the pause for 24 hours, asks the updater to check at once (with the system connection: `cmd jobscheduler run -f com.oculus.updater 1`) and opens Meta's Software update page. Q2I pauses again when the build fingerprint changed after a restart, or after 24 hours, and says why in Activity.
-- **Reminder:** after 30 days paused, Overview reminds the user that updates include security fixes (Update now, or remind again in 30 days). The security patch date is always shown in Settings > Updates.
-- **Known gap:** a download that started before the pause, or in the seconds after a restart before the VPN is up, still installs at the next restart (`update_engine` runs as root, outside any VPN). Q2I reads uid 1061's download bytes (`dumpsys netstats --full --uid`) and tells the user plainly; it can't cancel it. The VPN starts from a direct-boot `LOCKED_BOOT_COMPLETED` receiver to narrow the window. The boot race result is recorded in section 1 after device check D5.
-- **App auto-updates:** with the system connection, Q2I disables exactly three components of Meta's installer (`com.oculus.ocms/.updates.auto.AutoUpdateJobService`, `.AutoUpdateWhenChargingJobService`, `.AutoUpdateOnScreenOffAlarmReceiver`) and records their original state; undo runs `pm default-state` (or `pm enable`). The installer itself stays enabled, so the Store still installs and updates apps on request. Without the connection, the guided card asks the user to switch it off in Meta's settings.
+- **Route B (built): a local VPN that only applies to `com.oculus.updater`.** `UpdatePauseService` (process `:vpn`) lists the updater as its only app (`addAllowedApplication`), so no other app, the Store, login, casting or Air Link goes through it. Every packet the updater sends is answered at once with a failure (`Blackhole.kt`): lookups get "no such name", connections get a reset; everything else is dropped. Q2I refuses to start when the updater shares its uid with other apps (only its own app uid of 10000 or more qualifies). If Q2I stops, Android removes the VPN and updates are allowed again (fail-open; no always-on or lockdown mode). The service writes its counters to `update-pause-status.json` every 10 s.
+- **Starts before unlock:** `UpdatePauseStarter` (direct-boot aware, `LOCKED_BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`) reads `updates.json` from device-protected storage and starts the VPN if the pause should be on. The boot race (how many seconds the updater has before the VPN is up) is still to be measured (device test plan, session 4).
+- **Paused by default:** onboarding offers "Pause system updates (recommended)", switched on; existing installs get one question on Overview. Pausing asks for Android's VPN consent (setup can pre-grant `ACTIVATE_VPN`).
+- **Update now:** opens a 24-hour window, asks the updater to check at once (with the bridge: `cmd jobscheduler run -f com.oculus.updater 1`), records Meta's package list, and opens Meta's Software update page. Q2I pauses again when the build fingerprint changed after a restart, or after 24 hours, and says why in Activity. The re-pause is checked at boot (also before unlock), by the 15-minute job, and by a one-off job scheduled for the end of the window.
+- **Final-update planner** (Settings > Updates): a timeline of Meta's support dates (`SupportTimeline`) and a three-way plan stored in `updates.json`:
+  - **Stay on this version:** keep the pause; reminder every 90 days (Meta's quarterly security fixes).
+  - **Update when Q2I supports it:** the window opens only when this Q2I bundles a catalog for a newer Horizon OS version than the installed one, and stays open until the build changes. Q2I can't know the target before the download, so a skipped version may arrive; the screen says so.
+  - **Always allow:** no pause.
+- **What Meta changed:** Q2I keeps the list of installed and disabled packages for the current build (`update-history.json`). After a build change it shows Meta packages added, removed, switched back on or switched off, with "Q2I had turned this off" notes.
+- **Reminder:** after 30 days paused (90 with "Stay"), Overview reminds the user that updates include security fixes (Update now, or remind again later). The security patch date is always shown in Settings > Updates.
+- **Known gap:** a download that started before the pause, or in the seconds after a restart before the VPN is up, still installs at the next restart (`update_engine` runs as root, outside any VPN). Q2I reads uid 1061's download bytes after boot and tells the user plainly; it can't cancel it.
+- **App auto-updates:** with the bridge, Q2I disables exactly the three ocms components (section 1.5) and records their original state in `updates.json`; undo runs `pm default-state` (or `pm enable`). The installer itself stays enabled, so the Store still installs and updates apps on request. Q2I re-applies them at boot if Meta switched them back on (when re-apply is on). Without the bridge, a guided card asks the user to switch it off in Meta's settings.
 - **Measured:** both are optimization records (`pause_os_updates`, `auto_update_apps`) with a baseline; Health shows the updater's background time and the number of automatic update runs before and after.
-- **Later option ("strict mode"):** a DNS-only VPN for all apps that refuses lookups by owner uid (including root), only if D5 shows that the boot window leaks in practice.
+- **Later option ("strict mode"):** a DNS-only VPN for all apps that refuses lookups by owner uid (including root), only if the boot race shows that the window leaks in practice.
 
-### 3.5 Library / launcher
-- Indexes every launchable app, including VR, 2D and sideloaded apps.
-- Uses store cover art when it is cached on the device, otherwise app icons. Users can set custom covers.
-- Search, favourites, recently played, hide, and sort by name / last played / size.
-- Launches through standard intents.
+### 3.5 Library / launcher — built
+- The first tab and the default. Indexes every launchable app (Oculus VR, launcher and info activities, exported only), including VR, 2D and sideloaded apps; kind (VR / panel) and source (store / Meta / sideloaded) are detected per app. Meta setup, environment and system panels are hidden (catalog categories `setup`, `environment`, `system` plus a short list); non-Meta apps are always listed.
+- Covers: custom cover → store banner → the app's `vr_splash.png` → icon. Users can set custom covers.
+- Search (fuzzy, "bs" finds Beat Saber), filters with counts, sort by name / last played / size, favourites, hide, "Continue playing" (Meta panels left out) and Favourites rows.
+- Labels and kinds are cached on disk (`cacheDir/library/library-cache.json`); a cold load takes about 230 ms instead of 500 ms.
+- **Launch path (`GameLauncher`, one lock):** put back any earlier game's settings → start the session watcher (VR games, needs usage access) → optional clean launch → the game's performance profile → quiet mode → start the game.
+- **Session watcher (`GameSessionService`):** a foreground service that polls UsageStats every second. States: waiting, blocked (a system dialog stops the game after 12 s: banner with Try again), running, leaving, over; gives up after 120 s. When the game ends, it puts the global settings back and retries with backoff for about 4 minutes if the bridge is down. A newer launch always wins over an older session.
+- **Clean launch:** `am force-stop` of optional Meta apps the catalog allows, `am kill-all` for idle cached apps, and third-party apps the user picked. A NEVER list and the catalog's protection always apply. Q2I reads free memory before and after and shows the result.
 
-### 3.6 Performance profiles
-- Per-app and global settings: refresh rate (72/80/90/120), CPU/GPU level, eye-texture resolution and foveation level, all set through `debug.oculus.*` properties.
-- Applied just before a game launches and reset when it exits.
-- Optional "clean launch": force-stop optional Meta services and background apps before starting a game.
-- Bundled default presets for common games, which users can edit.
+### 3.6 Performance profiles — built
+- Global and per-game settings: refresh rate (72/80/90/120), CPU/GPU level, eye-texture size and foveation, all set through `debug.oculus.*` properties. Only known properties and allowed values reach `setprop`.
+- Global settings are re-applied at boot through the bridge. Game settings are applied just before the game starts and put back when it ends; the props in use are recorded in `perf.json` (`session`) before the first `setprop`, so a killed Q2I can still put them back.
+- Optional "clean launch" (section 3.5).
+- Not built yet: bundled presets for common games, and settings for games started from Meta's own library.
 
 ### 3.7 Works while closed
 Q2I does not need to stay open. Once a change is applied it stays in effect:
 
 | Change | How it persists |
 |---|---|
-| Disabled packages | Stored by Android's package manager. Survives closing Q2I and rebooting. |
-| Update pause | A small VPN service (its own process) keeps the updater offline; it starts before unlock after a restart. If Q2I stops, updates are allowed again. The disabled app auto-update components are stored by the package manager. |
-| Performance defaults (`debug.oculus.*`) | Reset on reboot. A background boot receiver re-applies them through the bridge without opening the UI. |
-| Per-game profiles, Shell mode watcher | A foreground background service applies profiles on game launch. It runs independently of the UI and has a minimal notification. |
+| Disabled packages, deep sleep | Stored by Android's package manager and standby buckets. Survives closing Q2I and rebooting. |
+| Update pause | The VPN service (process `:vpn`) keeps the updater offline; it starts before unlock after a restart. If Q2I stops, updates are allowed again. The disabled app auto-update components are stored by the package manager. |
+| Performance defaults (`debug.oculus.*`) | Reset on reboot. `BootReceiver` reconnects and re-applies them within a 40 s budget without opening the UI. |
+| Per-game profiles | `GameSessionService` (foreground, minimal notification) puts the settings back when the game ends, independently of the UI. |
+| Battery and controller history | `SampleJobService` every 15 minutes (persisted) plus a receiver for level and plug changes. |
 
 - The UI is only needed to change settings.
-- A background "drift check" runs after boot and after OS updates. If Meta re-enabled anything Q2I had disabled (for example after an OTA), Q2I disables it again and tells the user.
+- After boot, `BootCheckJobService` runs the slower checks: drift, Meta's app-update components, and "downloaded while paused". If Meta re-enabled anything Q2I had disabled (for example after an OTA), Q2I reports it, and re-applies it when allowed (section 3.3).
 
-### 3.8 File manager (based on KFM)
+### 3.8 File manager (based on KFM) — essentials built
 A built-in file manager modelled on KFM, the user's existing file manager for mobile and PC. Built (essentials): a Files tab (also its own launcher entry, "Q2I Files") with places, breadcrumb, list/grid, type filter, sort, name search, KFM's selection rules (Select only adds, Edit selection removes), copy/move/rename/new folder/duplicate that never overwrite (` (1)` names), a 7-day trash in `/sdcard/Q2I/.Trash` with last-operation Undo, picture/video/text viewers, Details with a Quest-specific "what is this", APK install with OBB copy, captures by month and app, and storage per app. Shared storage is read with java.io; `Android/data` and `Android/obb` only through the bridge, as text commands (`FilePaths` holds the rules). Health's cleanup stays the only permanent delete outside Trash. Not built yet: game save backup/restore, mod folders, Wi-Fi transfer.
 - Storage access:
   - Shared storage through `MANAGE_EXTERNAL_STORAGE`, granted at setup.
   - `Android/data` and `Android/obb` (needed for mods, saves and OBB files) through the shell bridge, since Android 14 blocks direct app access to them.
-- Quest-specific features:
-  - Install APKs (with OBB) directly.
-  - Browse and share screenshots and recordings.
-  - Back up and restore game saves.
-  - Manage mod folders.
-  - Show per-app storage usage.
-- Transfer from a PC or phone over Wi-Fi (local web or SMB share) and over USB.
-- Lives in the Q2I shell as a panel. It can also be opened on its own as a 2D app.
+- Refused with a reason: changes inside `Android`, `Android/data`, package roots, `com.oculus.vrshell/**`, `dev.q2i/**` and `Android/media/**`.
+- Planned Quest-specific features: back up and restore game saves, manage mod folders, transfer from a PC or phone over Wi-Fi (local web or SMB share) and over USB.
 
-### 3.9 Safety and recovery
-- A dry-run preview before any change is applied.
-- A full action log, exportable for bug reports.
-- A PC rescue script (`q2i-restore`) that re-enables every package, stops the update pause (removes Q2I's VPN permission and stops Q2I), turns Meta's automatic app updates back on, and uninstalls Q2I, without needing the headset's UI.
+### 3.9 Safety and recovery — built
+- A dry-run preview before any change is applied, with per-line untick.
+- Undo on every change (snackbar and per row in Activity). Profile undo restores each changed package and the previous profile name.
+- A full action log (`log.jsonl`), exportable for bug reports.
+- **Damaged state files:** every important state file has a `.bak` copy of its last good version. If neither can be read, Q2I refuses all changes, shows a notice on Overview and Settings, and offers "Set aside and start fresh", which renames the file to `*.damaged-<time>` (never deletes).
+- A PC rescue script (`tools/q2i-restore.ps1` / `.sh`) that re-enables every package, restores buckets and background modes, puts `com.oculus.ocms` back on the doze allowlist if Q2I removed it, stops the update pause (removes Q2I's VPN permission and stops Q2I), turns Meta's automatic app updates back on, and optionally uninstalls Q2I, without needing the headset's UI. It only acts on fixed commands and validated values from the state files; unknown values are skipped with a warning.
 - A factory reset always fully reverts everything Q2I does.
+- Known gaps: in-app Restore everything does not undo the doze-allowlist change (the PC script does) and does not touch quiet mode; the PC script does not switch Do not disturb off if Q2I was removed in the middle of a game (`quiet.json` journal).
 
-### 3.10 Overview page ("what Q2I did for you")
-The first screen of the control panel. Clean and readable at a glance:
-- **Status header:** bridge connected, active profile, the number of disabled apps and apps in deep sleep, storage that could be freed, and Meta background processes now versus stock (27).
-- **Suggestions:** cards with one-tap actions. For example:
-  - "You haven't opened X in 45 days. It uses 3.2 GB." Uninstall.
+### 3.10 Overview page ("what Q2I did for you") — built
+The first screen of the control panel after Library. Clean and readable at a glance:
+- **Hero:** "N apps turned off, M in deep sleep" (counted from what Q2I applied, not stock-disabled packages), plus facts: profile, free storage, battery (level, idle drain, health; heat and low battery first), and Meta apps running in the background ("A stock Quest 2 runs 26").
+- **Suggestions:** cards with one-tap actions, warnings first, "Not now" hides a card for 30 days. For example:
+  - "16 apps you haven't opened in 30+ days use 55.6 GB." Review.
   - "X runs in the background but you never open it." Put it to deep sleep.
-  - "Meta switched Y back on after the update." Re-apply.
+  - "Meta switched Y back on after the update." Re-apply / Keep it on.
   - "Catalog verified on v209, you're on v210."
+  - "Wireless debugging is off." Turn on.
+- **Top optimizations:** up to three cards from Health.
+- **Alerts** from Health: abnormal standby drain, controller battery, a game closed for low memory (2 days).
+- **Update banner:** pause question, reminder, Update now window, "What Meta changed".
 - **Recent changes** in plain language with Undo, for example "Put Horizon Worlds into deep sleep · 2 min ago · Undo".
-- Built from the action log, the usage stats (`GET_USAGE_STATS`), storage stats and the drift check, by a deterministic, unit-tested insights engine in `core`.
+- Built from the action log, usage stats, storage stats and the drift check, by a deterministic, unit-tested insights engine in `core`.
+
+### 3.11 Health, diagnostics and measured optimizations — built
+- **Readers:** in-app `dumpsys` where `DUMP` allows it, the bridge otherwise (`ChainedReader`); each source is logged ("Health sources: …"). The screen shows app-API values within about 2 s, then the rest; each section ends in Ready, Unavailable (with the reason) or Failed. Results are cached for 2 minutes.
+- **Battery:** level, live current (every 5 s, 5-minute average), drain per hour when idle and in use, time left, temperature, charge cycles and health, a history chart (plugged-in bands, gaps and restarts), and an optional charging reminder at 80 % (notification once per plug-in; Q2I can't stop charging).
+- **Heat and memory:** temperatures per sensor, throttling state, free memory, Meta processes running.
+- **Background:** apps ranked by CPU and awake time per day from batterystats, with why an app can't be put to sleep (exempt, protected, your choice).
+- **Storage:** categories, top caches, old recordings and downloads, duplicate APKs, leftover folders of uninstalled apps (on request, up to 2 minutes).
+- **Optimizations (`OptimizationEngine`):** each one is a record in `optimizations.json` with a baseline and a measured effect (batterystats counters first, sampled idle drain as fallback, at least 6 hours each side): auto sleep (guided: opens Meta's Power page and verifies), deep sleep for background apps, automatic app updates, update pause, clear caches, clean files, clean leftovers, game settings, and (experimental) removing ocms from the doze allowlist.
+- **Reports:**
+  - **While put away (sleep guard):** the newest stretch of 3 h or more on battery with no app use, split into asleep / awake / off from UsageStats screen events; drain asleep and awake, wakes, plain advice. Abnormal standby goes to Overview. No automatic power off.
+  - **Controller batteries:** `controllers.csv` (a reading on change or every 6 h; sampled at most hourly while the headset is awake, on Health refresh and at game end). Alerts below 20 % and for a drain while stored.
+  - **Game sessions:** why the game closed (`getHistoricalProcessExitReasons`, or `dumpsys activity exit-info` over the bridge), heat during play and, with the bridge, frame rate from VrApi log lines. Stored in `session-reports.json`, shown in Activity and in the Library app dialog ("Recent sessions"), with "Always clean launch" after a low-memory close.
+  - **Wi-Fi and streaming:** band, signal, link speed and Wi-Fi standard (no network name is read), disconnects with the screen on in the last 24 h, advice for Air Link and Virtual Desktop.
+- **Export:** a plain-text health report shared from Health (the four reports above are not in it yet).
+
+### 3.12 Device controls — built (device checks open)
+- **Power:** Restart and Power off (`svc power reboot` / `shutdown`, needs the bridge), from Settings and Health. The confirmation says unsaved progress is lost, the PIN is needed after a restart, and a downloaded system update installs. The Activity entry is written before the command.
+- **Quiet mode:** a Settings switch. For VR games started from Q2I, it sets Do not disturb to priority and writes the previous level to `quiet.json` first; at game end it restores the level only if Do not disturb is still what Q2I set (a change by the user wins). A killed Q2I repairs it on the next open. Meta's own pop-ups may ignore it, and the screen says so.
+- **Meta settings shortcuts:** six pages (Meta action with an Android fallback; hidden when nothing resolves), plus a short how-to for settings that have no direct link.
 
 ## 4. Technology
 
-- **Shell UI and environment:** Godot 4 (OpenXR + Meta vendor plugin). Small APK and fast startup.
-- **System layer:** a Kotlin Android plugin inside the same APK, containing the bridge, debloat engine, watcher, updates, profiles and app index. Godot calls into it.
-- **Setup and rescue tools:** cross-platform scripts first (PowerShell + bash), with a small GUI later if needed.
+- **Control panel (built):** a 2D Android app in Kotlin with Jetpack Compose (`app/`, package `dev.q2i`, minSdk 34), one design system (`Theme.kt`, `Components.kt`) sized for VR (16 sp minimum text, focus rings).
+- **System layer (built):** a pure Kotlin JVM module (`core/`, `dev.q2i.core`) with JUnit tests: debloat engine, policy, insights, diagnostics parsers, optimizations, update control, library, files, reports.
+- **Shell UI and environment (planned):** Godot 4 (OpenXR + Meta vendor plugin) calling into the same Kotlin layer.
+- **Setup and rescue tools:** cross-platform scripts (PowerShell + bash), with a small GUI later if needed.
+- Build and signing: see `BUILDING.md`.
 - **Repository layout:**
   ```
   Q2I/
-    shell/        Godot project (VR environment + UI)
-    core/         Kotlin Android plugin (system layer)
-    catalog/      package catalog JSON per OS build
+    app/          Android control panel (bridge, UI, services, receivers)
+    core/         pure Kotlin system layer + unit tests
+    catalog/      package catalog JSON per OS build (format: catalog/SCHEMA.md)
     tools/        setup / restore scripts
+    research/     device research
+    docs/         device test plan
     spikes/       throwaway feasibility tests
+    shell/        Godot project (planned)
   ```
 
 ## 5. Milestones
 
-1. **Feasibility (remaining).**
-   - Self-ADB bridge on the headset.
-   - Device owner and update policy.
-   - Boot auto-start and the watcher (prototype written, not yet run on the headset).
-2. **Core without VR UI.** Kotlin layer + setup/restore scripts + a basic 2D control panel: debloat profiles, snapshot/restore, performance properties. Measure boot time and memory against the baseline (Horizon Home resumed at ~9.5 s of uptime; 27 Meta processes; ~3.9 GB free memory).
-3. **Library + performance profiles** with game launch handling, plus background persistence (boot re-apply and drift check).
-4. **File manager** (port from KFM).
-5. **Shell mode:** the Godot VR environment, auto-start, watcher, crash guard.
-6. **Update control** (Route A or B).
-7. **Public release.**
+1. **Feasibility — done.**
+   - Self-ADB bridge on the headset: done (TLS after reboot without a PC).
+   - Device owner and update policy: ruled out; replaced by the per-app VPN.
+   - Boot auto-start and the watcher relaunch: verified with the spike.
+2. **Core without VR UI — done.** Kotlin layer + setup/restore scripts + the 2D control panel: debloat profiles, overrides, snapshot/restore, performance properties, Health. Memory measured; boot time against the baseline (Horizon Home resumed at ~9.5 s of uptime; 27 Meta processes; ~3.9 GB free memory) still open.
+3. **Library + performance profiles — done, device checks open.** Game launch handling, session watcher, clean launch, boot re-apply and drift check. Open: bundled presets, a real game session on the headset.
+4. **File manager — essentials done.** Open: save backup, mods, Wi-Fi transfer.
+5. **Shell mode — not started.** Godot VR environment, auto-start, watcher, crash guard.
+6. **Update control — built (Route B), device checks open.** Per-app VPN pause, Update now, final-update planner, app auto-update components, "What Meta changed". Open: the on-device checks in `docs/device-test-plan.md`, including the boot race.
+7. **Public release — open.**
    - Test across OS versions.
-   - Catalog review.
-   - Onboarding and documentation.
+   - Catalog review (the bundled catalog is for v209; the headset runs v210).
+   - Onboarding (built) and documentation.
+   - Signed release builds (signing config built; see `BUILDING.md`).
    - SideQuest listing.
    - Disclaimer: unofficial, reversible, not affiliated with Meta.
 
 ## 6. Risks
 
-- Meta OS updates can add packages to the protected list, change package names or close the self-ADB route. The catalog is versioned by OS build, and Q2I refuses to apply changes on an untested build until the catalog covers it.
+- Meta OS updates can add packages to the protected list, change package names or close the self-ADB route. The catalog is versioned by OS build, and Q2I refuses to apply changes on a build that has no catalog. On a newer Horizon OS version with the same build id it warns and never re-applies automatically.
 - Disabling the wrong package could break the headset's UI. This is mitigated by the protected list, the snapshot and the PC rescue script.
 - Shell mode depends on relaunching after Horizon Home appears, so there is a short visible switch. This cannot be removed without root.
 - Boot gets faster mainly from Horizon content, services and promotions no longer loading. Horizon Home itself still starts. Real gains will be measured, not promised.
+- Quest 2 support ends in December 2027 (section 1.5). After v2.13 the catalog is effectively final.
+- The `:vpn` process stays cached after each boot or update (about 41 MB until Android reclaims it), because the starter receiver lives there.
 
 ## 7. Roadmap v2 (from first hands-on feedback, 2026-11-18)
 
-Goal: Q2I should feel professional, be easy to use, and be clearly better than a stock Quest 2.
+Goal: Q2I should feel professional, be easy to use, and be clearly better than a stock Quest 2. Status markers: **done**, **partial**, **open**. "Device check open" means it is built and unit-tested, but still needs the checks in `docs/device-test-plan.md`.
 
-### 7.1 Full user control
-- **Per-app overrides** that always win over profiles:
+### 7.1 Full user control — done (device check open)
+- **Per-app overrides** that always win over profiles — done:
   - **Keep on:** for example, keep the Browser even in Minimal.
   - **Deep sleep**, **Turn off**, or **Follow profile** (the default).
-- **Custom profile:** start from Minimal or Balanced and adjust it app by app. It's saved and can be renamed.
-- Every plan shows each change, so the user can untick a line before applying.
-- Overrides survive drift checks and updates. Q2I never re-applies something the user switched back on.
+- **Custom profile:** start from Minimal or Balanced and adjust it app by app. It's saved and can be renamed — done.
+- Every plan shows each change, so the user can untick a line before applying — done.
+- Overrides survive drift checks and updates. Q2I never re-applies something the user switched back on — done.
 
-### 7.2 Optimizations (each one measured, never just claimed)
-- **Background:** deep sleep for apps that wake the headset in the background, and stop Meta services that aren't needed.
-- **Battery:** shorter auto-sleep when the headset is off your face, the Wi-Fi sleep feature, lower brightness where it helps, background sync limits, and fewer wakelocks and alarms from Meta services.
-- **Performance:** per-game refresh rate, CPU/GPU level, foveation and texture size, plus a "clean launch" that closes background apps first.
-- **Storage:** unused apps, caches, and large leftover OBB and data folders.
-- Every optimization shows its measured effect: before/after battery drain per hour, background process count, free memory and boot time.
+### 7.2 Optimizations (each one measured, never just claimed) — partial
+- **Background:** deep sleep for apps that wake the headset in the background — done; stop Meta services that aren't needed — done through the catalog and clean launch.
+- **Battery:** shorter auto sleep when the headset is off your face — done (guided); ocms doze allowlist — done (experimental); the Wi-Fi sleep feature, lower brightness, background sync limits — open.
+- **Performance:** per-game refresh rate, CPU/GPU level, foveation and texture size, plus a "clean launch" that closes background apps first — done.
+- **Storage:** unused apps, caches, and large leftover OBB and data folders — done.
+- Every optimization shows its measured effect: battery drain per hour, background time, free memory and background process count before and after — done; boot time — open.
 
-### 7.3 Diagnostics
-- **Battery:**
-  - current drain (mA and %/h)
-  - estimated time left
-  - temperature, charge cycles and battery health
-  - a history chart
-  - which apps used the most power, from batterystats, with the top wakelock holders
-- **Thermals and performance:** CPU/GPU temperature and throttling state, and memory pressure.
-- **Health report:** one-tap summary that can be exported.
+### 7.3 Diagnostics — done (device check open)
+- **Battery:** current drain (mA and %/h), estimated time left, temperature, charge cycles and battery health, a history chart, which apps used the most power from batterystats — done.
+- **Thermals and performance:** CPU/GPU temperature and throttling state, and memory pressure — done.
+- **Health report:** one-tap summary that can be exported — done (the newer reports are not in it yet).
+- Added: standby report, controller history, game session reports, Wi-Fi check, charging reminder — done.
 
-### 7.4 Quality
-- One design system: typography, spacing, states for loading, empty, error and read-only, plus confirmations and undo everywhere.
-- Onboarding on first run.
-- Clear plain-language text, with no jargon in the main UI.
-- Unit tests for all logic in `core`, and on-device checks for the bridge and every command parser.
+### 7.4 Quality — partial
+- One design system: typography, spacing, states for loading, empty, error and read-only, plus confirmations and undo everywhere — done.
+- Onboarding on first run — done.
+- Clear plain-language text, with no jargon in the main UI — done.
+- Unit tests for all logic in `core` — done; on-device checks for the bridge and every command parser — partial (read-only checks done; the rest in `docs/device-test-plan.md`).
+- Keyboard and D-pad focus into list rows — open.
+
+### 7.5 From the complaints research (`research/quest2-complaints.md`)
+- Done: final-update planner (#1), sleep guard (#2), power menu (#3), Wi-Fi check (#4), session report (#7), controller history (#8), quiet mode (#9), charging reminder (#10), settings shortcuts (#11).
+- Open: Wi-Fi file transfer (#5), game version safety for mods (#6), per-app notification blocking (second half of #9).
+
+## 8. Data flows
+
+Each flow lists the entry point, the code path, the state files read (R) and written (W), and the shell commands. "Bridge" means the command runs through section 3.2.
+
+**Apply a profile**
+- Entry: Profiles → preview → Apply (or onboarding Confirm) → `MainViewModel.applyPlan`.
+- `DebloatEngine.planProfile(profile, overrides)` → `Plan.excluding(unticked)` → `apply(plan, by, progress)` under the engine lock.
+- R: `overrides.json`, `profiles.json`, `applied.json`, `snapshot.json` (apply refuses if any is damaged).
+- First change: `ensureSnapshot` reads states in batches (`am get-standby-bucket`, `cmd appops get … RUN_ANY_IN_BACKGROUND`) and W `snapshot.json`.
+- Each step: W `applied.json` first, then `pm disable-user --user 0 <pkg>` or `am set-standby-bucket <pkg> restricted && cmd appops set <pkg> RUN_ANY_IN_BACKGROUND ignore`, then a state read-back.
+- W `log.jsonl`; `applied.profile` set. All writes mirrored for the PC scripts.
+
+**Set an override**
+- Entry: Apps → app detail → Follow profile / Keep on / Deep sleep / Turn off → `MainViewModel.setOverride`.
+- `DebloatEngine.setOverride` (refuses protected or disallowed) → W `overrides.json` → `planPackage` → `apply` for that one app.
+- Shell: as above, or `pm enable <pkg>` / restoring the snapshot bucket and `RUN_ANY_IN_BACKGROUND default`.
+- W `applied.json`, `log.jsonl` (kind `info`). Undo restores the previous override.
+
+**Drift check at boot**
+- Entry: `BOOT_COMPLETED` → `BootReceiver`: `UpdateCheck.settle` + `UpdatePause.sync`, `perf.forgetSession`, battery sample, connect (may set `adb_wifi_enabled=1`), `perf.reapplyAtBoot` (`setprop debug.oculus.*`), all within 40 s.
+- Then `BootCheckJobService` → `BootChecks.driftAndUpdates`: `DebloatEngine.checkDrift` (batched bucket/appops reads, `pm list packages -d`).
+- Drift → `reapply` only if auto re-apply is on and `mayAutoReapply(vros)`; otherwise a log line. Keep-on packages are dropped from `applied.json`, never re-applied.
+- `UpdateControl.appUpdateDrift` (`dumpsys package com.oculus.ocms`) → re-disable the three components if allowed; `downloadedWhilePaused` (`dumpsys netstats --full --uid`).
+- R/W: `applied.json`, `updates.json`, `perf.json`, `battery.csv`, `log.jsonl`.
+
+**Bridge connect**
+- Entry: app start (`MainViewModel` init, wireless on only on first run), Reconnect / Turn on, `BootReceiver`, `BootCheckJobService`.
+- `Bridge.connect(allowTcp, enableWireless)` → optionally `settings put global adb_wifi_enabled 1` (app permission) → mDNS `_adb-tls-connect._tcp` → TLS connect with the key in `files/adb/`.
+- Fallback: TCP `127.0.0.1:5555` (a pending attempt waiting for "Allow" is reused, never a second prompt).
+- R: `files/adb/` key, prefs (reconnect switch in `q2i`; first-run and "Q2I switched wireless on in this boot" in `q2i_bridge`). No state files.
+
+**Insights (Overview)**
+- Entry: `MainViewModel.reload` (start, resume, after each action; one at a time).
+- `DeviceRepository.loadApps` (package manager, usage stats, sizes on slow loads) in parallel with bridge reads (`ps`, drift at most every 10 minutes).
+- `InsightsEngine.evaluate(apps, applied, log, drift, overrides, custom profiles, catalog, usage access)` → cards; Health data adds battery, top optimizations and alerts.
+- R: `applied.json`, `overrides.json`, `profiles.json`, `log.jsonl`. W: none (drift may drop Keep-on packages from `applied.json`).
+
+**Diagnostics (Health)**
+- Entry: Health tab or Overview → `HealthViewModel.refresh` (2-minute cache).
+- `HealthRepository.quick()` (BatteryManager, StatFs, usage) → `snapshot()`: each `DiagCommand` through `ChainedReader` (in-app `dumpsys` first, bridge fallback).
+- Commands (read-only): `dumpsys thermalservice`, `dumpsys vrpowermanager`, `dumpsys batterystats -c`, `dumpsys activity lru`, `dumpsys diskstats`, `dumpsys deviceidle whitelist`, `dumpsys OVRRemoteService`, `dumpsys wifi | grep`, `content call … com.oculus.rc`, `du` on Android folders.
+- `OptimizationEngine.evaluate` → cards. R: `optimizations.json`, `perf.json`, `battery.csv`, `controllers.csv`, `session-reports.json`. W: `controllers.csv`.
+
+**Restore everything**
+- Entry: Settings → "Undo everything Q2I did" → confirm → `MainViewModel.restoreAll`.
+- `DebloatEngine.restoreAll(perf)`: for each package in `snapshot.json` / `applied.json`, `pm enable`, `am set-standby-bucket <pkg> <original>`, `cmd appops set … <original mode>` (protection re-checked; unknown modes become `default`).
+- `PerfEngine.restoreGlobal` + `clearGlobal` (`setprop … ""`); props that couldn't be cleared stay in `applied.json`.
+- `UpdateControl.restoreAll`: `pm default-state` / `pm enable` of the three ocms components, `osMode` off, plan cleared; `UpdatePause.sync` stops the VPN.
+- W: `applied.json` (reset, props kept on failure), `updates.json`, `optimizations.json`, `log.jsonl`. Overrides are kept.
+- PC path: `tools/q2i-restore` reads the mirrored `snapshot.json`, `applied.json`, `optimizations.json`, `updates.json` and runs the same fixed commands plus `cmd appops set dev.q2i ACTIVATE_VPN default` and `am force-stop dev.q2i`.
+
+**Update pause**
+- Entry: Settings > Updates, onboarding, Overview question → `UpdatesViewModel` → VPN consent → `UpdateControl.pauseOs`.
+- W `updates.json` (`osMode: paused`) and `optimizations.json` (`pause_os_updates` with baseline) → `UpdatePause.sync` → `UpdatePauseService` (`:vpn`) checks the updater uid and starts the VPN → W `update-pause-status.json`.
+- Boot: `UpdatePauseStarter` (`LOCKED_BOOT_COMPLETED`) reads `updates.json` from device-protected storage and starts the service before unlock.
+- Update now: W `updates.json` (`updating`), `pm list packages` → W `update-history.json`, bridge `cmd jobscheduler run -f com.oculus.updater 1`, schedules `UpdateCheckJobService`.
+
+**Game launch and session**
+- Entry: Library → Play (or Health → Play) → `LibraryViewModel` → `GameLauncher.prepare`.
+- Put back pending props (R `perf.json` `session`) → `GameSessionService.start` → clean launch (`am force-stop <pkg>`, `am kill-all`, `/proc/meminfo`) → `PerfEngine.applyForGame` (W `perf.json` `session`, then `setprop debug.oculus.*`) → quiet mode (W `quiet.json`, `cmd notification set_dnd priority`) → start intent.
+- W `library.json` (last launched, launch count, last clean launch), `log.jsonl`.
+- End: the watcher sees the game leave → `GameLauncher.endSession` → `restoreGlobal` (`setprop`) → quiet end (`settings get global zen_mode`, `set_dnd <previous>`) → `SessionReporter` W `session-reports.json`, `controllers.csv`, `log.jsonl`.
+
+**Safety rules check:** none of these flows contradicts the protected-package or reversibility rules. Protection is checked when planning, again in `apply`, and again in restore. Gaps to know about: in-app Restore everything leaves the doze-allowlist change to the PC script and does not touch quiet mode; the PC script ignores `quiet.json`; `restoreAll` changes props outside the `GameLauncher` lock.
+
+## 9. State files
+
+Three places on the headset:
+
+- **Private:** `/data/user/0/dev.q2i/files/state/` (`filesDir/state`). Q2I reads and trusts only this copy. Debug builds: `adb shell run-as dev.q2i ls files/state`.
+- **Device-protected:** `/data/user_de/0/dev.q2i/files/state/`. Readable before the first unlock after a restart, so the update pause can start early.
+- **Mirror:** `/sdcard/Android/data/dev.q2i/files/state/`. A copy of restore-relevant files, written after every change, for the PC scripts (`adb pull`). Q2I never reads it back, because other tools can write there. Older versions kept their only copy here; it is moved into the private folder once (marker `.migrated`).
+
+Writes are atomic (temporary file, fsync, rename). "`.bak`" means the file's last good version is kept next to it and used when the file can't be read; if both are unreadable, Q2I refuses to overwrite the file (section 3.9). "`.bad`" means an unreadable file is renamed to `<name>.bad` and defaults are used.
+
+| File | Location | Mirrored | Format | Written by | Damage handling |
+|---|---|---|---|---|---|
+| `snapshot.json` | private | yes | `{schema, takenAt, osBuild, packages: {"<pkg>": {enabled, bucket, runAnyInBackground}}}`; each package's state before Q2I first changed it | `DebloatEngine.ensureSnapshot` | `.bak`; refuses writes and changes |
+| `applied.json` | private | yes | `{schema, disabled: [pkg], sleeping: [pkg], props: {"debug.oculus.<key>": "<value>"}, profile}` | `DebloatEngine.apply`, `PerfEngine` | `.bak`; refuses writes and changes |
+| `overrides.json` | private | yes | `{schema: 1, overrides: {"<pkg>": "keep_on" \| "sleep" \| "off"}}` (Follow profile = no entry) | `DebloatEngine.setOverride`, manual toggles | `.bak`; reads as empty, refuses writes and changes |
+| `profiles.json` | private | yes | `{schema: 1, profiles: [{id, name, base, actions: {"<pkg>": action}}]}` | Profiles editor | `.bak`; reads as empty, refuses writes |
+| `log.jsonl` (+ `log.1.jsonl`) | private | yes, line by line | One JSON object per line: `{t, kind, pkg, detail, by, ok}`; kind = disable / enable / sleep / wake / prop / restore / drift / info / error; by = user / profile / boot / drift / restore. Over 2 000 lines or 1 MB: newest 1 500 kept, older lines to `log.1.jsonl` | everything that changes the headset | bad lines skipped |
+| `optimizations.json` | private | yes | `{schema, records: [{id, status, appliedAt, revertedAt, packages, settingBefore, settingAfter, freedBytes, before: {baseline}, overridesBefore}]}`, append-only history; latest record per id counts. Ids: `auto_sleep`, `proximity_warning`, `sleep_background`, `auto_update_apps`, `clear_caches`, `clean_files`, `clean_leftovers`, `perf_profile`, `doze_allowlist_ocms`, `pause_os_updates`; status `applied` / `reverted` / `done` | `OptimizationEngine`, `UpdateControl` | `.bad`; unknown ids skipped |
+| `perf.json` | private | yes | `{schema, games: {"<pkg>": profile}, session: {pkg, props, startedAt} \| null}`; `session` = game props set and not put back yet | `PerfEngine`, `GameLauncher` | `.bad` |
+| `battery.csv` | private | no | CSV `epochS,elapsedS,boot,level,ccUah,curUa,mV,dC,plugged,idle,reason`; reason = PERIODIC / LEVEL_CHANGE / PLUG_CHANGE / BOOT / APP_START. 35 days, about 400 KB at most | `BatterySampler` | bad lines skipped |
+| `controllers.csv` | private | no | CSV `epochS,side,pct,status`; a line on change or every 6 h; 35 days, about 120 KB at most | `ControllerSampler`, `SessionReporter` | bad lines skipped |
+| `session-reports.json` | private | no | `{schema, reports: [{pkg, startedAt, endedAt, durationS, close, exitDetail, maxThermalStatus, frames, cleanLaunch}]}`, newest 200 | `SessionReporter` | unreadable = empty |
+| `quiet.json` | private | no | `{schema, enabled, journal: {sessionId, pkg, previous: "off" \| "priority" \| "none" \| "alarms", setAt} \| null}`; the journal is written before Do not disturb is changed | `QuietMode` | unreadable = defaults |
+| `library.json` | private | no | `{schema, apps: {"<pkg>": {favourite, hidden, cleanLaunch, customCover, lastLaunchedAt, launchCount}}, cleanLaunch: {enabled, stopMetaApps, closeIdleApps, alsoStop}, sort, filter, lastCleanLaunch}`; preferences only | `LibraryViewModel`, `GameLauncher` | `.bad` |
+| `updates.json` | device-protected | yes | `{schema, osMode: "off" \| "paused" \| "updating", pausedSince, remindAfter, updatingSince, updatingFromBuild, appUpdatesPaused, components: {"<component>": "default" \| "enabled" \| "disabled"}, plan: "stay" \| "when_supported" \| "always" \| null, untilNewBuild}` | `UpdateControl` (main process only) | `.bak`; unreadable counts as off (never blocks updates on a guess) and refuses writes |
+| `update-pause-status.json` | device-protected | no | `{state: "stopped" \| "running" \| "needs_permission" \| "revoked" \| "error", since, refusedLookups, resetConnections, lastBlockedAt, error, at}` | `UpdatePauseService` only | unreadable = stopped |
+| `update-history.json` | device-protected | no | `{schema, snapshot: {build, vros, takenAt, installed, disabled}, lastChanges: {fromBuild, toBuild, fromVros, toVros, snapshotAt, detectedAt, added, removed, reEnabled, turnedOff, seen}}` | `UpdateControl.trackBuild`, `updateNow` | unreadable = empty |
+| Trash `index.json` | `/sdcard/Q2I/.Trash/` (shared storage) | n/a | `{format: 1, items: [{id, originalPath, name, isDir, bytes, deletedAt}]}`; items live in `<id>/<name>`, kept 7 days; a `.nomedia` file stops gallery scans | `TrashStore` | `.bad`, rebuilt from the folders |
+
+Other files that are not state:
+
+- `files/adb/` (private): Q2I's ADB key. Never replaced automatically.
+- `files/covers/<pkg>.webp` (private): custom covers.
+- `cacheDir/library/library-cache.json`: labels and kinds per app, keyed by Q2I's version and locale; any problem means "empty".
+- `cacheDir/covers/`, `cacheDir/thumbs/`: image caches. `cacheDir/exports/q2i-health.txt`: the last shared health report.
+- `/sdcard/Q2I/.Staging/`: temporary copies for viewing files from `Android/data`.
+- SharedPreferences `q2i` (app settings: re-apply and reconnect switches, update question, experimental switch, charging reminder), `q2i_bridge` (connection history) and `q2i_ui` (onboarding done, pinned folders).
+- `*.damaged-<time>`: files set aside by "Set aside and start fresh".
+
+The PC scripts read only the mirror: `snapshot.json`, `applied.json`, `optimizations.json` and `updates.json`.
