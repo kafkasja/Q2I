@@ -145,6 +145,8 @@ class PerfEngine(
         val results = mutableListOf<PropResult>()
         val unknown = mutableListOf<String>()
         for (k in props.keys) {
+            // Recording quality belongs to CaptureQualityEngine: it stays set and listed.
+            if (CaptureProp.isCaptureKey(k)) continue
             val p = PerfProp.byKey(k)
             if (p == null) {
                 unknown += k
@@ -154,7 +156,7 @@ class PerfEngine(
             }
         }
         val failed = results.filterNot { it.ok }.map { it.prop.key }.toSet()
-        store.updateApplied { a -> a.copy(props = a.props.filterKeys { it in failed }) }
+        store.updateApplied { a -> a.copy(props = a.props.filterKeys { it in failed || CaptureProp.isCaptureKey(it) }) }
         forgetSession()
         return results
     }
@@ -164,6 +166,7 @@ class PerfEngine(
         val props = store.readApplied().props
         val valid = validated(props)
         for (k in props.keys) {
+            if (CaptureProp.isCaptureKey(k)) continue
             val p = PerfProp.byKey(k)
             if (p == null || p !in valid) log("Skipped unknown or invalid setting $k", LogBy.boot, false)
         }

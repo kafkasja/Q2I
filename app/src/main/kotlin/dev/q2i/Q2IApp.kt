@@ -114,6 +114,8 @@ class AppContainer(context: Context) {
     val health = HealthStore(store.dir, context.getExternalFilesDir(null)?.let { File(it, "state") })
     val diagnostics = ChainedReader(listOf(AppDumpReader(), BridgeReader(bridge)))
     val perf = PerfEngine(bridge, store, health, clock)
+    /** Recording quality (Files → Captures); its props sit in applied.json next to the performance props. */
+    val captureQuality = dev.q2i.core.CaptureQualityEngine(bridge, store, clock)
     val optimizer = OptimizationEngine(bridge, engine, health, perf, clock)
     val healthRepo = HealthRepository(context, diagnostics, bridge, health, catalog, engine, clock)
 

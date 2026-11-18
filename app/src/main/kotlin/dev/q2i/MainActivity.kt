@@ -59,6 +59,7 @@ import dev.q2i.ui.files.FilesScreen
 import dev.q2i.ui.files.FilesViewModel
 import dev.q2i.ui.LibraryScreen
 import dev.q2i.ui.LibraryViewModel
+import dev.q2i.ui.PlaytimeScreen
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.q2i.ui.ActivityScreen
@@ -260,6 +261,10 @@ class MainActivity : ComponentActivity() {
                                                     onUninstall = ::uninstall,
                                                 )
                                                 LibraryPage.FILES -> FilesScreen(filesVm, health, healthVm, readOnly, onReconnect = { vm.reconnect(enableWireless = it) })
+                                                LibraryPage.PLAYTIME -> PlaytimeScreen(
+                                                    onPlay = { libraryVm.play(it) },
+                                                    onOpen = { libraryPage = LibraryPage.GAMES; libraryVm.openApp(it) },
+                                                )
                                             }
                                         }
                                     }

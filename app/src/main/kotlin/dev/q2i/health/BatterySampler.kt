@@ -207,6 +207,9 @@ class SampleJobService : JobService() {
                 ControllerSampler.maybeSample(applicationContext)
                 // One binder call: lets Settings show Q2I's own CPU time over the last 24 hours.
                 OwnFootprint.snapshot(applicationContext)
+                // Once a day: save play time totals (and, with a daily goal, check today's). Usually just one file read.
+                runCatching { dev.q2i.playtime.PlaytimeData.onPeriodicJob(applicationContext) }
+                    .onFailure { if (it is CancellationException) throw it else Log.w("Q2I", "Play time save failed", it) }
                 val updating = runCatching { UpdatePause.serviceStore(applicationContext).readConfig().osMode == OsUpdateMode.UPDATING }
                     .getOrDefault(false)
                 if (updating) UpdateCheck.settle(applicationContext, LogBy.drift)
