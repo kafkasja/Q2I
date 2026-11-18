@@ -19,7 +19,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 + resource shrinking: the debug APK is ~40 MB, mostly unused BouncyCastle and Compose code.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -33,7 +36,10 @@ android {
     }
 
     packaging {
-        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF", "org/bouncycastle/pqc/**")
+        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF", "org/bouncycastle/pqc/**",
+            // CertPathReviewer messages (unused; duplicated in bcprov and bcpkix).
+            "org/bouncycastle/x509/CertPathReviewerMessages*.properties", "org/bouncycastle/pkix/CertPathReviewerMessages*.properties",
+        )
     }
 }
 

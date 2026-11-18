@@ -6,31 +6,42 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -38,68 +49,121 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.q2i.core.LogEntry
 import dev.q2i.ui.ActivityScreen
+import dev.q2i.ui.AppFilter
+import dev.q2i.ui.AppSort
 import dev.q2i.ui.AppsScreen
-import dev.q2i.ui.MainViewModel
-import dev.q2i.ui.OverviewScreen
-import dev.q2i.ui.ProfilesScreen
-import dev.q2i.ui.Q2IColors
-import dev.q2i.ui.Q2ITheme
-import dev.q2i.ui.SettingsScreen
 import dev.q2i.ui.HealthEvent
 import dev.q2i.ui.HealthScreen
 import dev.q2i.ui.HealthViewModel
+import dev.q2i.ui.LocalUiPrefs
+import dev.q2i.ui.MainViewModel
+import dev.q2i.ui.OnboardingScreen
+import dev.q2i.ui.OverviewScreen
+import dev.q2i.ui.ProfilesScreen
+import dev.q2i.ui.Q2IColors
+import dev.q2i.ui.Q2IIcons
+import dev.q2i.ui.Q2ITheme
+import dev.q2i.ui.QuietButton
+import dev.q2i.ui.SettingsScreen
+import dev.q2i.ui.Space
+import dev.q2i.ui.UiPrefs
 import dev.q2i.ui.exportText
+import dev.q2i.ui.readOnlyReason
+import dev.q2i.ui.selectableSurface
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 
 enum class Tab(val title: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Filled.Home),
     HEALTH("Health", Icons.Filled.Favorite),
     APPS("Apps", Icons.Filled.List),
-    PROFILES("Profiles", Icons.Filled.Star),
-    ACTIVITY("Activity", Icons.Filled.DateRange),
+    PROFILES("Profiles", Q2IIcons.Tune),
+    ACTIVITY("Activity", Q2IIcons.History),
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val healthVm: HealthViewModel by viewModels()
+    private val prefs by lazy { UiPrefs(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Panel prefs are read on IO; the content appears once they are known (a few ms).
+        lifecycleScope.launch { prefs.load() }
         setContent {
             Q2ITheme {
-                val state by vm.state.collectAsStateWithLifecycle()
-                var tab by rememberSaveable { mutableStateOf(Tab.OVERVIEW) }
-                val snackbar = remember { SnackbarHostState() }
-                val health by healthVm.state.collectAsStateWithLifecycle()
-                LaunchedEffect(health.message) {
-                    health.message?.let { snackbar.showSnackbar(it); healthVm.clearMessage() }
-                }
-                LaunchedEffect(Unit) { healthVm.events.collect(::onHealthEvent) }
-                LaunchedEffect(state.message) {
-                    state.message?.let { snackbar.showSnackbar(it); vm.clearMessage() }
-                }
-                Scaffold(snackbarHost = { SnackbarHost(snackbar) }, containerColor = Q2IColors.background) { pad ->
-                    Row(Modifier.fillMaxSize().padding(pad)) {
-                        NavigationRail(Modifier.fillMaxHeight().padding(top = 16.dp), containerColor = Q2IColors.surface) {
-                            Tab.entries.forEach { t ->
-                                NavigationRailItem(
-                                    selected = tab == t,
-                                    onClick = { tab = t },
-                                    icon = { Icon(t.icon, null) },
-                                    label = { Text(t.title) },
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                )
+                CompositionLocalProvider(LocalUiPrefs provides prefs) {
+                    val state by vm.state.collectAsStateWithLifecycle()
+                    val health by healthVm.state.collectAsStateWithLifecycle()
+                    var tab by rememberSaveable { mutableStateOf(Tab.OVERVIEW) }
+                    var appsFilter by rememberSaveable { mutableStateOf(AppFilter.CAN_CHANGE) }
+                    var appsSort by rememberSaveable { mutableStateOf(AppSort.NAME) }
+                    val snackbar = remember { SnackbarHostState() }
+
+                    LaunchedEffect(Unit) { healthVm.events.collect(::onHealthEvent) }
+                    LaunchedEffect(health.message) {
+                        health.message?.let { snackbar.showSnackbar(it); healthVm.clearMessage() }
+                    }
+                    // One message at a time, keyed by id, so a replaced text never cancels or repeats another.
+                    val msg = state.messages.firstOrNull()
+                    LaunchedEffect(msg?.id) {
+                        msg ?: return@LaunchedEffect
+                        val r = snackbar.showSnackbar(
+                            msg.text, actionLabel = msg.actionLabel,
+                            duration = if (msg.action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                        )
+                        if (r == SnackbarResult.ActionPerformed) msg.action?.invoke()
+                        vm.messageShown(msg.id)
+                    }
+
+                    Scaffold(
+                        snackbarHost = {
+                            SnackbarHost(snackbar) { data ->
+                                Snackbar(
+                                    modifier = Modifier.widthIn(max = 760.dp).padding(Space.l),
+                                    shape = RoundedCornerShape(14.dp),
+                                    containerColor = Q2IColors.surfaceRaised,
+                                    contentColor = Q2IColors.text,
+                                    action = data.visuals.actionLabel?.let { label -> { QuietButton(label) { data.performAction() } } },
+                                ) { Text(data.visuals.message, style = MaterialTheme.typography.bodyLarge) }
                             }
+                        },
+                        containerColor = Q2IColors.bg,
+                    ) { pad ->
+                        val onboarded = prefs.onboarded ?: return@Scaffold
+                        if (!onboarded) {
+                            Box(Modifier.fillMaxSize().padding(pad)) {
+                                OnboardingScreen(state, vm) { _ ->
+                                    prefs.markOnboarded(true)
+                                    tab = Tab.OVERVIEW
+                                }
+                            }
+                            return@Scaffold
                         }
-                        Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 32.dp, vertical = 24.dp)) {
-                            when (tab) {
-                                Tab.OVERVIEW -> OverviewScreen(state, vm, ::uninstall)
-                                Tab.HEALTH -> HealthScreen(healthVm, health) { vm.reconnect() }
-                                Tab.APPS -> AppsScreen(state, vm, ::uninstall)
-                                Tab.PROFILES -> ProfilesScreen(state, vm)
-                                Tab.ACTIVITY -> ActivityScreen(state, vm, ::share)
-                                Tab.SETTINGS -> SettingsScreen(state, vm, ::openSettings)
+                        Row(Modifier.fillMaxSize().padding(pad)) {
+                            Rail(tab) { tab = it }
+                            Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = Space.xxl, vertical = Space.xl)) {
+                                when (tab) {
+                                    Tab.OVERVIEW -> OverviewScreen(
+                                        state, vm, ::uninstall,
+                                        openProfiles = { tab = Tab.PROFILES },
+                                        openUnusedApps = { appsFilter = AppFilter.UNUSED; appsSort = AppSort.SIZE; tab = Tab.APPS },
+                                        openActivity = { tab = Tab.ACTIVITY },
+                                    )
+                                    Tab.HEALTH -> HealthScreen(
+                                        healthVm, health, readOnlyReason(state.bridge, catalogFound = true, state.osBuild),
+                                    ) { vm.reconnect(enableWireless = it) }
+                                    Tab.APPS -> AppsScreen(state, vm, ::uninstall, appsFilter, { appsFilter = it }, appsSort, { appsSort = it })
+                                    Tab.PROFILES -> ProfilesScreen(state, vm)
+                                    Tab.ACTIVITY -> ActivityScreen(state, vm, ::share)
+                                    Tab.SETTINGS -> SettingsScreen(state, vm, ::openSettings) { prefs.markOnboarded(false) }
+                                }
                             }
                         }
                     }
@@ -116,17 +180,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun uninstall(pkg: String) {
-        startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")))
+        runCatching { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))) }
+            .onFailure { vm.message("The headset can't uninstall this app from here. Uninstall it from your library.") }
     }
 
-    private fun share(log: List<LogEntry>, label: (String) -> String) {
-        val dir = File(cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, "q2i-activity.txt").apply { writeText(exportText(log, label)) }
-        val uri = FileProvider.getUriForFile(this, "dev.q2i.files", file)
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(send, "Export activity"))
+    /** Writes [text] to an export file on IO, then opens the share sheet. */
+    private fun shareText(name: String, title: String, text: () -> String, onFail: (String) -> Unit) {
+        lifecycleScope.launch {
+            val uri = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    val file = File(dir, name).apply { writeText(text()) }
+                    FileProvider.getUriForFile(this@MainActivity, "dev.q2i.files", file)
+                }
+            }.getOrElse { onFail("Q2I couldn't write the export: ${it.message}"); return@launch }
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { startActivity(Intent.createChooser(send, title)) }
+                .onFailure { onFail("No app to share the export with") }
+        }
     }
+
+    private fun share(log: List<LogEntry>, label: (String) -> String) =
+        shareText("q2i-activity.txt", "Export activity", { exportText(log, label) }) { vm.message(it) }
 
     private fun onHealthEvent(e: HealthEvent) {
         when (e) {
@@ -139,15 +215,7 @@ class MainActivity : ComponentActivity() {
                 if (launch == null) healthVm.message("Q2I can't start this app; start it from your library.")
                 else runCatching { startActivity(launch) }.onFailure { healthVm.message("Q2I can't start this app; start it from your library.") }
             }
-            is HealthEvent.Share -> {
-                val dir = File(cacheDir, "exports").apply { mkdirs() }
-                val file = File(dir, "q2i-health.txt").apply { writeText(e.text) }
-                val uri = FileProvider.getUriForFile(this, "dev.q2i.files", file)
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                runCatching { startActivity(Intent.createChooser(send, "Export health report")) }
-                    .onFailure { healthVm.message("No app to share the report with") }
-            }
+            is HealthEvent.Share -> shareText("q2i-health.txt", "Export health report", { e.text }) { healthVm.message(it) }
             HealthEvent.PackagesChanged -> vm.refresh()
         }
     }
@@ -155,5 +223,31 @@ class MainActivity : ComponentActivity() {
     private fun openSettings(action: String) {
         runCatching { startActivity(Intent(action)) }
             .onFailure { vm.message("This settings page isn't available on this headset") }
+    }
+}
+
+/** Navigation rail: wide enough for 16 sp labels, one focus stop per tab, same focus ring as everything else. */
+@Composable
+private fun Rail(current: Tab, select: (Tab) -> Unit) {
+    Column(
+        Modifier.width(112.dp).fillMaxHeight().background(Q2IColors.surface).padding(vertical = Space.xl, horizontal = Space.s).selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Tab.entries.forEach { t ->
+            val on = t == current
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 76.dp)
+                    .selectableSurface(on, RoundedCornerShape(16.dp), onClick = { select(t) })
+                    .padding(vertical = Space.s),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                Box(
+                    Modifier.width(60.dp).height(34.dp).background(if (on) Q2IColors.action else Q2IColors.surface, RoundedCornerShape(17.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(t.icon, null, tint = if (on) Q2IColors.onAction else Q2IColors.textDim) }
+                Text(t.title, style = MaterialTheme.typography.labelMedium, color = if (on) Q2IColors.text else Q2IColors.textDim, maxLines = 1)
+            }
+        }
     }
 }

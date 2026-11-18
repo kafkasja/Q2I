@@ -78,11 +78,31 @@ class DebloatEngine(
         return Parsers.disabledPackages(r.stdout)
     }
 
-    suspend fun readState(pkg: String, disabled: Set<String>): PackageState {
-        val bucket = shell.run(Commands.getBucket(pkg)).takeIf { it.ok }?.let { Parsers.standbyBucket(it.stdout) }
-        val mode = shell.run(Commands.getRunAnyInBackground(pkg)).takeIf { it.ok }
-            ?.let { Parsers.runAnyInBackground(it.stdout) } ?: "default"
-        return PackageState(enabled = pkg !in disabled, bucket = bucket, runAnyInBackground = mode)
+    suspend fun readState(pkg: String, disabled: Set<String>): PackageState =
+        readStates(listOf(pkg), disabled).getValue(pkg)
+
+    /**
+     * Bucket and background mode of [pkgs] in 1 + ceil(n / [BATCH]) shell round trips. Throws
+     * [ShellFailure] when a batch didn't run to the end (for example the connection dropped), so a
+     * cut-off read is never mistaken for a real state.
+     */
+    suspend fun readStates(pkgs: Collection<String>, disabled: Set<String>): Map<String, PackageState> {
+        if (pkgs.isEmpty()) return emptyMap()
+        val sorted = pkgs.distinct().sorted()
+        val b = shell.run(Commands.GET_ALL_BUCKETS)
+        if (b.exitCode != 0) throw ShellFailure(Commands.GET_ALL_BUCKETS, b)
+        val buckets = Parsers.allBuckets(b.stdout)
+        val modes = mutableMapOf<String, String>()
+        for (chunk in sorted.chunked(BATCH)) {
+            val cmd = Commands.getRunAnyInBackgroundAll(chunk)
+            val r = shell.run(cmd)
+            val parsed = Parsers.runAnyInBackgroundAll(r.stdout)
+                ?: throw ShellFailure("cmd appops get (${chunk.size} packages)", r)
+            modes += parsed
+        }
+        return sorted.associateWith {
+            PackageState(enabled = it !in disabled, bucket = buckets[it], runAnyInBackground = modes[it] ?: "default")
+        }
     }
 
     /** Names of running processes, or null if the shell could not list them. */
@@ -289,10 +309,9 @@ class DebloatEngine(
             )
             ChangeKind.WAKE -> wakeCommands(c.pkg, original, by)
         }
-        for (cmd in cmds) {
-            val r = shell.run(cmd)
-            if (!r.ok) return StepResult(c, false, r.message.ifBlank { "Command failed (exit ${r.exitCode})" })
-        }
+        // One round trip per step; `&&` stops at the first failing command, as running them one by one did.
+        val r = shell.run(Commands.allOf(cmds))
+        if (!r.ok) return StepResult(c, false, r.message.ifBlank { "Command failed (exit ${r.exitCode})" })
         store.updateApplied { a ->
             when (c.kind) {
                 ChangeKind.DISABLE -> a.copy(disabled = (a.disabled + c.pkg).distinct())
@@ -334,7 +353,7 @@ class DebloatEngine(
         val missing = pkgs - existing?.packages?.keys.orEmpty()
         if (missing.isEmpty()) return
         val disabled = disabledPackages()
-        val states = missing.sorted().associateWith { readState(it, disabled) }
+        val states = readStates(missing, disabled)
         val base = existing ?: Snapshot(takenAt = clock.instant().toString(), osBuild = osBuild)
         store.writeSnapshot(base.copy(packages = base.packages + states))
     }
@@ -402,8 +421,9 @@ class DebloatEngine(
             if (overrides[pkg] == Override.KEEP_ON) keptOn += pkg
             else items += DriftItem(pkg, label(pkg), ChangeKind.DISABLE, "turned back on")
         }
+        val states = readStates(applied.sleeping, disabled)
         for (pkg in applied.sleeping) {
-            val s = readState(pkg, disabled)
+            val s = states.getValue(pkg)
             if (s.bucket != Buckets.RESTRICTED || s.runAnyInBackground != "ignore") {
                 if (overrides[pkg] == Override.KEEP_ON) keptOn += pkg
                 else items += DriftItem(pkg, label(pkg), ChangeKind.SLEEP, "woken up (bucket ${s.bucket}, background ${s.runAnyInBackground})")
@@ -434,6 +454,9 @@ class DebloatEngine(
         const val NO_CATALOG = "No catalog for this OS build, so Q2I will not change anything"
         const val PROTECTED = "Protected: Q2I never changes this package"
         const val STALE_PLAN = "Skipped: you changed this app since the preview"
+
+        /** Packages per batched `cmd appops get` line (keeps the command line short). */
+        const val BATCH = 40
 
         fun isMetaPackage(pkg: String) =
             listOf("com.oculus.", "com.meta.", "com.facebook.", "horizonos.").any { pkg.startsWith(it) }

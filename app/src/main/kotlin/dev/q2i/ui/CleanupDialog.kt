@@ -1,6 +1,5 @@
 package dev.q2i.ui
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,17 +8,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.q2i.core.CleanupItem
 import dev.q2i.core.CleanupKind
@@ -37,16 +34,16 @@ fun CleanupDialog(req: CleanupRequest, vm: HealthViewModel) {
     val bytes = chosen.sumOf { it.bytes }
     AlertDialog(
         onDismissRequest = vm::dismissCleanup,
-        title = { Text(if (req.id == OptId.CLEAN_LEFTOVERS) "Delete leftover folders?" else "Delete files?") },
+        title = { Text(style = MaterialTheme.typography.titleLarge, text = if (req.id == OptId.CLEAN_LEFTOVERS) "Delete leftover folders?" else "Delete files?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Text(
                     "Tick what to delete. Deleted ${if (req.id == OptId.CLEAN_LEFTOVERS) "folders" else "files"} can't be brought back.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Choice("Select all", false) { vm.setAllCleanupItems(true) }
-                    Choice("Select none", false) { vm.setAllCleanupItems(false) }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    ActionChip("Select all") { vm.setAllCleanupItems(true) }
+                    ActionChip("Select none") { vm.setAllCleanupItems(false) }
                 }
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(req.items, key = { it.id }) { item -> CleanupRow(item, item.id in req.selected) { vm.toggleCleanupItem(item.id) } }
@@ -54,10 +51,14 @@ fun CleanupDialog(req: CleanupRequest, vm: HealthViewModel) {
             }
         },
         confirmButton = {
-            PrimaryButton(if (chosen.isEmpty()) "Delete" else "Delete ${chosen.size} (${formatBytes(bytes)})", enabled = chosen.isNotEmpty()) { vm.confirmCleanup() }
+            val noun = if (req.id == OptId.CLEAN_LEFTOVERS) (if (chosen.size == 1) "folder" else "folders") else (if (chosen.size == 1) "file" else "files")
+            DangerButton(
+                if (chosen.isEmpty()) "Delete" else "Delete ${chosen.size} $noun, ${formatBytes(bytes)}",
+                enabled = chosen.isNotEmpty(),
+            ) { vm.confirmCleanup() }
         },
-        dismissButton = { SecondaryButton("Cancel") { vm.dismissCleanup() } },
-        containerColor = Q2IColors.surface,
+        dismissButton = { QuietButton("Cancel") { vm.dismissCleanup() } },
+        containerColor = Q2IColors.surfaceRaised,
     )
 }
 
@@ -73,18 +74,15 @@ private fun kindText(k: CleanupKind) = when (k) {
 
 @Composable
 private fun CleanupRow(item: CleanupItem, selected: Boolean, toggle: () -> Unit) {
-    val src = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth()
-            .focusFeedback(src, shape)
-            .toggleable(selected, interactionSource = src, indication = null, role = Role.Checkbox, onValueChange = { toggle() })
             .heightIn(min = TouchTarget)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .toggleableSurface(selected, RoundedCornerShape(Radius.row)) { toggle() }
+            .padding(horizontal = Space.s, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Checkbox(selected, onCheckedChange = null)
+        Checkbox(selected, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = Q2IColors.action, checkmarkColor = Q2IColors.onAction))
         Column(Modifier.weight(1f)) {
             Text(item.title, style = MaterialTheme.typography.bodyLarge)
             Text(

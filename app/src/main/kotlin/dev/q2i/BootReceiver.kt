@@ -24,8 +24,14 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val pending = goAsync()
-        val c = context.container
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            // Built here, not on the main thread: the container parses the catalog and reads state files.
+            val c = try {
+                context.container
+            } catch (e: Exception) {
+                pending.finish()
+                throw e
+            }
             try {
                 BatterySampler.record(context, SampleReason.BOOT)
                 BatterySampler.schedule(context)

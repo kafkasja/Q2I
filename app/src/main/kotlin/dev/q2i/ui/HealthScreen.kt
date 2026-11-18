@@ -1,44 +1,29 @@
 package dev.q2i.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -62,19 +47,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/** Focus and hover feedback for custom clickable surfaces: a 3 dp ring when focused, a soft layer on hover. */
-@Composable
-fun Modifier.focusFeedback(interaction: MutableInteractionSource, shape: RoundedCornerShape = RoundedCornerShape(12.dp)): Modifier {
-    val focused by interaction.collectIsFocusedAsState()
-    val hovered by interaction.collectIsHoveredAsState()
-    return this
-        .border(if (focused) 3.dp else 0.dp, if (focused) Q2IColors.info else Color.Transparent, shape)
-        .background(if (hovered || focused) Q2IColors.text.copy(alpha = 0.06f) else Color.Transparent, shape)
-}
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 
 @Composable
-fun HealthScreen(vm: HealthViewModel, state: HealthUiState, reconnect: () -> Unit) {
+fun HealthScreen(vm: HealthViewModel, state: HealthUiState, readOnly: ReadOnly?, reconnect: (enableWireless: Boolean) -> Unit) {
     // Live current only while this screen is visible and the app is in front.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
@@ -89,48 +66,33 @@ fun HealthScreen(vm: HealthViewModel, state: HealthUiState, reconnect: () -> Uni
         if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) { vm.startLive(); vm.refresh() }
         onDispose { owner.lifecycle.removeObserver(obs); vm.stopLive() }
     }
+    val reconnectNow = { reconnect(true) }
 
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.xxl)) {
         item {
             ScreenTitle("Health", "Battery, heat, memory and storage, measured on this headset") {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    state.busy?.let {
-                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                        Text(it, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
-                    }
-                    SecondaryButton("Export report", enabled = !state.cardsLoading) { vm.exportReport() }
-                    SecondaryButton("Refresh", enabled = state.busy == null) { vm.refresh(force = true) }
+                state.busy?.let {
+                    CircularProgressIndicator(Modifier.size(24.dp), color = Q2IColors.action, strokeWidth = 3.dp)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
                 }
+                SecondaryButton("Export report", enabled = !state.cardsLoading) { vm.exportReport() }
+                SecondaryButton("Refresh", enabled = state.busy == null) { vm.refresh(force = true) }
             }
-            if (!state.bridgeConnected && !state.cardsLoading) {
-                Banner(
-                    Icons.Filled.Info,
-                    "Read-only: some details need the system connection. Battery, memory and history still work.",
-                    Q2IColors.warning,
-                ) { SecondaryButton("Reconnect", onClick = reconnect) }
+            if (!state.cardsLoading) {
+                ReadOnlyNotice(readOnly?.let { it.copy(text = it.text + " Battery, memory and history still work.") }, reconnect)
             }
         }
         item { BatterySection(vm, state) }
         item { HistorySection(vm, state) }
-        item { ThermalSection(state.thermal, reconnect) }
+        item { ThermalSection(state.thermal, reconnectNow) }
         item { MemorySection(state) }
-        item { BackgroundSection(vm, state, reconnect) }
-        item { StorageSection(state, reconnect) }
-        item { OptimizeSection(vm, state, reconnect) }
+        item { BackgroundSection(vm, state, reconnectNow) }
+        item { StorageSection(state, reconnectNow) }
+        item { OptimizeSection(vm, state, reconnectNow) }
+        item { Gap(Space.xl) }
     }
     state.cleanup?.let { CleanupDialog(it, vm) }
     state.perf?.let { PerfDialog(it, vm, state.busy) }
-}
-
-@Composable
-fun SectionHeader(title: String, caption: String? = null, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            if (caption != null) Text(caption, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
-        }
-        trailing()
-    }
 }
 
 fun sourceCaption(s: SourceKind): String = when (s) {
@@ -139,34 +101,12 @@ fun sourceCaption(s: SourceKind): String = when (s) {
     SourceKind.BRIDGE -> "Read through the system connection"
 }
 
-/** A headline value. [caption] explains an unknown value. */
-@Composable
-fun Tile(value: String, label: String, modifier: Modifier = Modifier, caption: String? = null, badge: (@Composable () -> Unit)? = null) {
-    Column(
-        modifier.background(Q2IColors.surface, RoundedCornerShape(16.dp)).padding(18.dp).heightIn(min = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
-        caption?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim) }
-        badge?.let { Row(Modifier.padding(top = 6.dp)) { it() } }
-    }
-}
-
-@Composable
-private fun LoadingLine(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
-    }
-}
-
 /** Loading / unavailable / failed in one consistent place; [ready] only for Ready. */
 @Composable
 private fun <T> SectionBody(s: Section<T>, loading: String, reconnect: () -> Unit, retry: (() -> Unit)? = null, ready: @Composable (T, SourceKind) -> Unit) {
     when (s) {
-        Section.Loading -> LoadingLine(loading)
-        is Section.Unavailable -> Banner(Icons.Filled.Info, s.reason, Q2IColors.warning) { SecondaryButton("Reconnect", onClick = reconnect) }
+        Section.Loading -> LoadingState(loading)
+        is Section.Unavailable -> Banner(Icons.Filled.Info, s.reason, Q2IColors.caution) { SecondaryButton("Reconnect", onClick = reconnect) }
         is Section.Failed -> Banner(Icons.Filled.Warning, s.message, Q2IColors.danger) { retry?.let { SecondaryButton("Try again", onClick = it) } }
         is Section.Ready -> ready(s.value, s.source)
     }
@@ -191,11 +131,11 @@ private fun BatterySection(vm: HealthViewModel, state: HealthUiState) {
         SectionHeader("Battery", (state.battery as? Section.Ready)?.let { sourceCaption(it.source) })
         SectionBody(state.battery, "Reading the battery…", {}, retry = { vm.refresh(force = true) }) { b, _ ->
             val n = b.now
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 Tile(
                     "${n.levelPct} %", if (n.charging) "Charging" else if (n.plugged) "Plugged in" else "On battery",
                     Modifier.weight(1f),
-                    badge = if (n.levelPct <= 15 && !n.plugged) ({ Badge("Low", Q2IColors.danger) }) else null,
+                    badge = if (n.levelPct <= 15 && !n.plugged) ({ Badge("Low", Q2IColors.caution) }) else null,
                 )
                 val live = state.liveCurrentMa
                 Tile(
@@ -239,7 +179,7 @@ private fun BatterySection(vm: HealthViewModel, state: HealthUiState) {
             b.autoSleepMs?.let {
                 Text(
                     "Auto sleep: the headset sleeps ${durationText(it)} after you take it off.",
-                    style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim, modifier = Modifier.padding(top = 12.dp),
+                    style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim, modifier = Modifier.padding(top = Space.m),
                 )
             }
         }
@@ -252,9 +192,9 @@ private fun HistorySection(vm: HealthViewModel, state: HealthUiState) {
     Panel {
         Column {
             SectionHeader("Battery history", "Level over the last ${state.historyRange.title}. Shaded: plugged in.") {
-                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     HistoryRange.entries.forEach { r -> Choice(r.title, state.historyRange == r) { vm.setRange(r) } }
-                    Choice(if (table) "Show chart" else "Show as table", false) { table = !table }
+                    ActionChip(if (table) "Show chart" else "Show as table") { table = !table }
                 }
             }
             val now = Instant.now().epochSecond
@@ -280,42 +220,13 @@ private fun HistorySection(vm: HealthViewModel, state: HealthUiState) {
     }
 }
 
-/** A small selectable chip with focus/hover feedback. */
-@Composable
-fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
-    val src = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(12.dp)
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = if (selected) Q2IColors.background else Q2IColors.text,
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .background(if (selected) Q2IColors.info else Q2IColors.surfaceHigh, shape)
-            .focusFeedback(src, shape)
-            .selectable(selected, interactionSource = src, indication = null, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    )
-}
-
 private data class ThermalStatusView(val text: String, val color: Color, val icon: ImageVector)
 
 private fun thermalStatus(status: Int): ThermalStatusView = when {
     status < 0 -> ThermalStatusView("Unknown", Q2IColors.textDim, Icons.Filled.Info)
-    status <= 1 -> ThermalStatusView(if (status == 0) "Normal" else "Warm", Q2IColors.accent, Icons.Filled.CheckCircle)
-    status <= 3 -> ThermalStatusView("Slowing down to cool", Q2IColors.warning, Icons.Filled.Warning)
+    status <= 1 -> ThermalStatusView(if (status == 0) "Normal" else "Warm", Q2IColors.stateOn, Icons.Filled.CheckCircle)
+    status <= 3 -> ThermalStatusView("Slowing down to cool", Q2IColors.caution, Icons.Filled.Warning)
     else -> ThermalStatusView("Hot", Q2IColors.danger, Icons.Filled.Warning)
-}
-
-@Composable
-fun StatusBadge(text: String, color: Color, icon: ImageVector) {
-    Row(
-        Modifier.background(color.copy(alpha = 0.15f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = color)
-    }
 }
 
 @Composable
@@ -327,7 +238,7 @@ private fun ThermalSection(s: Section<ThermalSnapshot>, reconnect: () -> Unit) {
         SectionBody(s, "Reading temperatures…", reconnect) { t, _ ->
             fun temp(v: Double?) = v?.let { "${fmt1(it)} °C" } ?: "—"
             val none = t.readings.isEmpty()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 val cap = if (none) "Needs the system connection" else null
                 Tile(temp(t.max(SensorKind.CPU)), "Processor", Modifier.weight(1f), caption = cap)
                 Tile(temp(t.max(SensorKind.GPU)), "Graphics", Modifier.weight(1f), caption = cap)
@@ -345,14 +256,14 @@ private fun MemorySection(state: HealthUiState) {
         SectionHeader("Memory", (s as? Section.Ready)?.let { sourceCaption(it.source) }) {
             (s as? Section.Ready)?.value?.memory?.pressure?.let { p ->
                 when (p) {
-                    MemoryPressure.OK -> StatusBadge("Plenty free", Q2IColors.accent, Icons.Filled.CheckCircle)
-                    MemoryPressure.GETTING_LOW -> StatusBadge("Getting low", Q2IColors.warning, Icons.Filled.Warning)
+                    MemoryPressure.OK -> StatusBadge("Plenty free", Q2IColors.stateOn, Icons.Filled.CheckCircle)
+                    MemoryPressure.GETTING_LOW -> StatusBadge("Getting low", Q2IColors.caution, Icons.Filled.Warning)
                     MemoryPressure.LOW -> StatusBadge("Low", Q2IColors.danger, Icons.Filled.Warning)
                 }
             }
         }
         SectionBody(s, "Reading memory…", {}) { m, _ ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 Tile("${fmt1(m.memory.availableBytes / 1e9)} GB", "Free memory of ${fmt1(m.memory.totalBytes / 1e9)} GB", Modifier.weight(1f))
                 Tile(
                     m.meta?.active?.toString() ?: "—", "Meta apps running",
@@ -373,7 +284,7 @@ private fun BackgroundSection(vm: HealthViewModel, state: HealthUiState, reconne
                 "Working in the background",
                 state.backgroundHours?.let { "Since the last charge (${it.roundToInt()} h on battery), per day. Your own games are left out." },
             ) {
-                if (state.background is Section.Ready) Choice(if (table) "Show chart" else "Show as table", false) { table = !table }
+                if (state.background is Section.Ready) ActionChip(if (table) "Show chart" else "Show as table") { table = !table }
             }
             SectionBody(state.background, "Reading battery statistics…", reconnect, retry = { vm.refresh(force = true) }) { list, _ ->
                 // Under a minute a day is noise: summarized in one line instead of empty bars.
@@ -411,7 +322,7 @@ private fun BackgroundSection(vm: HealthViewModel, state: HealthUiState, reconne
                 if (quiet > 0) {
                     Text(
                         "$quiet more ${if (quiet == 1) "app" else "apps"} worked less than a minute a day.",
-                        style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim, modifier = Modifier.padding(top = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim, modifier = Modifier.padding(top = Space.s),
                     )
                 }
             }
@@ -426,7 +337,7 @@ private fun StorageSection(state: HealthUiState, reconnect: () -> Unit) {
         SectionBody(state.storage, "Measuring storage…", reconnect) { st, _ ->
             val d = st.disk
             Panel {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     Text(
                         "${formatBytes(st.freeBytes)} free of ${formatBytes(st.totalBytes)}",
                         style = MaterialTheme.typography.titleMedium,
@@ -446,7 +357,7 @@ private fun StorageSection(state: HealthUiState, reconnect: () -> Unit) {
                             ).filter { it.bytes > 0 },
                         )
                         if (st.topCaches.isNotEmpty()) {
-                            Text("Largest temporary files", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                            Text("Largest temporary files", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = Space.s))
                             st.topCaches.forEach { (name, bytes) ->
                                 Row(Modifier.fillMaxWidth()) {
                                     Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -455,7 +366,7 @@ private fun StorageSection(state: HealthUiState, reconnect: () -> Unit) {
                             }
                         }
                     } else {
-                        Banner(Icons.Filled.Info, "The breakdown by apps, data and temporary files needs the system connection.", Q2IColors.warning) {
+                        Banner(Icons.Filled.Info, "The breakdown by apps, data and temporary files needs the system connection.", Q2IColors.caution) {
                             SecondaryButton("Reconnect", onClick = reconnect)
                         }
                     }

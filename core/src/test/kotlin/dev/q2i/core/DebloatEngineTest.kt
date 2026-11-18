@@ -280,4 +280,53 @@ class DebloatEngineTest {
         shell.processes = listOf("com.oculus.vrshell", "com.oculus.explore:bg", "com.beatgames.beatsaber")
         assertEquals(2, Parsers.metaProcessCount(engine.processes()!!))
     }
+
+    // ---- Batched reads ----
+
+    private fun sleepingHeadset(n: Int): Pair<FakeShell, DebloatEngine> {
+        val names = (1..n).map { "com.oculus.app$it" }
+        val sh = FakeShell(names.associateWith { PackageState(true, Buckets.RESTRICTED, "ignore") })
+        val st = StateStore(TestSupport.tempDir())
+        st.writeApplied(Applied(sleeping = names))
+        return sh to DebloatEngine(sh, TestSupport.catalog, st, "TEST.BUILD.1", TestSupport.clock, TestSupport.userApps)
+    }
+
+    @Test fun driftCheckOfTenSleepingPackagesTakesThreeRoundTrips() = runBlocking {
+        val (sh, eng) = sleepingHeadset(10)
+        assertTrue(eng.checkDrift().isEmpty())
+        assertTrue(sh.roundTrips <= 3, "round trips: ${sh.roundTrips}")
+        // One package woken behind Q2I's back is still found.
+        sh.state["com.oculus.app7"] = PackageState(true, Buckets.ACTIVE, "default")
+        assertEquals(listOf("com.oculus.app7"), eng.checkDrift().map { it.pkg })
+    }
+
+    @Test fun snapshotOfManyPackagesIsBatched() = runBlocking {
+        val names = (1..23).map { "com.oculus.app$it" }
+        val sh = FakeShell(names.associateWith { PackageState(true, Buckets.RARE, if (it.endsWith("5")) "deny" else "default") })
+        val st = StateStore(TestSupport.tempDir())
+        val eng = DebloatEngine(sh, TestSupport.catalog, st, "TEST.BUILD.1", TestSupport.clock)
+        eng.ensureSnapshot(names.toSet() + "com.not.installed")
+        assertTrue(sh.roundTrips <= 3, "round trips: ${sh.roundTrips}")
+        val snap = st.readSnapshot()!!.packages
+        assertEquals(PackageState(true, Buckets.RARE, "deny"), snap.getValue("com.oculus.app15"))
+        assertEquals(PackageState(true, Buckets.RARE, "default"), snap.getValue("com.oculus.app1"))
+        // Unknown packages read as before: no bucket, default mode.
+        assertEquals(PackageState(true, null, "default"), snap.getValue("com.not.installed"))
+    }
+
+    @Test fun cutOffBatchIsAFailureNotDrift() = runBlocking {
+        val (sh, eng) = sleepingHeadset(3)
+        sh.failOn += "echo '@@Q2I@@END'"
+        val e = runCatching { eng.checkDrift() }.exceptionOrNull()
+        assertTrue(e is ShellFailure, "expected ShellFailure, got $e")
+    }
+
+    @Test fun sleepIsOneRoundTrip() = runBlocking {
+        engine.ensureSnapshot(setOf("com.oculus.store"))
+        val before = shell.roundTrips
+        val r = engine.apply(Plan(listOf(Change("com.oculus.store", "Store", ChangeKind.SLEEP, "test", Risk.LOW))), LogBy.user)
+        assertTrue(r.ok)
+        assertEquals(1, shell.roundTrips - before)
+        assertEquals(PackageState(true, Buckets.RESTRICTED, "ignore"), shell.state.getValue("com.oculus.store"))
+    }
 }

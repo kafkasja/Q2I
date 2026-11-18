@@ -1,15 +1,24 @@
 package dev.q2i.ui
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.q2i.bridge.BridgeState
 import dev.q2i.container
 import dev.q2i.core.ActionKind
 import dev.q2i.core.AppInfo
+import dev.q2i.core.AppState
 import dev.q2i.core.Applied
 import dev.q2i.core.ApplyResult
-import dev.q2i.core.AppState
+import dev.q2i.core.Catalog
 import dev.q2i.core.ChangeKind
 import dev.q2i.core.CustomProfile
 import dev.q2i.core.DriftItem
@@ -28,77 +37,291 @@ import dev.q2i.core.ProfileDef
 import dev.q2i.core.Profiles
 import dev.q2i.core.Resolution
 import dev.q2i.core.SuggestedAction
+import dev.q2i.data.AppIcons
+import dev.q2i.data.DeviceRepository.Companion.PERF
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicLong
 
-data class UiState(
-    val loading: Boolean = true,
-    val bridge: BridgeState = BridgeState.Connecting,
-    val usageAccess: Boolean = true,
-    val catalogFound: Boolean = true,
-    val osBuild: String = "",
+/** One day of the action log, newest entries first. */
+@Immutable
+data class LogDay(val day: LocalDate?, val entries: List<LogEntry>)
+
+/**
+ * Everything read from the device and the state files. Only a refresh replaces it (plus the
+ * in-memory profile edits, which are written to disk right after). The derived fields are
+ * computed once per refresh, off the main thread, so screens never compute them in composition.
+ */
+@Immutable
+data class DeviceData(
+    /** Sorted by label. */
     val apps: List<AppInfo> = emptyList(),
     val report: InsightReport? = null,
     val applied: Applied = Applied(),
+    /** Oldest first; the log file is capped at 2,000 entries. */
     val log: List<LogEntry> = emptyList(),
     val drift: List<DriftItem> = emptyList(),
-    val plan: Plan? = null,
-    /** Packages the user unticked in the plan preview. */
-    val planExcluded: Set<String> = emptySet(),
     /** The user's per-app choices (overrides.json). */
     val overrides: Map<String, Override> = emptyMap(),
     /** The user's own profiles (profiles.json). */
     val customProfiles: List<CustomProfile> = emptyList(),
     /** The profile last applied, built-in or custom. */
     val activeProfile: ProfileDef? = null,
-    val busy: String? = null,
-    val message: String? = null,
+    val usageAccess: Boolean = true,
+    /** When this was read: the "now" for relative times such as "Used 3 days ago". */
+    val loadedAt: Instant = Instant.EPOCH,
+    val byPkg: Map<String, AppInfo> = emptyMap(),
+    /** The choices the user may make per app ([Policy.allowedOverrides]). */
+    val allowed: Map<String, Set<Override>> = emptyMap(),
+    /** Apps with at most one allowed choice (shown with a lock). */
+    val lockedPkgs: Set<String> = emptySet(),
+    /** Newest day first. */
+    val logByDay: List<LogDay> = emptyList(),
+    /** The newest 8 entries, newest first. */
+    val recentLog: List<LogEntry> = emptyList(),
+) {
+    fun label(pkg: String): String = byPkg[pkg]?.label ?: pkg
+    fun override(pkg: String): Override = overrides[pkg] ?: Override.FOLLOW_PROFILE
+    fun isLocked(pkg: String): Boolean = pkg in lockedPkgs
+
+    companion object {
+        fun build(
+            apps: List<AppInfo>,
+            report: InsightReport?,
+            applied: Applied,
+            log: List<LogEntry>,
+            drift: List<DriftItem>,
+            overrides: Map<String, Override>,
+            customProfiles: List<CustomProfile>,
+            activeProfile: ProfileDef?,
+            usageAccess: Boolean,
+            now: Instant,
+            catalog: Catalog?,
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): DeviceData {
+            val allowed = apps.associate { it.pkg to Policy.allowedOverrides(it.pkg, catalog, it.isUserApp) }
+            val newestFirst = log.asReversed()
+            return DeviceData(
+                apps = apps, report = report, applied = applied, log = log, drift = drift, overrides = overrides,
+                customProfiles = customProfiles, activeProfile = activeProfile, usageAccess = usageAccess, loadedAt = now,
+                byPkg = apps.associateBy { it.pkg },
+                allowed = allowed,
+                lockedPkgs = allowed.filterValues { it.size <= 1 }.keys,
+                logByDay = newestFirst.groupBy { localDate(it, zone) }.map { (day, entries) -> LogDay(day, entries) },
+                recentLog = newestFirst.take(8),
+            )
+        }
+
+        private fun localDate(e: LogEntry, zone: ZoneId): LocalDate? =
+            runCatching { Instant.parse(e.t).atZone(zone).toLocalDate() }.getOrNull()
+    }
+}
+
+/** A snackbar message. Shown one at a time, oldest first, and removed by [id] once shown. */
+data class UserMessage(val id: Long, val text: String, val actionLabel: String? = null, val action: (() -> Unit)? = null)
+
+@Immutable
+data class UiState(
+    val loading: Boolean = true,
+    val bridge: BridgeState = BridgeState.Connecting,
+    val catalogFound: Boolean = true,
+    val osBuild: String = "",
     val autoReapply: Boolean = true,
     val autoReconnect: Boolean = true,
+    /** Device data: only a refresh writes it. */
+    val data: DeviceData = DeviceData(),
+    // UI-owned: only user actions write these.
+    val plan: Plan? = null,
+    /** Packages the user unticked in the plan preview. */
+    val planExcluded: Set<String> = emptySet(),
+    val busy: String? = null,
+    val messages: List<UserMessage> = emptyList(),
 ) {
     val canChange: Boolean get() = bridge is BridgeState.Connected && catalogFound && busy == null
-    fun label(pkg: String): String = apps.firstOrNull { it.pkg == pkg }?.label ?: pkg
-    fun override(pkg: String): Override = overrides[pkg] ?: Override.FOLLOW_PROFILE
+
+    // Shortcuts to [data], so screens can keep reading state.apps etc.
+    val apps: List<AppInfo> get() = data.apps
+    val report: InsightReport? get() = data.report
+    val applied: Applied get() = data.applied
+    val log: List<LogEntry> get() = data.log
+    val drift: List<DriftItem> get() = data.drift
+    val overrides: Map<String, Override> get() = data.overrides
+    val customProfiles: List<CustomProfile> get() = data.customProfiles
+    val activeProfile: ProfileDef? get() = data.activeProfile
+    val usageAccess: Boolean get() = data.usageAccess
+    fun label(pkg: String): String = data.label(pkg)
+    fun override(pkg: String): Override = data.override(pkg)
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val c = app.container
-    private val _state = MutableStateFlow(UiState(catalogFound = c.catalog != null, osBuild = c.osBuild))
+    private val _state = MutableStateFlow(
+        UiState(catalogFound = c.catalog != null, osBuild = c.osBuild, autoReapply = c.autoReapply, autoReconnect = c.autoReconnect),
+    )
     val state: StateFlow<UiState> = _state
+
+    // ---- Refresh bookkeeping (main thread only) ----
+    private val loadMutex = Mutex()
+    private var requestedGen = 0L
+    private var landedGen = 0L
+    private var pendingSlow = false
+    private var pendingDrift = false
+    /** Bumped by every in-memory profile edit, so a load that read profiles.json before the edit doesn't undo it. */
+    private var profilesVersion = 0L
+    private val profileWrites = Mutex()
+
+    // ---- Owned by the load (guarded by loadMutex) ----
+    private var lastDriftAt = 0L
+    private var lastDrift: List<DriftItem> = emptyList()
+
+    private val messageIds = AtomicLong(1)
+
+    /** Installs, updates and removals: labels and sizes must be read again. */
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            intent.data?.schemeSpecificPart?.let(AppIcons::forget)
+            c.device.invalidate()
+            refresh()
+        }
+    }
 
     init {
         viewModelScope.launch { c.bridge.state.collect { b -> _state.update { it.copy(bridge = b) } } }
+        ContextCompat.registerReceiver(
+            app,
+            packageReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         // Opening Q2I never switches wireless debugging on (except during first-run setup).
         reconnect(enableWireless = false)
     }
 
+    override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(packageReceiver) }
+        super.onCleared()
+    }
+
     /** [enableWireless]: an explicit Reconnect / Turn on press, which may switch wireless debugging on. */
-    fun reconnect(enableWireless: Boolean = true) = viewModelScope.launch {
+    fun reconnect(enableWireless: Boolean = true): Job = viewModelScope.launch {
         c.bridge.connect(enableWireless = enableWireless)
-        refresh()
+        reload(slow = false, drift = true)
     }
 
-    fun refresh() = viewModelScope.launch {
-        val s = withContext(Dispatchers.IO) { load() }
-        // load() copies a snapshot taken off the main thread; the bridge may have connected since.
-        _state.value = s.copy(bridge = c.bridge.state.value)
+    /**
+     * On resume. Fast: state files, enabled flags and processes. Usage, sizes and labels are
+     * re-read only when older than 5 minutes or after a package change; drift at most every 10 minutes.
+     */
+    fun refresh(): Job = viewModelScope.launch { reload(slow = false, drift = false) }
+
+    /** An explicit refresh: re-reads everything now. */
+    fun refreshAll(): Job = viewModelScope.launch { reload(slow = true, drift = true) }
+
+    /**
+     * Single-flight: loads never overlap, and requests made while a load runs are served by one
+     * more load afterwards. A load result never replaces a newer one, and it only replaces
+     * [UiState.data] (plus a re-planned preview): busy, messages and the plan stay as the user left them.
+     */
+    private suspend fun reload(slow: Boolean, drift: Boolean) {
+        val gen = ++requestedGen
+        if (slow) pendingSlow = true
+        if (drift) pendingDrift = true
+        loadMutex.withLock {
+            if (landedGen >= gen) return // a load that started after this request already landed
+            val upTo = requestedGen
+            val wantSlow = pendingSlow
+            val wantDrift = pendingDrift
+            pendingSlow = false
+            pendingDrift = false
+            val profilesAt = profilesVersion
+            val planBefore = _state.value.plan
+            try {
+                val (d, replanned) = withContext(Dispatchers.IO) {
+                    val d = load(wantSlow, wantDrift)
+                    d to planBefore?.let { replan(it, d) }
+                }
+                landedGen = upTo
+                _state.update { s ->
+                    val data = if (profilesVersion == profilesAt) d else d.withProfiles(s.data.customProfiles)
+                    s.copy(
+                        loading = false,
+                        data = data,
+                        plan = if (s.plan === planBefore) replanned else s.plan?.let { replan(it, data) },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                landedGen = upTo
+                Log.e(PERF, "Refresh failed", e)
+                _state.update { it.copy(loading = false) }
+                message("Could not read the headset's state: ${e.message ?: e::class.simpleName}")
+            }
+        }
     }
 
-    private suspend fun load(): UiState {
+    private suspend fun load(slow: Boolean, forceDrift: Boolean): DeviceData {
+        val t0 = SystemClock.elapsedRealtime()
         val applied = c.store.readApplied()
         val connected = c.bridge.isConnected
-        val drift = if (connected) runCatching { c.engine.checkDrift() }.getOrDefault(emptyList()) else emptyList()
-        val processes = if (connected) c.engine.processes() else null
+        val driftDue = forceDrift || t0 - lastDriftAt > DRIFT_MS || lastDriftAt == 0L
+        var bridgeMs = 0L
+        var appsMs = 0L
+        // The bridge reads (drift, processes) and the local reads (package manager, usage) don't
+        // depend on each other, so they run side by side.
+        val (bridgeRead, appsRead) = coroutineScope {
+            val b = async {
+                val drift = when {
+                    !connected -> emptyList()
+                    driftDue -> runCatching { c.engine.checkDrift() }
+                        .onFailure { if (it is CancellationException) throw it else Log.w(PERF, "Drift check failed", it) }
+                        .getOrNull()
+                        ?.also { lastDrift = it; lastDriftAt = SystemClock.elapsedRealtime() }
+                        ?: lastDrift
+                    else -> lastDrift
+                }
+                val processes = if (connected) c.engine.processes() else null
+                bridgeMs = SystemClock.elapsedRealtime() - t0
+                drift to processes
+            }
+            val a = async {
+                c.device.loadApps(c.catalog, applied, emptySet(), slow).also { appsMs = SystemClock.elapsedRealtime() - t0 }
+            }
+            b.await() to a.await()
+        }
+        val (drift, processes) = bridgeRead
         val running = processes.orEmpty().map(Parsers::processPackage).toSet()
-        val apps = c.device.loadApps(c.catalog, applied, running)
+        // checkDrift may have dropped kept-on packages from applied.json.
+        val appliedNow = if (connected && driftDue) c.store.readApplied() else applied
+        val apps = appsRead.map { a ->
+            val asleep = a.state == AppState.SLEEPING && a.pkg !in appliedNow.sleeping
+            if (a.pkg !in running && !asleep) a
+            else a.copy(runningNow = a.pkg in running, state = if (asleep) AppState.NORMAL else a.state)
+        }
+        val t1 = SystemClock.elapsedRealtime()
         val log = c.store.log.readAll()
         val overrides = c.store.readOverrides()
         val custom = c.store.readProfiles()
-        val profile = Profiles.resolve(applied.profile, custom)
+        val profile = Profiles.resolve(appliedNow.profile, custom)
         val wifiOff = c.bridge.state.value as? BridgeState.WirelessDebuggingOff
         val report = c.insights.evaluate(
             InsightInput(
@@ -109,12 +332,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 wirelessTurnedOffSinceQ2i = wifiOff?.sinceQ2iTurnedItOn == true,
             ),
         )
-        return _state.value.copy(
-            loading = false, usageAccess = c.device.hasUsageAccess(), apps = apps, report = report,
-            applied = applied, log = log, drift = drift, autoReapply = c.autoReapply, autoReconnect = c.autoReconnect,
-            overrides = overrides, customProfiles = custom, activeProfile = profile,
+        val data = DeviceData.build(
+            apps, report, appliedNow, log, drift, overrides, custom, profile, c.device.hasUsageAccess(), c.clock.instant(), c.catalog,
         )
+        Log.d(
+            PERF, "load: total ${SystemClock.elapsedRealtime() - t0} ms (bridge ${bridgeMs} ms with drift ${if (connected && driftDue) "run" else "skipped"}, " +
+                "apps ${appsMs} ms in parallel, files+insights ${SystemClock.elapsedRealtime() - t1} ms), " +
+                "${log.size} log entries, bridge ${if (connected) "on" else "off"}",
+        )
+        return data
     }
+
+    /** [plan] made again against [d]; null when its custom profile no longer exists. */
+    private fun replan(plan: Plan, d: DeviceData): Plan? {
+        val p = plan.profile ?: return plan
+        val def = if (p is CustomProfile) d.customProfiles.firstOrNull { it.id == p.id } ?: return null else p
+        return c.engine.planProfile(def, d.byPkg.keys, d.applied, d.overrides)
+    }
+
+    private fun DeviceData.withProfiles(custom: List<CustomProfile>): DeviceData =
+        copy(customProfiles = custom, activeProfile = Profiles.resolve(applied.profile, custom))
 
     // ---- Actions ----
 
@@ -133,22 +370,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggle(pkg: String, kind: ChangeKind) {
-        val userApp = _state.value.apps.firstOrNull { it.pkg == pkg }?.isUserApp == true
-        val plan = c.engine.planToggle(pkg, kind, userApp)
-        if (plan.isEmpty) {
-            message(plan.skipped.firstOrNull()?.reason ?: "Nothing to do")
-            return
+    /** [undoable]: the success message offers Undo (the reverse toggle). */
+    fun toggle(pkg: String, kind: ChangeKind, undoable: Boolean = true) {
+        val d = _state.value.data
+        val userApp = d.byPkg[pkg]?.isUserApp == true
+        run("Working…") {
+            val plan = c.engine.planToggle(pkg, kind, userApp)
+            if (plan.isEmpty) message(plan.skipped.firstOrNull()?.reason ?: "Nothing to do")
+            else report(
+                c.engine.apply(plan, LogBy.user), toggleText(kind, d.label(pkg)),
+                if (undoable) ({ toggle(pkg, kind.reverse(), undoable = false) }) else null,
+            )
         }
-        run("Working…") { report(c.engine.apply(plan, LogBy.user)) }
+    }
+
+    private fun ChangeKind.reverse() = when (this) {
+        ChangeKind.DISABLE -> ChangeKind.ENABLE
+        ChangeKind.ENABLE -> ChangeKind.DISABLE
+        ChangeKind.SLEEP -> ChangeKind.WAKE
+        ChangeKind.WAKE -> ChangeKind.SLEEP
+    }
+
+    private fun toggleText(kind: ChangeKind, name: String) = when (kind) {
+        ChangeKind.DISABLE -> "Turned off $name"
+        ChangeKind.ENABLE -> "Turned $name back on"
+        ChangeKind.SLEEP -> "Put $name to deep sleep"
+        ChangeKind.WAKE -> "Woke $name"
     }
 
     /** Undo for a log entry: wake what was slept, enable what was disabled. */
     fun undo(entry: LogEntry) {
         val pkg = entry.pkg ?: return
         when (entry.kind) {
-            LogKind.sleep -> toggle(pkg, ChangeKind.WAKE)
-            LogKind.disable -> toggle(pkg, ChangeKind.ENABLE)
+            LogKind.sleep -> toggle(pkg, ChangeKind.WAKE, undoable = false)
+            LogKind.disable -> toggle(pkg, ChangeKind.ENABLE, undoable = false)
             else -> Unit
         }
     }
@@ -170,42 +425,66 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         message(if (failed == 0) "Everything is back to how it was before Q2I" else "$failed packages could not be restored. See Activity.")
     }
 
-    fun reapply(pkg: String?) = run("Re-applying…") {
-        val items = _state.value.drift.filter { pkg == null || it.pkg == pkg }
-        report(c.engine.reapply(items, LogBy.user))
+    fun reapply(pkg: String?) {
+        val items = _state.value.data.drift.filter { pkg == null || it.pkg == pkg }
+        run("Re-applying…") { report(c.engine.reapply(items, LogBy.user)) }
     }
 
     // ---- Per-app choices ----
 
     /** Where [app] ends up and why, given the active profile and the user's choice. */
     fun resolution(app: AppInfo, state: UiState = _state.value): Resolution =
-        Policy.resolve(app.pkg, c.catalog, state.activeProfile, state.override(app.pkg), app.isUserApp)
+        Policy.resolve(app.pkg, c.catalog, state.data.activeProfile, state.data.override(app.pkg), app.isUserApp)
 
-    fun allowedOverrides(app: AppInfo): Set<Override> = Policy.allowedOverrides(app.pkg, c.catalog, app.isUserApp)
+    /** Precomputed per refresh; prefer [DeviceData.allowed] / [DeviceData.lockedPkgs] in lists. */
+    fun allowedOverrides(app: AppInfo): Set<Override> =
+        _state.value.data.allowed[app.pkg] ?: Policy.allowedOverrides(app.pkg, c.catalog, app.isUserApp)
 
     /** Saves the user's choice for one app and brings the app to that state right away. */
-    fun setOverride(pkg: String, o: Override) {
-        val app = _state.value.apps.firstOrNull { it.pkg == pkg }
+    fun setOverride(pkg: String, o: Override, undoable: Boolean = true) {
+        val d = _state.value.data
+        val app = d.byPkg[pkg]
         val userApp = app?.isUserApp == true
+        val previous = d.override(pkg)
+        val undo: (() -> Unit)? = if (undoable && previous != o) ({ setOverride(pkg, previous, undoable = false) }) else null
         run("Working…") {
             c.engine.setOverride(pkg, o, userApp)?.let { message(it); return@run }
-            val s = _state.value
             val plan = c.engine.planPackage(
-                pkg, s.activeProfile, o,
+                pkg, d.activeProfile, o,
                 disabled = app?.state == AppState.DISABLED,
-                sleeping = app?.state == AppState.SLEEPING || pkg in s.applied.sleeping,
+                sleeping = app?.state == AppState.SLEEPING || pkg in d.applied.sleeping,
                 userApp = userApp,
             )
-            if (plan.isEmpty) message(if (o == Override.FOLLOW_PROFILE) "${s.label(pkg)} follows the profile again" else "Saved: ${o.title}")
-            else report(c.engine.apply(plan, LogBy.user))
+            val text = overrideText(o, d.label(pkg))
+            if (plan.isEmpty) message(text, undo?.let { "Undo" }, undo)
+            else report(c.engine.apply(plan, LogBy.user), text, undo)
         }
+    }
+
+    private fun overrideText(o: Override, name: String) = when (o) {
+        Override.FOLLOW_PROFILE -> "$name follows the profile again"
+        Override.KEEP_ON -> "$name stays on"
+        Override.SLEEP -> "Put $name to deep sleep"
+        Override.OFF -> "Turned off $name"
+    }
+
+    /** Undo for a profile apply: each changed package back to its original state, and the previous profile name. */
+    private fun restorePackages(pkgs: List<String>, profile: String?) = run("Undoing…") {
+        val results = pkgs.map { c.engine.restoreOne(it) }
+        c.store.updateApplied { it.copy(profile = profile) }
+        val failed = results.count { !it.ok }
+        message(
+            if (failed == 0) "Restored ${pkgs.size} ${if (pkgs.size == 1) "app" else "apps"}"
+            else "$failed of ${pkgs.size} apps could not be restored. See Activity.",
+        )
     }
 
     // ---- Profiles ----
 
     fun previewProfile(profile: ProfileDef) {
-        val installed = _state.value.apps.map { it.pkg }.toSet()
-        _state.update { it.copy(plan = c.engine.planProfile(profile, installed), planExcluded = emptySet()) }
+        val d = _state.value.data
+        val plan = c.engine.planProfile(profile, d.byPkg.keys, d.applied, d.overrides)
+        _state.update { it.copy(plan = plan, planExcluded = emptySet()) }
     }
 
     /** Ticks or unticks every change to [pkg] in the plan preview. */
@@ -222,49 +501,69 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun applyPlan() {
         val s = _state.value
         val plan = s.plan?.excluding(s.planExcluded) ?: return
-        if (plan.isEmpty) return
-        _state.update { it.copy(plan = null, planExcluded = emptySet()) }
-        run("Applying ${plan.profile?.title ?: "changes"}…") { report(c.engine.apply(plan, LogBy.profile)) }
+        if (plan.isEmpty || s.busy != null) return
+        val title = plan.profile?.title ?: "changes"
+        val previousProfile = s.data.applied.profile
+        val applied = run("Applying $title…") {
+            val r = c.engine.apply(plan, LogBy.profile)
+            val changed = r.steps.filter { it.ok }.map { it.change.pkg }.distinct()
+            report(
+                r, "Applied $title: ${r.steps.size} ${if (r.steps.size == 1) "change" else "changes"}",
+                if (changed.isNotEmpty()) ({ restorePackages(changed, previousProfile) }) else null,
+            )
+        }
+        if (applied) {
+            _state.update { it.copy(plan = null, planExcluded = emptySet()) }
+        }
     }
 
     /** Creates a custom profile from [base] and returns its id. */
     fun createCustomProfile(name: String, base: Profile): String {
-        val existing = c.store.readProfiles()
+        val existing = _state.value.data.customProfiles
         val p = CustomProfile(Profiles.newId(existing), name.trim().ifBlank { "My ${base.title.lowercase()} profile" }, base.id)
-        c.store.updateProfiles { it + p }
-        reloadProfiles()
+        editProfiles { it + p }
         return p.id
     }
 
     fun renameCustomProfile(id: String, name: String) {
         if (name.isBlank()) return
-        c.store.updateProfiles { ps -> ps.map { if (it.id == id) it.copy(name = name.trim()) else it } }
-        reloadProfiles()
+        editProfiles { ps -> ps.map { if (it.id == id) it.copy(name = name.trim()) else it } }
     }
 
     fun deleteCustomProfile(id: String) {
-        c.store.updateProfiles { ps -> ps.filterNot { it.id == id } }
-        if (_state.value.plan?.profile?.id == id) dismissPlan()
-        reloadProfiles()
+        editProfiles { ps -> ps.filterNot { it.id == id } }
     }
 
     /** Sets what a custom profile does to one app; null goes back to what the base profile does. */
-    fun setCustomAction(id: String, pkg: String, action: ProfileAction?) {
-        c.store.updateProfiles { ps ->
-            ps.map { p ->
-                if (p.id != id) p
-                else p.copy(actions = if (action == null) p.actions - pkg else p.actions + (pkg to action))
-            }
+    fun setCustomAction(id: String, pkg: String, action: ProfileAction?) = editProfiles { ps ->
+        ps.map { p ->
+            if (p.id != id) p
+            else p.copy(actions = if (action == null) p.actions - pkg else p.actions + (pkg to action))
         }
-        reloadProfiles()
     }
 
-    private fun reloadProfiles() {
-        val custom = c.store.readProfiles()
+    /**
+     * Applies [change] to the profiles in memory now (the preview is re-planned, or dropped when its
+     * profile was deleted), then writes profiles.json on IO. Writes run in call order.
+     */
+    private fun editProfiles(change: (List<CustomProfile>) -> List<CustomProfile>) {
+        profilesVersion++
         _state.update { s ->
-            val plan = s.plan?.profile?.id?.let { id -> custom.firstOrNull { it.id == id } }
-                ?.let { c.engine.planProfile(it, s.apps.map { a -> a.pkg }.toSet()) } ?: s.plan
-            s.copy(customProfiles = custom, activeProfile = Profiles.resolve(s.applied.profile, custom), plan = plan)
+            val data = s.data.withProfiles(change(s.data.customProfiles))
+            val plan = s.plan?.let { replan(it, data) }
+            s.copy(data = data, plan = plan, planExcluded = if (plan == null) emptySet() else s.planExcluded)
+        }
+        viewModelScope.launch {
+            profileWrites.withLock {
+                try {
+                    withContext(Dispatchers.IO) { c.store.updateProfiles(change) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    message("Could not save your profile: ${e.message ?: e::class.simpleName}")
+                    refresh()
+                }
+            }
         }
     }
 
@@ -278,33 +577,60 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(autoReconnect = on) }
     }
 
-    fun clearMessage() = _state.update { it.copy(message = null) }
+    // ---- Messages ----
 
-    fun message(text: String) = _state.update { it.copy(message = text) }
-
-    private fun report(r: ApplyResult) {
-        val failed = r.steps.filter { !it.ok }
-        message(
-            when {
-                r.error != null -> r.error!!
-                failed.isEmpty() -> if (r.steps.size == 1) "Done" else "Done: ${r.steps.size} changes applied"
-                else -> "${failed.size} of ${r.steps.size} changes failed: ${failed.first().message}"
-            },
-        )
+    /** Queues a snackbar message. Safe from any thread. */
+    fun message(text: String, actionLabel: String? = null, action: (() -> Unit)? = null) {
+        val m = UserMessage(messageIds.getAndIncrement(), text, actionLabel, action)
+        _state.update { it.copy(messages = it.messages + m) }
     }
 
-    private fun run(busy: String, block: suspend () -> Unit) {
-        if (_state.value.busy != null) return
-        _state.update { it.copy(busy = busy) }
+    /** The snackbar for [id] was shown and dismissed. */
+    fun messageShown(id: Long) = _state.update { s -> s.copy(messages = s.messages.filterNot { it.id == id }) }
+
+    /** [okText] replaces "Done"; [undo] is offered whenever at least one step worked. */
+    private fun report(r: ApplyResult, okText: String? = null, undo: (() -> Unit)? = null) {
+        val failed = r.steps.filter { !it.ok }
+        val someWorked = r.steps.any { it.ok }
+        val text = r.error ?: when {
+            failed.isEmpty() -> okText ?: if (r.steps.size == 1) "Done" else "Done: ${r.steps.size} changes applied"
+            else -> "${failed.size} of ${r.steps.size} changes failed: ${failed.first().message}. See Activity."
+        }
+        val action = undo?.takeIf { someWorked }
+        message(text, action?.let { "Undo" }, action)
+    }
+
+    /**
+     * Runs [block] on IO unless another action is running. Busy is claimed atomically, so a
+     * second tap is ignored; it is cleared only after the refresh that follows has landed, so the
+     * screen never shows pre-action data with the buttons enabled. Returns false when busy.
+     */
+    private fun run(busy: String, block: suspend () -> Unit): Boolean {
+        while (true) {
+            val cur = _state.value
+            if (cur.busy != null) return false
+            if (_state.compareAndSet(cur, cur.copy(busy = busy))) break
+        }
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { block() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                message("Something went wrong: ${e.message}")
+                message("Something went wrong: ${e.message ?: e::class.simpleName}")
             } finally {
-                val s = withContext(Dispatchers.IO) { load() }
-                _state.value = s.copy(busy = null, message = _state.value.message)
+                try {
+                    reload(slow = false, drift = true)
+                } finally {
+                    _state.update { it.copy(busy = null) }
+                }
             }
         }
+        return true
+    }
+
+    private companion object {
+        /** On resume, the drift check runs at most this often (it always runs after an action). */
+        const val DRIFT_MS = 10 * 60_000L
     }
 }

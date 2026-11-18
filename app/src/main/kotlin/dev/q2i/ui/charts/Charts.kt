@@ -37,10 +37,10 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.q2i.core.BatterySample
 import dev.q2i.core.formatBytes
 import dev.q2i.ui.Q2IColors
+import dev.q2i.ui.Q2IType
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -51,9 +51,9 @@ data class BarRow(val id: String, val label: String, val value: Double, val deta
 
 data class BarPart(val label: String, val bytes: Long, val color: Color)
 
-private val axisStyle = TextStyle(fontSize = 15.sp, color = Q2IColors.textDim)
-private val tipStyle = TextStyle(fontSize = 16.sp, color = Q2IColors.text, lineHeight = 22.sp)
-private val labelStyle = TextStyle(fontSize = 16.sp, color = Q2IColors.text, fontWeight = FontWeight.SemiBold)
+private val axisStyle = Q2IType.chartAxis.copy(color = Q2IColors.textDim)
+private val tipStyle = Q2IType.chartTip.copy(color = Q2IColors.text)
+private val labelStyle = Q2IType.chartLabel.copy(color = Q2IColors.text)
 
 /** Tracks the pointer (controller rays send hover as Move events) inside a chart. */
 private fun Modifier.hover(key: Any? = Unit, onMove: (Offset?) -> Unit) = pointerInput(key) {
@@ -75,7 +75,7 @@ private fun DrawScope.tooltip(tm: TextMeasurer, text: String, anchor: Offset) {
     val h = layout.size.height + pad * 2
     val x = (anchor.x + 12.dp.toPx()).let { if (it + w > size.width) anchor.x - 12.dp.toPx() - w else it }.coerceAtLeast(0f)
     val y = (anchor.y - h / 2).coerceIn(0f, (size.height - h).coerceAtLeast(0f))
-    drawRoundRect(Q2IColors.background, Offset(x, y), Size(w, h), CornerRadius(8.dp.toPx()))
+    drawRoundRect(Q2IColors.bg, Offset(x, y), Size(w, h), CornerRadius(8.dp.toPx()))
     drawRoundRect(Q2IColors.textDim.copy(alpha = 0.4f), Offset(x, y), Size(w, h), CornerRadius(8.dp.toPx()), style = Stroke(1.dp.toPx()))
     drawText(layout, topLeft = Offset(x + pad, y + pad))
 }

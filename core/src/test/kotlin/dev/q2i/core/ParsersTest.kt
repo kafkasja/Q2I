@@ -39,4 +39,34 @@ class ParsersTest {
         assertFailsWith<IllegalArgumentException> { Commands.disable("com.x; reboot") }
         assertFailsWith<IllegalStateException> { Commands.setBucket("com.x.y", Buckets.EXEMPT) }
     }
+
+    @Test fun allBuckets() {
+        // As printed by `am get-standby-bucket` on the Quest 2 (Android 14).
+        val out = "com.magnopus.ElixirStore: 45\r\ncom.android.cts.priv.ctsshim: 10\ncom.oculus.assetdelivery: 5\n\nnot a line\n"
+        assertEquals(
+            mapOf("com.magnopus.ElixirStore" to 45, "com.android.cts.priv.ctsshim" to 10, "com.oculus.assetdelivery" to 5),
+            Parsers.allBuckets(out),
+        )
+        assertEquals(emptyMap(), Parsers.allBuckets(""))
+    }
+
+    @Test fun runAnyInBackgroundAll() {
+        val cmd = Commands.getRunAnyInBackgroundAll(listOf("com.a.b", "com.c.d", "com.e.f"))
+        assertEquals(
+            "echo '@@Q2I@@com.a.b'; cmd appops get com.a.b RUN_ANY_IN_BACKGROUND; echo '@@Q2I@@com.c.d'; " +
+                "cmd appops get com.c.d RUN_ANY_IN_BACKGROUND; echo '@@Q2I@@com.e.f'; cmd appops get com.e.f RUN_ANY_IN_BACKGROUND; " +
+                "echo '@@Q2I@@END'",
+            cmd,
+        )
+        assertFailsWith<IllegalArgumentException> { Commands.getRunAnyInBackgroundAll(listOf("com.a.b; reboot")) }
+        val out = "@@Q2I@@com.a.b\nRUN_ANY_IN_BACKGROUND: ignore; time=+3m ago\n" +
+            "@@Q2I@@com.c.d\nNo operations.\nDefault mode: allow\n" +
+            "@@Q2I@@com.e.f\nException occurred while executing 'get':\njava.lang.IllegalArgumentException: Unknown package: com.e.f\n" +
+            "@@Q2I@@END\n"
+        assertEquals(mapOf("com.a.b" to "ignore", "com.c.d" to "default", "com.e.f" to "default"), Parsers.runAnyInBackgroundAll(out))
+        // Cut off before the end marker: nothing is trusted.
+        assertNull(Parsers.runAnyInBackgroundAll("@@Q2I@@com.a.b\nRUN_ANY_IN_BACKGROUND: ignore\n"))
+        // An injected mode still reads as default.
+        assertEquals(mapOf("com.a.b" to "default"), Parsers.runAnyInBackgroundAll("@@Q2I@@com.a.b\nRUN_ANY_IN_BACKGROUND: evil\n@@Q2I@@END"))
+    }
 }

@@ -14,14 +14,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.q2i.core.PerfProfile
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 
 /** Performance settings for all games or one game. Every value is validated again in core before it is set. */
 @Composable
@@ -34,14 +34,11 @@ fun PerfDialog(ui: PerfUi, vm: HealthViewModel, busy: String?) {
     AlertDialog(
         onDismissRequest = vm::dismissPerf,
         modifier = Modifier.width(900.dp),
-        title = { Text("Game settings") },
+        title = { Text("Game settings", style = MaterialTheme.typography.titleLarge) },
         text = {
-            LazyColumn(Modifier.heightIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(Modifier.heightIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(Space.l)) {
                 item {
-                    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Choice("All games", tab == 0) { tab = 0 }
-                        Choice("One game", tab == 1) { tab = 1 }
-                    }
+                    Segmented(listOf("All games", "One game"), tab) { tab = it }
                 }
                 if (tab == 1) {
                     item {
@@ -49,7 +46,7 @@ fun PerfDialog(ui: PerfUi, vm: HealthViewModel, busy: String?) {
                             Text("No games or apps you installed yourself were found.", style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
                         } else {
                             Text("Game", style = MaterialTheme.typography.titleMedium)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                                 items(ui.choices, key = { it.pkg }) { g -> Choice(g.label, game == g.pkg) { game = g.pkg } }
                             }
                         }
@@ -70,36 +67,36 @@ fun PerfDialog(ui: PerfUi, vm: HealthViewModel, busy: String?) {
                     item {
                         Text(
                             ui.results.filterNot { it.ok }.joinToString("\n") { "${HealthViewModel.propName(it.prop)} couldn't be set" },
-                            style = MaterialTheme.typography.bodyMedium, color = Q2IColors.danger,
+                            style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution,
                         )
                     }
                 }
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 if (tab == 0) {
                     SecondaryButton("Back to default", enabled = idle) { vm.clearPerf() }
-                    PrimaryButton("Apply", enabled = idle) { vm.applyPerf(global) }
+                    PrimaryButton("Apply to all games", enabled = idle) { vm.applyPerf(global) }
                 } else {
                     val g = game
-                    SecondaryButton("Save", enabled = idle && g != null) { g?.let { vm.saveGameProfile(it, gameProfile.takeIf { p -> p != PerfProfile() }) } }
+                    SecondaryButton("Save for this game", enabled = idle && g != null) { g?.let { vm.saveGameProfile(it, gameProfile.takeIf { p -> p != PerfProfile() }) } }
                     PrimaryButton("Play", enabled = idle && g != null) {
                         g?.let { vm.playGame(it, gameProfile.takeIf { p -> p != PerfProfile() }) }
                     }
                 }
             }
         },
-        dismissButton = { SecondaryButton("Close") { vm.dismissPerf() } },
-        containerColor = Q2IColors.surface,
+        dismissButton = { QuietButton("Close") { vm.dismissPerf() } },
+        containerColor = Q2IColors.surfaceRaised,
     )
 }
 
 @Composable
 private fun <T> OptionRow(title: String, options: List<Pair<String, T?>>, value: T?, set: (T?) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
             options.forEach { (label, v) -> Choice(label, value == v) { set(v) } }
         }
     }
@@ -109,7 +106,7 @@ private fun <T> OptionRow(title: String, options: List<Pair<String, T?>>, value:
 private fun PerfControls(p: PerfProfile, set: (PerfProfile) -> Unit) {
     var advanced by remember { mutableStateOf(p.cpuLevel != null || p.gpuLevel != null) }
     val levels = listOf<Pair<String, Int?>>("Default" to null) + (0..4).map { "$it" to it }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.l)) {
         OptionRow("Refresh rate", listOf<Pair<String, Int?>>("Default" to null) + listOf(72, 80, 90, 120).map { "$it Hz" to it }, p.refreshRate) {
             set(p.copy(refreshRate = it))
         }
@@ -119,11 +116,11 @@ private fun PerfControls(p: PerfProfile, set: (PerfProfile) -> Unit) {
             p.textureScale,
         ) { set(p.copy(textureScale = it)) }
         OptionRow("Foveation (sharper centre, softer edges)", levels, p.foveationLevel) { set(p.copy(foveationLevel = it)) }
-        Choice(if (advanced) "Hide advanced" else "Advanced", false) { advanced = !advanced }
+        ActionChip(if (advanced) "Hide advanced" else "Advanced") { advanced = !advanced }
         if (advanced) {
             Text(
                 "Higher levels make the headset warmer and can slow it down when it gets too hot.",
-                style = MaterialTheme.typography.bodyMedium, color = Q2IColors.warning,
+                style = MaterialTheme.typography.bodyMedium, color = Q2IColors.caution,
             )
             OptionRow("CPU level", levels, p.cpuLevel) { set(p.copy(cpuLevel = it)) }
             OptionRow("GPU level", levels, p.gpuLevel) { set(p.copy(gpuLevel = it)) }

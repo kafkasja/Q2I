@@ -130,7 +130,7 @@ class OptimizationEngineTest {
     @Test fun sleepBackgroundGoesThroughDebloatEngine() = runBlocking {
         val r = engine.sleepBackground(listOf("com.oculus.explore"), emptySet(), Baseline())
         assertTrue(r.ok, r.message)
-        assertTrue("am set-standby-bucket com.oculus.explore restricted" in shell.commands)
+        assertTrue("am set-standby-bucket com.oculus.explore restricted" in fake.commands)
         assertEquals(listOf("com.oculus.explore"), health.readOptimizations().current(OptId.SLEEP_BACKGROUND)?.packages)
         assertEquals(listOf("com.oculus.explore"), store.readApplied().sleeping)
         assertEquals(OptStatus.APPLIED, cards().of(OptId.SLEEP_BACKGROUND).status.let { if (it == OptStatus.MEASURING) OptStatus.APPLIED else it })

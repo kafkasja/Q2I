@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.StrictMode
 import android.util.Log
 import dev.q2i.bridge.AdbKeys
 import dev.q2i.bridge.Bridge
@@ -37,9 +38,17 @@ class Q2IApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            // Debug builds log disk access on the main thread (tag StrictMode).
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build())
+        }
+        val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // Builds the container (catalog parse, state migration) off the main thread while the
+        // activity starts; the first main-thread access then finds it ready or waits less.
+        io.launch { container }
         // Battery history: periodic job, a sample now, and level/plug changes while the process lives.
         BatterySampler.schedule(this)
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { BatterySampler.record(this@Q2IApp, SampleReason.APP_START) }
+        io.launch { BatterySampler.record(this@Q2IApp, SampleReason.APP_START) }
         ContextCompat.registerReceiver(
             this, BatterySampler.LiveReceiver(), IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_EXPORTED,
         )

@@ -28,6 +28,26 @@ object Commands {
     fun getBucket(pkg: String) = "am get-standby-bucket ${requireValid(pkg)}"
     fun setBucket(pkg: String, bucket: Int) = "am set-standby-bucket ${requireValid(pkg)} ${Buckets.name(bucket)}"
     fun getRunAnyInBackground(pkg: String) = "cmd appops get ${requireValid(pkg)} RUN_ANY_IN_BACKGROUND"
+
+    /** `am get-standby-bucket` without a package lists every package as `pkg: bucket`. */
+    const val GET_ALL_BUCKETS = "am get-standby-bucket"
+
+    /** Starts a section of batched output (see [getRunAnyInBackgroundAll]). Never a valid package name. */
+    const val SECTION = "@@Q2I@@"
+    const val SECTION_END = "${SECTION}END"
+
+    /**
+     * One shell line that prints each package's RUN_ANY_IN_BACKGROUND mode after a `@@Q2I@@<pkg>`
+     * header, then `@@Q2I@@END`. One round trip instead of one per package; the per-package output
+     * is exactly what [getRunAnyInBackground] prints, so the same parser applies.
+     */
+    fun getRunAnyInBackgroundAll(pkgs: List<String>): String =
+        pkgs.joinToString("; ", postfix = "; echo '$SECTION_END'") {
+            "echo '$SECTION${requireValid(it)}'; ${getRunAnyInBackground(it)}"
+        }
+
+    /** Runs [cmds] as one shell line, stopping at the first failure. */
+    fun allOf(cmds: List<String>): String = cmds.joinToString(" && ")
     fun setRunAnyInBackground(pkg: String, mode: String): String {
         require(isValidMode(mode)) { "Invalid background mode: $mode" }
         return "cmd appops set ${requireValid(pkg)} RUN_ANY_IN_BACKGROUND $mode"

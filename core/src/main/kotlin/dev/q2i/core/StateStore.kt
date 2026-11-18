@@ -1,6 +1,7 @@
 package dev.q2i.core
 
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * snapshot.json, applied.json, overrides.json, profiles.json and log.jsonl in one directory.
@@ -16,7 +17,7 @@ class StateStore(val dir: File, private val mirrorDir: File? = null) {
     private val appliedFile = File(dir, APPLIED)
     private val overridesFile = File(dir, OVERRIDES)
     private val profilesFile = File(dir, PROFILES)
-    val log = ActionLog(File(dir, LOG), mirrorDir?.let { File(it, LOG) }) { lastMirrorError = it }
+    val log = ActionLog(File(dir, LOG), mirrorDir?.let { File(it, LOG) }, onMirrorError = { lastMirrorError = it })
 
     /** Why the last copy to the PC-readable mirror failed, or null. The private copy is always written. */
     @Volatile
@@ -121,26 +122,119 @@ class StateStore(val dir: File, private val mirrorDir: File? = null) {
     }
 }
 
-/** Append-only JSONL action log. Each line is also appended to [mirror] when there is one. */
-class ActionLog(val file: File, private val mirror: File? = null, private val onMirrorError: (String?) -> Unit = {}) {
+/**
+ * JSONL action log. Each line is also appended to [mirror] when there is one.
+ *
+ * The log is capped: once it holds more than [maxLines] lines or [maxBytes] bytes, the newest
+ * [keepLines] entries stay in [file] and the older ones move to `log.1.jsonl` (one generation,
+ * replaced on the next rotation). Unparseable lines are dropped during rotation.
+ */
+class ActionLog(
+    val file: File,
+    private val mirror: File? = null,
+    private val onMirrorError: (String?) -> Unit = {},
+    private val maxLines: Int = MAX_LINES,
+    private val keepLines: Int = KEEP_LINES,
+    private val maxBytes: Long = MAX_BYTES,
+) {
+    /** The previous generation, written by rotation. */
+    val previousFile = File(file.parentFile, file.name.removeSuffix(".jsonl") + ".1.jsonl")
+
+    /** Lines in [file], counted once and then kept up to date; -1 until first needed. */
+    private var lineCount = -1
+
     @Synchronized
     fun append(entry: LogEntry) {
         val line = Json.encodeToString(LogEntry.serializer(), entry) + "\n"
         file.parentFile?.mkdirs()
         file.appendText(line)
-        val m = mirror ?: return
-        runCatching {
+        mirrorAction { m ->
             m.parentFile?.mkdirs()
             m.appendText(line)
-        }.exceptionOrNull()?.let { onMirrorError("Could not copy the log for PC scripts: ${it.message}") }
+        }
+        if (lineCount < 0) lineCount = countLines() else lineCount++
+        if (lineCount > maxLines || file.length() > maxBytes) rotate()
     }
 
     /** All entries, oldest first. Lines that fail to parse are skipped. */
     @Synchronized
     fun readAll(): List<LogEntry> {
         if (!file.isFile) return emptyList()
-        return file.readLines().filter { it.isNotBlank() }.mapNotNull {
-            runCatching { Json.decodeFromString(LogEntry.serializer(), it) }.getOrNull()
+        return file.readLines().mapNotNull(::parse)
+    }
+
+    /** The newest [n] entries, oldest first, read from the end of the file. */
+    @Synchronized
+    fun readRecent(n: Int): List<LogEntry> {
+        if (n <= 0 || !file.isFile) return emptyList()
+        val out = ArrayDeque<LogEntry>()
+        RandomAccessFile(file, "r").use { raf ->
+            var pos = raf.length()
+            var carry = ByteArray(0)
+            val chunk = 8192
+            while (pos > 0 && out.size < n) {
+                val size = minOf(chunk.toLong(), pos).toInt()
+                pos -= size
+                val buf = ByteArray(size)
+                raf.seek(pos)
+                raf.readFully(buf)
+                val data = buf + carry
+                // Every complete line after the first newline in this window; the part before it may be cut.
+                var end = data.size
+                var i = data.size - 1
+                while (i >= 0 && out.size < n) {
+                    if (data[i] == '\n'.code.toByte()) {
+                        parse(String(data, i + 1, end - i - 1, Charsets.UTF_8))?.let { out.addFirst(it) }
+                        end = i
+                    }
+                    i--
+                }
+                carry = data.copyOfRange(0, end)
+            }
+            if (pos == 0L && out.size < n && carry.isNotEmpty()) parse(String(carry, Charsets.UTF_8))?.let { out.addFirst(it) }
         }
+        return out.toList()
+    }
+
+    private fun parse(line: String): LogEntry? =
+        if (line.isBlank()) null else runCatching { Json.decodeFromString(LogEntry.serializer(), line) }.getOrNull()
+
+    private fun countLines(): Int = if (!file.isFile) 0 else file.useLines { it.count { l -> l.isNotBlank() } }
+
+    private fun rotate() {
+        val entries = file.readLines().filter { parse(it) != null }
+        val keep = entries.takeLast(keepLines)
+        val old = entries.dropLast(keep.size)
+        val keepText = keep.joinToString("") { it + "\n" }
+        val oldText = old.joinToString("") { it + "\n" }
+        replace(previousFile, oldText)
+        replace(file, keepText)
+        lineCount = keep.size
+        mirrorAction { m ->
+            replace(File(m.parentFile, previousFile.name), oldText)
+            replace(m, keepText)
+        }
+    }
+
+    private fun mirrorAction(block: (File) -> Unit) {
+        val m = mirror ?: return
+        runCatching { block(m) }.exceptionOrNull()?.let { onMirrorError("Could not copy the log for PC scripts: ${it.message}") }
+    }
+
+    /** Writes through a temp file so a crash never leaves half a log behind. */
+    private fun replace(target: File, text: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            check(tmp.renameTo(target)) { "Could not write $target" }
+        }
+    }
+
+    companion object {
+        const val MAX_LINES = 2_000
+        const val KEEP_LINES = 1_500
+        const val MAX_BYTES = 1L shl 20
     }
 }

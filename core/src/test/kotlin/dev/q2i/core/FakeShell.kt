@@ -3,11 +3,34 @@ package dev.q2i.core
 /** A tiny model of the headset's package manager, standby buckets and app ops. */
 class FakeShell(states: Map<String, PackageState> = emptyMap()) : Shell {
     val state = states.toMutableMap()
+    /** Every single command, with batched lines split into their parts. */
     val commands = mutableListOf<String>()
+    /** Shell round trips (calls to [run]), each possibly a batched line. */
+    var roundTrips = 0
     var processes = listOf<String>()
     val failOn = mutableSetOf<String>()
 
     override suspend fun run(cmd: String): ShellResult {
+        roundTrips++
+        // `a && b` stops at the first failure; `a; b` runs everything and reports the last exit code.
+        if (" && " in cmd) {
+            val out = StringBuilder()
+            var last = ShellResult(0, "")
+            for (part in cmd.split(" && ")) {
+                last = one(part)
+                out.append(last.stdout)
+                if (last.exitCode != 0) break
+            }
+            return ShellResult(last.exitCode, out.toString(), last.stderr)
+        }
+        if ("; " in cmd) {
+            val parts = cmd.split("; ").map(::one)
+            return ShellResult(parts.last().exitCode, parts.joinToString("") { it.stdout + it.stderr })
+        }
+        return one(cmd)
+    }
+
+    private fun one(cmd: String): ShellResult {
         commands += cmd
         if (failOn.any { cmd.startsWith(it) }) return ShellResult(1, "", "Error: failed")
         val a = cmd.split(" ")
@@ -18,6 +41,9 @@ class FakeShell(states: Map<String, PackageState> = emptyMap()) : Shell {
             cmd == Commands.LIST_PROCESSES -> ShellResult(0, (listOf("NAME") + processes).joinToString("\n"))
             cmd.startsWith("pm disable-user") -> update(a.last()) { it.copy(enabled = false) }
             cmd.startsWith("pm enable") -> update(a.last()) { it.copy(enabled = true) }
+            cmd.startsWith("echo '") -> ShellResult(0, cmd.removePrefix("echo '").removeSuffix("'") + "\n")
+            cmd == Commands.GET_ALL_BUCKETS ->
+                ShellResult(0, state.filterValues { it.bucket != null }.entries.joinToString("\n") { "${it.key}: ${it.value.bucket}" })
             cmd.startsWith("am get-standby-bucket") -> pkgState(a[2])?.let { ShellResult(0, "${it.bucket}\n") } ?: missing(a[2])
             cmd.startsWith("am set-standby-bucket") -> update(a[2]) { it.copy(bucket = bucketOf(a[3])) }
             cmd.startsWith("cmd appops get") -> pkgState(a[3])?.let {

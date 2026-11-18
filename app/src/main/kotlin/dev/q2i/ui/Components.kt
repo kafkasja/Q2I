@@ -1,54 +1,191 @@
 package dev.q2i.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import dev.q2i.bridge.BridgeState
 import dev.q2i.core.AppInfo
 import dev.q2i.core.AppState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import dev.q2i.data.AppIcons
+import androidx.compose.runtime.getValue
 
-/** Minimum height for anything clickable: easy to hit with a controller ray. */
+/** Minimum height for primary targets: easy to hit with a controller ray. */
 val TouchTarget = 56.dp
+
+/** Minimum height for secondary targets (chips, rows inside a list). */
+val SmallTarget = 48.dp
+
+// ---- State helpers (UI-side; read-only and busy are separate things) ----
+
+/** Q2I can change the headset: the system connection is up and the catalog knows this OS build. */
+val UiState.canWrite: Boolean get() = bridge is BridgeState.Connected && catalogFound
+
+/** No action is running. */
+val UiState.idle: Boolean get() = busy == null
+
+/** Why Q2I is read-only right now, or null when it can make changes. */
+data class ReadOnly(val text: String, val actionLabel: String?, val enablesWireless: Boolean)
+
+fun readOnlyReason(bridge: BridgeState, catalogFound: Boolean, osBuild: String): ReadOnly? = when {
+    !catalogFound -> ReadOnly(
+        "Read-only: this OS build ($osBuild) isn't in Q2I's catalog yet, so Q2I shows information and changes nothing.",
+        null, false,
+    )
+    bridge is BridgeState.Connected -> null
+    bridge is BridgeState.Connecting -> ReadOnly("Connecting to the headset's system service…", null, false)
+    bridge is BridgeState.WaitingForAllow -> ReadOnly(
+        "Read-only until you tap Allow on the \"Allow debugging?\" prompt in the headset.", null, false,
+    )
+    bridge is BridgeState.WirelessDebuggingOff -> ReadOnly(
+        "Read-only: wireless debugging is off. Turn it on to let Q2I make changes. Everything you changed stays in place.",
+        "Turn on", true,
+    )
+    bridge is BridgeState.Unavailable -> ReadOnly(
+        "Read-only: Q2I's system connection isn't available. Everything you changed stays in place.",
+        "Reconnect", true,
+    )
+    else -> null
+}
+
+fun UiState.readOnly(): ReadOnly? = readOnlyReason(bridge, catalogFound, osBuild)
+
+// ---- Interaction ----
+
+/**
+ * The one way to give a custom surface hover and focus feedback: clips to [shape], fills [background],
+ * draws a hover layer and, when focused by D-pad or keyboard, a 3 dp focus ring. Pair it with
+ * clickable/selectable/toggleable using the same [interaction] (see [clickableSurface] and friends).
+ */
+@Composable
+fun Modifier.pointerSurface(
+    shape: Shape,
+    interaction: MutableInteractionSource,
+    background: Color = Color.Transparent,
+): Modifier {
+    val focused by interaction.collectIsFocusedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val layer = when {
+        focused -> Q2IColors.focusLayer
+        hovered -> Q2IColors.hoverLayer
+        else -> Color.Transparent
+    }
+    return this
+        .then(if (focused) Modifier.border(3.dp, Q2IColors.focus, shape) else Modifier)
+        .clip(shape)
+        .background(background)
+        .background(layer)
+}
+
+@Composable
+fun Modifier.clickableSurface(
+    shape: Shape,
+    background: Color = Color.Transparent,
+    enabled: Boolean = true,
+    role: Role = Role.Button,
+    onClick: () -> Unit,
+): Modifier {
+    val src = remember { MutableInteractionSource() }
+    return pointerSurface(shape, src, background)
+        .clickable(interactionSource = src, indication = ripple(), enabled = enabled, role = role, onClick = onClick)
+}
+
+/** Selection stays focusable when selected; selecting the selected item again does nothing. */
+@Composable
+fun Modifier.selectableSurface(
+    selected: Boolean,
+    shape: Shape,
+    background: Color = Color.Transparent,
+    enabled: Boolean = true,
+    role: Role = Role.RadioButton,
+    onClick: () -> Unit,
+): Modifier {
+    val src = remember { MutableInteractionSource() }
+    return pointerSurface(shape, src, background)
+        .selectable(selected, interactionSource = src, indication = ripple(), enabled = enabled, role = role) {
+            if (!selected || role != Role.RadioButton) onClick()
+        }
+}
+
+@Composable
+fun Modifier.toggleableSurface(
+    value: Boolean,
+    shape: Shape,
+    background: Color = Color.Transparent,
+    enabled: Boolean = true,
+    role: Role = Role.Checkbox,
+    onValueChange: (Boolean) -> Unit,
+): Modifier {
+    val src = remember { MutableInteractionSource() }
+    return pointerSurface(shape, src, background)
+        .toggleable(value, interactionSource = src, indication = ripple(), enabled = enabled, role = role, onValueChange = onValueChange)
+}
+
+// ---- Layout ----
 
 @Composable
 fun ScreenTitle(title: String, subtitle: String? = null, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = Space.l),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.headlineMedium)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
@@ -57,64 +194,225 @@ fun ScreenTitle(title: String, subtitle: String? = null, trailing: @Composable (
     }
 }
 
+/** A section title with an optional caption and trailing controls. */
 @Composable
-fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) =
-    Button(onClick, enabled = enabled, modifier = Modifier.heightIn(min = TouchTarget)) { Text(text) }
-
-@Composable
-fun SecondaryButton(text: String, enabled: Boolean = true, color: Color = Q2IColors.text, onClick: () -> Unit) =
-    OutlinedButton(
-        onClick, enabled = enabled, modifier = Modifier.heightIn(min = TouchTarget),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
-    ) { Text(text) }
-
-@Composable
-fun Panel(modifier: Modifier = Modifier, accent: Color? = null, content: @Composable () -> Unit) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Q2IColors.surface),
+fun SectionHeader(title: String, caption: String? = null, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+    Row(
+        modifier.fillMaxWidth().padding(bottom = Space.m),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Row(Modifier.height(IntrinsicSize.Min)) {
-            if (accent != null) Box(Modifier.width(6.dp).fillMaxHeight().background(accent))
-            Box(Modifier.padding(20.dp)) { content() }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            if (caption != null) Text(caption, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+        }
+        trailing()
+    }
+}
+
+@Composable
+fun Panel(
+    modifier: Modifier = Modifier,
+    accent: Color? = null,
+    padding: Dp = Space.xl,
+    content: @Composable () -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.panel)).background(Q2IColors.surface).height(IntrinsicSize.Min),
+    ) {
+        if (accent != null) Box(Modifier.width(6.dp).fillMaxHeight().background(accent))
+        Box(Modifier.weight(1f).padding(padding)) { content() }
+    }
+}
+
+@Composable
+fun Gap(h: Dp = Space.l) = Spacer(Modifier.size(h))
+
+// ---- Buttons ----
+
+private val ButtonShape = RoundedCornerShape(12.dp)
+private val ButtonPadding = PaddingValues(horizontal = Space.xl, vertical = Space.m)
+
+@Composable
+private fun focusRing(src: MutableInteractionSource): Modifier {
+    val focused by src.collectIsFocusedAsState()
+    return if (focused) Modifier.border(3.dp, Q2IColors.text, ButtonShape) else Modifier
+}
+
+/** The main action on a screen or dialog. Name it with the exact verb ("Apply 23 changes"). */
+@Composable
+fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    Button(
+        onClick, modifier.heightIn(min = TouchTarget).then(focusRing(src)), enabled = enabled, shape = ButtonShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Q2IColors.action, contentColor = Q2IColors.onAction,
+            disabledContainerColor = Q2IColors.surfaceRaised, disabledContentColor = Q2IColors.textDim.copy(alpha = 0.7f),
+        ),
+        contentPadding = ButtonPadding, interactionSource = src,
+    ) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+}
+
+@Composable
+fun SecondaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    OutlinedButton(
+        onClick, modifier.heightIn(min = TouchTarget).then(focusRing(src)), enabled = enabled, shape = ButtonShape,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Q2IColors.text, disabledContentColor = Q2IColors.textDim.copy(alpha = 0.6f)),
+        border = BorderStroke(1.5.dp, if (enabled) Q2IColors.outline else Q2IColors.outline.copy(alpha = 0.5f)),
+        contentPadding = ButtonPadding, interactionSource = src,
+    ) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+}
+
+/** Destructive or broad actions: Restore everything, Uninstall, Delete. */
+@Composable
+fun DangerButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    Button(
+        onClick, modifier.heightIn(min = TouchTarget).then(focusRing(src)), enabled = enabled, shape = ButtonShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Q2IColors.danger, contentColor = Q2IColors.onDanger,
+            disabledContainerColor = Q2IColors.surfaceRaised, disabledContentColor = Q2IColors.textDim.copy(alpha = 0.7f),
+        ),
+        contentPadding = ButtonPadding, interactionSource = src,
+    ) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+}
+
+/** Low-emphasis action (Cancel, Undo, Not now, More). */
+@Composable
+fun QuietButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Q2IColors.action, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    TextButton(
+        onClick, modifier.heightIn(min = TouchTarget).then(focusRing(src)), enabled = enabled, shape = ButtonShape,
+        colors = ButtonDefaults.textButtonColors(contentColor = color, disabledContentColor = Q2IColors.textDim.copy(alpha = 0.6f)),
+        contentPadding = PaddingValues(horizontal = Space.l, vertical = Space.m), interactionSource = src,
+    ) { Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+}
+
+// ---- Chips and choices ----
+
+/** A small selectable chip (filters, ranges, options). Selected = filled with the action colour. */
+@Composable
+fun Choice(text: String, selected: Boolean, enabled: Boolean = true, role: Role = Role.RadioButton, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(Radius.chip)
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        color = when {
+            selected -> Q2IColors.onAction
+            enabled -> Q2IColors.text
+            else -> Q2IColors.textDim.copy(alpha = 0.6f)
+        },
+        modifier = Modifier
+            .heightIn(min = SmallTarget)
+            .selectableSurface(
+                selected, shape, if (selected) Q2IColors.action else Q2IColors.surfaceRaised, enabled = enabled, role = role,
+                onClick = onClick,
+            )
+            .padding(horizontal = Space.l, vertical = Space.m),
+    )
+}
+
+/** A one-off action chip (Show as table, Select all). */
+@Composable
+fun ActionChip(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+    Choice(text, selected = false, enabled = enabled, role = Role.Button, onClick = onClick)
+
+/** Options in a row with one selected; disabled options stay visible. */
+@Composable
+fun Segmented(options: List<String>, selected: Int, enabled: (Int) -> Boolean = { true }, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.selectableGroup().background(Q2IColors.bg, RoundedCornerShape(Radius.row)).padding(Space.xs),
+        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        options.forEachIndexed { i, label ->
+            val on = i == selected
+            val shape = RoundedCornerShape(Radius.chip)
+            Box(
+                Modifier.heightIn(min = SmallTarget)
+                    .selectableSurface(on, shape, if (on) Q2IColors.action else Color.Transparent, enabled = enabled(i)) { onSelect(i) }
+                    .padding(horizontal = Space.l, vertical = Space.s),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    color = when {
+                        on -> Q2IColors.onAction
+                        enabled(i) -> Q2IColors.text
+                        else -> Q2IColors.textDim.copy(alpha = 0.5f)
+                    },
+                )
+            }
         }
     }
 }
 
+// ---- Badges and values ----
+
+/** A label in a colour role. [outlined] for neutral labels (who did it, tags). */
 @Composable
-fun Badge(text: String, color: Color) {
+fun Badge(text: String, color: Color, outlined: Boolean = false) {
+    val shape = RoundedCornerShape(8.dp)
     Text(
         text,
         style = MaterialTheme.typography.labelMedium,
         color = color,
-        modifier = Modifier
-            .background(color.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+        maxLines = 1,
+        modifier = (if (outlined) Modifier.border(1.dp, color.copy(alpha = 0.6f), shape) else Modifier.background(color.copy(alpha = 0.16f), shape))
+            .padding(horizontal = Space.m, vertical = 6.dp),
     )
 }
 
+/** Fixed vocabulary for app state: On / Running / Deep sleep / Off. */
 @Composable
 fun StateBadge(app: AppInfo) = when (app.state) {
-    AppState.DISABLED -> Badge("Off", Q2IColors.danger)
-    AppState.SLEEPING -> Badge("Deep sleep", Q2IColors.sleep)
-    AppState.NORMAL -> if (app.runningNow) Badge("Running", Q2IColors.info) else Badge("On", Q2IColors.textDim)
+    AppState.DISABLED -> Badge("Off", Q2IColors.stateOff)
+    AppState.SLEEPING -> Badge("Deep sleep", Q2IColors.stateSleep)
+    AppState.NORMAL -> if (app.runningNow) Badge("Running", Q2IColors.stateOn) else Badge("On", Q2IColors.textDim, outlined = true)
 }
 
 @Composable
-fun Stat(value: String, label: String, modifier: Modifier = Modifier, color: Color = Q2IColors.text) {
-    Column(modifier.background(Q2IColors.surface, RoundedCornerShape(16.dp)).padding(18.dp)) {
-        Text(value, style = MaterialTheme.typography.headlineMedium, color = color, fontWeight = FontWeight.Bold)
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim)
+fun StatusBadge(text: String, color: Color, icon: ImageVector) {
+    Row(
+        Modifier.background(color.copy(alpha = 0.16f), RoundedCornerShape(8.dp)).padding(horizontal = Space.m, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
     }
 }
+
+/** A headline value with a one-line label. [caption] explains an unknown value. */
+@Composable
+fun Tile(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    caption: String? = null,
+    valueColor: Color = Q2IColors.text,
+    badge: (@Composable () -> Unit)? = null,
+) {
+    Column(
+        modifier.clip(RoundedCornerShape(Radius.panel)).background(Q2IColors.surface).padding(horizontal = Space.l + 2.dp, vertical = Space.l).heightIn(min = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(value, style = Q2IType.number, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim, maxLines = 2)
+        caption?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Q2IColors.textDim) }
+        badge?.let { Row(Modifier.padding(top = 6.dp)) { it() } }
+    }
+}
+
+// ---- States ----
 
 @Composable
 fun Banner(icon: ImageVector, text: String, color: Color, action: (@Composable () -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().background(color.copy(alpha = 0.12f), RoundedCornerShape(14.dp)).padding(16.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(color.copy(alpha = 0.12f))
+            .padding(horizontal = Space.l, vertical = Space.m).heightIn(min = TouchTarget - Space.m),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.m + 2.dp),
     ) {
         Icon(icon, null, tint = color)
         Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -122,26 +420,158 @@ fun Banner(icon: ImageVector, text: String, color: Color, action: (@Composable (
     }
 }
 
+/** The one read-only banner, pinned under screen titles. Hidden while Q2I can write. */
 @Composable
-fun AppIcon(pkg: String, size: Int = 48) {
-    val context = LocalContext.current
-    val icon by produceState<ImageBitmap?>(null, pkg) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(128, 128).asImageBitmap() }.getOrNull()
+fun ReadOnlyNotice(reason: ReadOnly?, onAction: (enableWireless: Boolean) -> Unit) {
+    reason ?: return
+    Box(Modifier.padding(bottom = Space.l)) {
+        Banner(Icons.Filled.Lock, reason.text, Q2IColors.caution) {
+            reason.actionLabel?.let { label -> SecondaryButton(label) { onAction(reason.enablesWireless) } }
         }
     }
-    val m = Modifier.size(size.dp)
-    icon?.let { Image(it, null, m) } ?: Box(m.background(Q2IColors.surfaceHigh, RoundedCornerShape(12.dp)))
-}
-
-fun bridgeText(b: BridgeState): Pair<String, Color> = when (b) {
-    is BridgeState.Connected -> "Connected (${b.transport.title})" to Q2IColors.accent
-    BridgeState.Connecting -> "Connecting…" to Q2IColors.info
-    BridgeState.WaitingForAllow -> "Waiting for you to tap \"Allow\" on the debugging prompt" to Q2IColors.warning
-    is BridgeState.Unavailable -> "Not connected: ${b.reason}" to Q2IColors.warning
-    is BridgeState.WirelessDebuggingOff ->
-        "Wireless debugging is off. Turn it on to let Q2I make changes." to Q2IColors.warning
 }
 
 @Composable
-fun Gap(h: Int = 16) = Spacer(Modifier.size(h.dp))
+fun LoadingState(text: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier.heightIn(min = TouchTarget),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        CircularProgressIndicator(Modifier.size(22.dp), color = Q2IColors.action, strokeWidth = 2.5.dp)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim)
+    }
+}
+
+/** Empty screens are an invitation to act: say what's missing and what to do. */
+@Composable
+fun EmptyState(
+    title: String,
+    body: String? = null,
+    icon: ImageVector = Icons.Filled.Info,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.panel)).border(1.dp, Q2IColors.outline, RoundedCornerShape(Radius.panel))
+            .padding(Space.xl),
+        horizontalArrangement = Arrangement.spacedBy(Space.l),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Q2IColors.textDim, modifier = Modifier.size(28.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            body?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim) }
+        }
+        action?.invoke()
+    }
+}
+
+/**
+ * Confirmation that lists exactly what changes. The confirm button carries the verb and count
+ * ("Restore 12 apps"); [danger] makes it red.
+ */
+@Composable
+fun ConfirmDialog(
+    title: String,
+    summary: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    lines: List<String> = emptyList(),
+    danger: Boolean = false,
+    dismissLabel: String = "Cancel",
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Q2IColors.surfaceRaised,
+        modifier = Modifier.widthIn(max = 720.dp),
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                Text(summary, style = MaterialTheme.typography.bodyLarge, color = Q2IColors.text)
+                if (lines.isNotEmpty()) {
+                    LazyColumn(
+                        Modifier.heightIn(max = 320.dp).fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(Q2IColors.bg)
+                            .padding(horizontal = Space.l, vertical = Space.s),
+                    ) {
+                        items(lines) { Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = Space.xs)) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (danger) DangerButton(confirmLabel) { onConfirm() } else PrimaryButton(confirmLabel) { onConfirm() }
+        },
+        dismissButton = { QuietButton(dismissLabel) { onDismiss() } },
+    )
+}
+
+/** The dot used in option lists and state lines. */
+@Composable
+fun StateDot(color: Color, size: Dp = 12.dp) = Box(Modifier.size(size).background(color, CircleShape))
+
+// ---- App icons ----
+
+@Composable
+fun AppIcon(pkg: String, size: Dp = 48.dp) {
+    val context = LocalContext.current
+    val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
+    val icon by produceState(AppIcons.cached(pkg, px), pkg, px) { value = AppIcons.load(context, pkg, px) }
+    val m = Modifier.size(size)
+    icon?.let { Image(it, null, m) } ?: Box(m.background(Q2IColors.surfaceRaised, RoundedCornerShape(12.dp)))
+}
+
+/** Short connection status for headers. The transport lives in Settings → Details. */
+fun bridgeText(b: BridgeState): Pair<String, Color> = when (b) {
+    is BridgeState.Connected -> "Connected" to Q2IColors.stateOn
+    BridgeState.Connecting -> "Connecting…" to Q2IColors.textDim
+    BridgeState.WaitingForAllow -> "Waiting for you to tap \"Allow\"" to Q2IColors.caution
+    is BridgeState.Unavailable -> "Not connected" to Q2IColors.caution
+    is BridgeState.WirelessDebuggingOff -> "Wireless debugging is off" to Q2IColors.caution
+}
+
+/** A small connection chip for screen title rows. */
+@Composable
+fun ConnectionChip(b: BridgeState) {
+    val (text, color) = bridgeText(b)
+    Row(
+        Modifier.border(1.dp, Q2IColors.outline, RoundedCornerShape(Radius.chip)).padding(horizontal = Space.m, vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        StateDot(color, 10.dp)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = Q2IColors.text, maxLines = 1)
+    }
+}
+
+/** Removes technical detail in parentheses ("woken up (bucket 10, background allow)") from display text. */
+fun plain(text: String): String = text.replace(Regex("""\s*\((bucket|standby|appops)[^)]*\)"""), "")
+
+// ---- Icons not in material-icons-core ----
+
+private fun materialIcon(name: String, pathData: String): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(addPathNodes(pathData), fill = SolidColor(Color.Black))
+    }.build()
+
+object Q2IIcons {
+    val Tune: ImageVector by lazy {
+        materialIcon(
+            "Tune",
+            "M3,17v2h6v-2L3,17zM3,5v2h10L13,5L3,5zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2L3,11v2h4v2h2L9,9L7,9zM21,13v-2L11,11v2h10zM15,9h2L17,7h4L21,5h-4L17,3h-2v6z",
+        )
+    }
+    val History: ImageVector by lazy {
+        materialIcon(
+            "History",
+            "M13,3c-4.97,0 -9,4.03 -9,9L1,12l3.89,3.89 0.07,0.14L9,12L6,12c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08L13.5,8L12,8z",
+        )
+    }
+    val Battery: ImageVector by lazy {
+        materialIcon(
+            "Battery",
+            "M15.67,4H14V2h-4v2H8.33C7.6,4 7,4.6 7,5.33v15.33C7,21.4 7.6,22 8.33,22h7.33c0.74,0 1.34,-0.6 1.34,-1.33V5.33C17,4.6 16.4,4 15.67,4z",
+        )
+    }
+}
