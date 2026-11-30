@@ -3,14 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f8f8f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
 <meta name="description" content="Set up Q2I on your Meta Quest 2 from this browser, over a USB cable. Nothing to install.">
 <title>Set up Q2I</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6fdf'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='14' text-anchor='middle' fill='white'%3EQ2I%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%23111110'/%3E%3Crect x='23' y='5' width='4' height='4' rx='1' fill='%234ade80'/%3E%3Cpath d='M9.5 7.5h3.2v9.1l5.4-5.5h4l-5.6 5.6 6 7.8h-3.9l-4.3-5.9-1.6 1.6v4.3H9.5z' fill='%23f8f8f6'/%3E%3C/svg%3E">
+<link rel="preload" href="./fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="./fonts/ibm-plex-sans-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script src="./theme.js"></script>
 </head>
 <body>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand-group">
+      <a class="brand" href="https://kafkasja.com"><span class="mark" aria-hidden="true"></span>kafkasja</a>
+      <span class="brand-sub">/ q2i</span>
+    </div>
+    <nav class="topbar-nav" aria-label="Links">
+      <a href="#tools">More tools</a>
+      <a href="https://github.com/kafkasja/Quest-2-Improvements/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/kafkasja/Quest-2-Improvements" target="_blank" rel="noopener">GitHub</a>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch color theme"><span class="theme-dot" aria-hidden="true"></span><span data-theme-label>Theme</span></button>
+    </nav>
+  </div>
+</header>
+
 <main class="page">
   <header class="hero">
+    <div class="meta-row">
+      <span class="pill pill-accent">WebUSB Setup</span>
+      <span class="pill">Meta Quest 2</span>
+      <span class="pill">~5 minutes &middot; No PC install</span>
+    </div>
     <h1>Set up Q2I on your Quest 2</h1>
     <p class="lead">About 5 minutes. Nothing to install on this computer: this page talks to your headset through the USB cable.</p>
   </header>
@@ -39,7 +63,7 @@
       <ol>
         <li>Go to <a href="https://developers.meta.com/horizon/manage/organizations/create/" target="_blank" rel="noopener">developers.meta.com/horizon</a>, log in with the Meta account the headset uses and create an organization (any name).</li>
         <li>Verify the account at <a href="https://developers.meta.com/horizon/manage/verify/" target="_blank" rel="noopener">developers.meta.com/horizon/manage/verify</a>, with a phone number (SMS) or a card.</li>
-        <li>On the phone with the <strong>Meta Horizon app</strong> paired to the headset: tap the headset icon → your headset → <strong>Headset settings</strong> → <strong>Developer Mode</strong> → switch it on.</li>
+        <li>On the phone with the <strong>Meta Horizon app</strong> paired to the headset: tap the headset icon &rarr; your headset &rarr; <strong>Headset settings</strong> &rarr; <strong>Developer Mode</strong> &rarr; switch it on.</li>
         <li>Restart the headset: hold the power button, then choose Restart.</li>
       </ol>
       <p class="fine">If the switch is missing or shows "Unexpected error", check that the account is verified and is in an organization, update the Meta Horizon app, then try again. Meta says Developer Mode is meant for making and testing apps. Meta's own guide: <a href="https://developers.meta.com/horizon/documentation/native/android/mobile-device-setup/" target="_blank" rel="noopener">set up your device for development</a>.</p>
@@ -48,15 +72,15 @@
 
   <!-- Progress -->
   <ol class="progress" id="progress" aria-label="Setup progress">
-    <li data-step="1"><span class="dot">1</span><span class="label">Plug in</span></li>
-    <li data-step="2"><span class="dot">2</span><span class="label">Connect</span></li>
-    <li data-step="3"><span class="dot">3</span><span class="label">Set up</span></li>
-    <li data-step="4"><span class="dot">4</span><span class="label">Done</span></li>
+    <li data-step="1"><span class="dot">01</span><span class="label">Plug in</span></li>
+    <li data-step="2"><span class="dot">02</span><span class="label">Connect</span></li>
+    <li data-step="3"><span class="dot">03</span><span class="label">Set up</span></li>
+    <li data-step="4"><span class="dot">04</span><span class="label">Done</span></li>
   </ol>
 
   <!-- Step 1 -->
   <section class="card step" id="step1" data-step="1">
-    <h2><span class="num">1</span>Plug your Quest 2 into this computer</h2>
+    <h2><span class="num">01</span>Plug your Quest 2 into this computer</h2>
     <div class="card-body">
       <p>Use a <strong>USB-C cable</strong>. Plug one end into the headset (the port on the left side) and the other into this computer.</p>
       <p><strong>It has to be a data cable.</strong> Many cheap cables only charge and can't carry data, and then the headset never shows up. The cable that came with the Quest 2 works. If your computer only has the big rectangular USB ports, a USB-A to USB-C data cable works too.</p>
@@ -67,7 +91,7 @@
 
   <!-- Step 2 -->
   <section class="card step" id="step2" data-step="2">
-    <h2><span class="num">2</span>Connect</h2>
+    <h2><span class="num">02</span>Connect</h2>
     <div class="card-body">
       <ol class="mini">
         <li>Click <strong>Connect</strong>. A small list pops up near the top of the browser.</li>
@@ -89,7 +113,7 @@
 
   <!-- Step 3 -->
   <section class="card step" id="step3" data-step="3">
-    <h2><span class="num">3</span>Set up Q2I</h2>
+    <h2><span class="num">03</span>Set up Q2I</h2>
     <div class="card-body">
       <p>One click installs Q2I, gives it its permissions and switches on its wireless connection. Keep the cable plugged in until it says Done.</p>
       <fieldset class="apk-source">
@@ -123,7 +147,7 @@
 
   <!-- Step 4 -->
   <section class="card step" id="step4" data-step="4">
-    <h2><span class="num">4</span>Done!</h2>
+    <h2><span class="num">04</span>Done!</h2>
     <div class="card-body">
       <p id="done-summary" class="done-summary"></p>
       <p><strong>You can unplug the cable now.</strong></p>
@@ -205,6 +229,14 @@
   </details>
 
   <footer class="foot">
+    <div class="foot-meta">
+      <span>q2i.kafkasja.com</span>
+      <span class="foot-links">
+        <a href="https://kafkasja.com">kafkasja.com</a>
+        <a href="https://github.com/kafkasja/Quest-2-Improvements" target="_blank" rel="noopener">Source on GitHub</a>
+        <span>No analytics or tracking</span>
+      </span>
+    </div>
     <p>Q2I is not made by or connected with Meta. Your headset only talks to this page through the cable; nothing is sent anywhere else. The only download is Q2I itself.</p>
   </footer>
 </main>
