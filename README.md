@@ -605,7 +605,7 @@ The project's design, device research and file formats are in [PLAN.md](PLAN.md)
 
 On hold since November 2026: no active development, and new Horizon OS versions may stop parts of it from
 working (Q2I goes read-only on a system version its catalog doesn't cover). Issues and pull requests may stay
-unanswered. You're welcome to fork it.
+unanswered.
 
 Beta. Library, debloat, Health, update control, Files and device controls are built and run on the
 headset. The checks that still need someone wearing the headset are in
