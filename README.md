@@ -6,6 +6,10 @@ what is draining your battery, and lets you decide when system updates install. 
 social, Horizon Worlds, Link, Browser, TV) can stay available; nothing is removed, and every change can be
 undone. Setup happens in the headset, no computer needed. After that it works on its own, without root.
 
+> **On hold.** This project is paused for a while, maybe for good. There are no plans for new features, fixes or
+> updates for new Horizon OS versions, and questions and bug reports may not get an answer. What's here works on
+> the headset it was built and tested on; take it as it is.
+
 > **Status: beta.** The app runs on a retail Quest 2, and its logic is covered by unit tests. Several features
 > still need checks by someone wearing the headset; they are listed in
 > [docs/device-test-plan.md](docs/device-test-plan.md). Use it knowing that.
@@ -190,7 +194,7 @@ Anything you already changed stays in place while Q2I is not connected. Q2I just
     Q2I still installs and works, but it won't switch Meta apps off on a system version it hasn't been
     checked on. Wait for a Q2I update, then install it the same way.
 
-Still stuck? Open an issue on GitHub. Attach Q2I's health report (Health, then export) and say what the
+Still stuck? Open an issue on GitHub (the project is on hold, so it may not get an answer). Attach Q2I's health report (Health, then export) and say what the
 setup showed. The report contains no network names, serial numbers or account names.
 
 ## How to undo everything
@@ -599,10 +603,14 @@ The project's design, device research and file formats are in [PLAN.md](PLAN.md)
 
 ## Status
 
+On hold since November 2026: no active development, and new Horizon OS versions may stop parts of it from
+working (Q2I goes read-only on a system version its catalog doesn't cover). Issues and pull requests may stay
+unanswered. You're welcome to fork it.
+
 Beta. Library, debloat, Health, update control, Files and device controls are built and run on the
 headset. The checks that still need someone wearing the headset are in
-[docs/device-test-plan.md](docs/device-test-plan.md). Bug reports with an exported health report and the
-Activity log are welcome.
+[docs/device-test-plan.md](docs/device-test-plan.md), including the setup in the headset and the Home tiles,
+which haven't been tried on a headset yet.
 
 ## License
 
