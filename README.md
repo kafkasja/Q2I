@@ -88,7 +88,7 @@ APK installer app from the Meta Horizon Store first.
    allow installing from that app.
 
 **B. With a computer.** On a computer, open **Chrome** or **Edge**, go to
-**https://kafkasja.github.io/Q2I/setup/**, plug the headset in with a USB-C data cable and follow the page.
+**https://q2i.kafkasja.com/**, plug the headset in with a USB-C data cable and follow the page.
 It installs Q2I and does step 3 for you, so you can skip it. If the page doesn't work for you, see
 [Set up with a PC or Mac](#set-up-with-a-pc-or-mac).
 
