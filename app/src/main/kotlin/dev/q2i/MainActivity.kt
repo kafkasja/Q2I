@@ -71,6 +71,8 @@ import dev.q2i.ui.HealthScreen
 import dev.q2i.ui.HealthViewModel
 import dev.q2i.ui.LocalUiPrefs
 import dev.q2i.ui.MainViewModel
+import dev.q2i.ui.GlanceNav
+import dev.q2i.ui.SelfSetupScreen
 import dev.q2i.ui.OnboardingScreen
 import dev.q2i.ui.OverviewScreen
 import dev.q2i.ui.BackRow
@@ -148,10 +150,11 @@ class MainActivity : ComponentActivity() {
                     var pauseUpdates by rememberSaveable { mutableStateOf(true) }
                     val libraryMsg by remember { libraryVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
                     val filesMsg by remember { filesVm.state.map { it.message }.distinctUntilChanged() }.collectAsStateWithLifecycle(null)
-                    var tab by rememberSaveable { mutableStateOf(Tab.LIBRARY) }
+                    var tab by rememberSaveable { mutableStateOf(if (openedAsFiles(intent)) Tab.LIBRARY else Tab.HOME) }
                     var libraryPage by rememberSaveable { mutableStateOf(if (openedAsFiles(intent)) LibraryPage.FILES else LibraryPage.GAMES) }
                     var optimizePage by rememberSaveable { mutableStateOf(OptimizePage.IMPROVE) }
                     var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+                    var selfSetup by rememberSaveable { mutableStateOf(false) }
                     LaunchedEffect(Unit) { openFilesRequests.collect { tab = Tab.LIBRARY; libraryPage = LibraryPage.FILES } }
                     LaunchedEffect(Unit) { vm.events.collect(::onMainEvent) }
                     var appsFilter by rememberSaveable { mutableStateOf(AppFilter.CAN_CHANGE) }
@@ -218,9 +221,19 @@ class MainActivity : ComponentActivity() {
                         containerColor = Q2IColors.bg,
                     ) { pad ->
                         val onboarded = prefs.onboarded ?: return@Scaffold
+                        if (selfSetup) {
+                            BackHandler { selfSetup = false; vm.refreshAll() }
+                            Box(Modifier.fillMaxSize().padding(pad)) {
+                                SelfSetupScreen(
+                                    onClose = { selfSetup = false; vm.refreshAll() },
+                                    onDone = { selfSetup = false; vm.refreshAll(); healthVm.refresh() },
+                                )
+                            }
+                            return@Scaffold
+                        }
                         if (!onboarded) {
                             Box(Modifier.fillMaxSize().padding(pad)) {
-                                OnboardingScreen(state, vm, pauseUpdates, { pauseUpdates = it }) { _, sawUpdates ->
+                                OnboardingScreen(state, vm, pauseUpdates, { pauseUpdates = it }, openSetup = { selfSetup = true }) { _, sawUpdates ->
                                     // Only an answer the user saw counts; skipping earlier leaves the Overview question.
                                     if (sawUpdates) {
                                         if (pauseUpdates) updatesVm.setOsPaused(true) else updatesVm.dismissAsk()
@@ -247,6 +260,13 @@ class MainActivity : ComponentActivity() {
                                             openOptimize = { tab = Tab.OPTIMIZE; optimizePage = OptimizePage.IMPROVE },
                                             openHealth = openHealth,
                                             openActivity = openActivity,
+                                            glance = GlanceNav(
+                                                openHealth = openHealth,
+                                                openStorage = { tab = Tab.OPTIMIZE; optimizePage = OptimizePage.IMPROVE },
+                                                openPlaytime = { tab = Tab.LIBRARY; libraryPage = LibraryPage.PLAYTIME },
+                                                openSettings = { tab = Tab.SETTINGS; settingsPage = SettingsPage.MAIN },
+                                            ),
+                                            openSetup = { selfSetup = true },
                                         ),
                                     )
                                     Tab.LIBRARY -> Column(Modifier.fillMaxSize()) {
@@ -282,6 +302,7 @@ class MainActivity : ComponentActivity() {
                                                 state, vm, updates, updatesVm, ::openSettings,
                                                 openHealth = { settingsPage = SettingsPage.HEALTH },
                                                 openActivity = { settingsPage = SettingsPage.ACTIVITY },
+                                                openSetup = { selfSetup = true },
                                             ) { prefs.markOnboarded(false) }
                                             SettingsPage.HEALTH -> Column(Modifier.fillMaxSize()) {
                                                 BackRow("Settings") { settingsPage = SettingsPage.MAIN }

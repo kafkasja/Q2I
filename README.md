@@ -4,7 +4,7 @@ Q2I is an unofficial control panel for the Meta Quest 2. It runs on the headset 
 clean library of your games and apps, lets you switch off or put to sleep the Meta apps you don't use, shows
 what is draining your battery, and lets you decide when system updates install. Every Meta feature (Store,
 social, Horizon Worlds, Link, Browser, TV) can stay available; nothing is removed, and every change can be
-undone. It needs a computer once, for setup. After that it works on its own, without root.
+undone. Setup happens in the headset, no computer needed. After that it works on its own, without root.
 
 > **Status: beta.** The app runs on a retail Quest 2, and its logic is covered by unit tests. Several features
 > still need checks by someone wearing the headset; they are listed in
@@ -28,20 +28,20 @@ undone. It needs a computer once, for setup. After that it works on its own, wit
 
 ## Set up Q2I
 
-Setup takes about 15 minutes the first time. Most of that is step 1, which you only do once.
+Setup takes about 15 minutes the first time. Most of that is step 1, which you only do once. You don't need a
+computer.
 
 ### What you need
 
-- Your **Meta Quest 2**, charged to at least half.
-- A **computer**: Windows, Mac, Linux or Chromebook. You only need it for setup.
-- A **USB-C cable that carries data**. The cable that came with the Quest 2 works. Some cables can only
-  charge; those won't work.
+- Your **Meta Quest 2**, charged to at least half, on **Wi-Fi**.
 - Your **phone with the Meta Horizon app**, signed in with the account your headset uses.
-- The headset on **Wi-Fi**.
+- A way to install Q2I: an **APK installer app** from the Meta Horizon Store (no computer), or a **computer**
+  with Chrome or Edge and a USB-C cable that carries data. See step 2.
 
 ### Step 1: Turn on developer mode (one time)
 
-Developer mode is a switch from Meta that lets a computer talk to the headset. Q2I needs it.
+Developer mode is a switch from Meta that lets you install apps from outside the Store and lets Q2I do its work.
+Q2I needs it.
 
 **What Meta requires.** Meta requires a verified developer account to turn on developer mode (checked
 November 2026):
@@ -53,7 +53,7 @@ November 2026):
 
 Do this:
 
-1. On your phone or computer, go to
+1. On your phone, go to
    [developers.meta.com/horizon/manage/organizations/create](https://developers.meta.com/horizon/manage/organizations/create/)
    and log in with the same Meta account as your headset. Type any name (for example your name plus "Q2I")
    and create the team.
@@ -68,38 +68,44 @@ Do this:
 
 If the switch says "Unexpected error" or isn't there, see [Troubleshooting](#troubleshooting).
 
-### Step 2: Set up in your browser
+### Step 2: Install Q2I
 
-> **Coming soon.** The setup page is not online yet. Until it is, use
-> [Set up with a PC or Mac](#set-up-with-a-pc-or-mac) below.
+Pick one.
 
-The setup page runs in your web browser. You don't download or install anything.
+**A. In the headset, no computer.** The Quest can't install a downloaded app by itself, so you need a free
+APK installer app from the Meta Horizon Store first.
 
-1. On your computer, open **Google Chrome** or **Microsoft Edge**. (Firefox and Safari can't do this.)
-2. Go to **https://kafkasja.github.io/Q2I/setup/**
-3. Plug the cable into the headset and into the computer. Switch the headset on.
-4. Click **Connect**.
-5. The browser shows a small list. Click **Quest 2** and then **Connect**.
-6. Put the headset on. It asks **"Allow USB debugging?"**. Tick **"Always allow from this computer"** and
-   press **Allow**. Take the headset off again.
-7. Click **Set up Q2I**. Wait until the page says it is done. Don't unplug the cable before that.
+1. In the headset, open the **Store** and search for an **APK installer** or **file manager that installs
+   APKs**. Install one. (Meta sometimes makes these apps remove their install button, so read the reviews
+   first. Q2I isn't connected to any of them.)
+2. Open the headset's **Browser** and go to **https://github.com/kafkasja/Q2I/releases/latest**. Download
+   **Q2I.apk**.
+3. Open the installer app, find **Q2I.apk** in the **Download** folder and install it. If the headset asks,
+   allow installing from that app.
 
-The page tells you what is wrong if something doesn't work, and how to fix it.
+**B. With a computer.** On a computer, open **Chrome** or **Edge**, go to
+**https://kafkasja.github.io/Q2I/setup/**, plug the headset in with a USB-C data cable and follow the page.
+It installs Q2I and does step 3 for you, so you can skip it. If the page doesn't work for you, see
+[Set up with a PC or Mac](#set-up-with-a-pc-or-mac).
 
-### Step 3: Open Q2I in the headset
+### Step 3: Set up Q2I in the headset
 
-1. Unplug the cable and put the headset on.
-2. Open the **App Library** (the button with nine dots on the menu bar).
-3. At the top right of the Library is a menu that says **All**. Open it and choose **Unknown Sources**.
-   (Every app you didn't get from the Meta Store is listed there.)
-4. Open **Q2I**.
-5. The headset asks **"Allow USB debugging?"** again. This time it is Q2I asking, not the computer. Tick
-   **"Always allow from this computer"** and press **Allow**. It only asks once.
-6. If it asks **"Allow wireless debugging on this network?"**, tick **"Always allow on this network"** and
-   press **Allow**. This lets Q2I reconnect by itself after the headset restarts.
-7. Q2I shows a short introduction in four steps. You can pick a profile, or change nothing at all.
+1. Open the **App Library** (the button with nine dots on the menu bar). At the top right is a menu that says
+   **All**. Open it and choose **Unknown Sources**, then open **Q2I**.
+2. Q2I shows a short introduction. On **Check access**, press **Set up in the headset**. (Later you find the
+   same button in Q2I's **Settings**, under **Connection**.)
+3. Do the steps on the screen. Q2I opens the headset's settings in a window next to it and ticks off each step
+   by itself:
+   1. **Wi-Fi** on.
+   2. **Developer options**: on the "About" page, tap **Build number** 7 times.
+   3. **Wireless debugging**: in Developer options, switch it **on**. If the headset asks, tick **"Always
+      allow on this network"** and press **Allow**.
+   4. **Pairing code**: tap the words **Wireless debugging**, then **Pair device with pairing code**. Keep the
+      window with the 6 numbers open and type the numbers into Q2I. Press **Connect**.
+   5. Q2I gives itself its permissions and shows a list of what worked.
+4. Press **Done**. You can pick a profile now, or change nothing at all.
 
-That's it. You don't need the computer any more.
+That's it. After a restart, Q2I reconnects by itself.
 
 ## Popups you will see
 
@@ -107,7 +113,7 @@ The headset shows these messages during setup and later. All of them are safe to
 
 | What the popup says | When | What to press |
 |---|---|---|
-| **"Allow USB debugging?"** with **"Always allow from this computer"** | When the computer connects (setup), and once when Q2I first opens | Tick "Always allow from this computer", press **Allow** |
+| **"Allow USB debugging?"** with **"Always allow from this computer"** | Only with the computer setup: when the computer connects, and once when Q2I first opens | Tick "Always allow from this computer", press **Allow** |
 | **"Allow wireless debugging on this network?"** with **"Always allow on this network"** | The first time Q2I connects on a Wi-Fi network | Tick "Always allow on this network", press **Allow** |
 | **"Connection request"**: "Q2I wants to set up a VPN connection that allows it to monitor network traffic. Only accept if you trust the source." | Only if you pause system updates and setup could not give this permission already | Press **OK**. Q2I's VPN only covers Meta's update app; see [Update control](#update-control) |
 | Android's **"All files access"** page with **"Allow access to manage all files"** | Only if setup could not give file access and you use Files or storage cleanup | Switch it on, then go back |
@@ -124,12 +130,27 @@ Q2I talks to the headset through a "system connection" (see [How the bridge work
   **"Always allow on this network"** and press **Allow**.
 - **If Q2I says "Not connected" or "Wireless debugging is off":** open Q2I's **Settings**. Under
   **Connection**, press **Reconnect** (or **Turn on**). Make sure Wi-Fi is on.
-- **If that still doesn't work:** plug the headset into the computer and run the setup again (the browser
-  page, or Q2I-Setup and choose **2. Reconnect only**).
+- **If that still doesn't work:** in Q2I's **Settings**, under **Connection**, press **Set up in the headset** and
+  do the steps again (you don't need to reinstall). With a computer, the browser page or Q2I-Setup
+  (**2. Reconnect only**) also works.
 
 Anything you already changed stays in place while Q2I is not connected. Q2I just can't make new changes.
 
 ## Troubleshooting
+
+**Setting up in the headset**
+
+- **Q2I says it can't see the pairing window.** In Developer options, tap the words **Wireless debugging**
+  (not the switch), then **Pair device with pairing code**. Keep that window open while you type the code in
+  Q2I.
+- **"That code didn't work".** Check the 6 numbers. Each code works once; if the window closed, open it again
+  for a new one.
+- **Developer options or Wireless debugging isn't there.** Developer mode must be on first (step 1). Restart
+  the headset after switching it on. Wireless debugging needs Wi-Fi.
+- **The settings window opens on top of Q2I.** Move it to the side, or switch between the two windows; the
+  code window must stay open.
+
+**Setting up with a computer**
 
 1. **The computer doesn't find the headset.**
    Switch the headset on and wake it up (press the power button once). Use the cable that came with the
@@ -210,9 +231,11 @@ Q2I doesn't root, unlock or modify the headset's system files. It uses developer
 to every owner, and Android's own settings. We can't promise how Meta support handles a particular case. If
 you send the headset in for repair, undo everything and uninstall Q2I first, or do a factory reset.
 
-**Do I need a computer every time?**
-No. Only for the first setup. After that, Q2I reconnects by itself after restarts. You need the computer
-again only if Q2I can't reconnect (see [Reconnecting](#reconnecting)) or to update Q2I.
+**Do I need a computer?**
+No. You can install Q2I with an APK installer app from the Store and set it up in the headset (see
+[Set up Q2I](#set-up-q2i)). A computer is one option for installing, and a rescue if the headset's screen is
+hard to use (see [How to undo everything](#how-to-undo-everything)). After setup, Q2I reconnects by itself
+after restarts.
 
 **What does it change on my headset?**
 Only what you choose: which Meta apps are switched off or asleep, per-game performance settings, Do not
@@ -326,6 +349,15 @@ headset can read Q2I's connection key from it. Builds made by the CI are debug b
 The restore script works the same way; see [Safety and undo in detail](#safety-and-undo-in-detail).
 
 ## Features
+
+### Home
+- Opens first. The headset at a glance: battery (level, time left or time to full, drain per hour, temperature,
+  health and charge cycles), controller batteries, storage (free of total, games and apps, videos, photos), memory
+  and how many Meta apps run, heat, Wi-Fi (signal, band, link speed, drops in 24 h), play time (today, this
+  week, last 2 weeks, most played) and the system (Horizon OS version, update pause, security patch, time since
+  the last restart, Q2I's connection). Each tile opens its details.
+- What Q2I did (apps turned off or asleep, the profile), its top suggestions, each with a button, and the latest
+  changes with Undo.
 
 ### Library
 - Every launchable app in one list, including sideloaded ones, with no store rows, ads or promotions.
@@ -447,8 +479,9 @@ Screenshots will be added before the first public release.
   been checked on.
 - Developer mode switched on for the headset (in the Meta Horizon phone app); see
   [step 1](#step-1-turn-on-developer-mode-one-time).
-- For setup, once: a computer with Chrome or Edge (browser setup), or Windows, macOS or Linux with `adb`
-  (Android platform-tools; the PC setup can download it for you), and a USB data cable.
+- To install Q2I: an APK installer app from the Meta Horizon Store, or a computer with Chrome or Edge (browser
+  setup), or Windows, macOS or Linux with `adb` (Android platform-tools; the PC setup can download it for you),
+  and a USB data cable. Setting Q2I up after that needs no computer.
 - The headset on Wi-Fi.
 
 Permissions setup gives Q2I (only usage access is required; without an optional one, Q2I still works with
@@ -471,15 +504,18 @@ Quest 3, Quest Pro and other headsets are not tested.
 
 Most of what Q2I does (switching apps off, reading battery statistics, restarting) needs the same shell
 access that `adb` has from a PC. Q2I gets it from the headset itself: it uses Android's wireless debugging,
-finds the local debugging port on the headset, and connects to it with its own key, which you authorized
-during setup (the second "Allow USB debugging?"). The connection stays on the headset (`127.0.0.1` or its
+finds the local debugging port on the headset, and connects to it with its own key. You authorize that key
+once: in the headset, by typing the 6-digit pairing code from "Pair device with pairing code" into Q2I (Q2I
+finds the pairing port itself over mDNS, `_adb-tls-pairing._tcp`, and pairs the way `adb pair` does); or, with
+the computer setup, with the second "Allow USB debugging?". After pairing in the headset, Q2I uses the new
+connection to give itself the same permissions the computer setup gives (the table above). The connection stays on the headset (`127.0.0.1` or its
 own Wi-Fi address). After a restart, Q2I switches wireless debugging back on and reconnects on its own, with
 no PC and no prompt (tested on the headset), as long as you are on a network where you accepted "always
 allow". You can turn that off in Settings ("Reconnect automatically after restart"); Q2I then only
 reconnects when you press Reconnect. Without the bridge Q2I still works read-only, and changes already made
 (apps turned off or asleep) stay in place.
 
-Setup also runs `adb tcpip 5555`, so the headset's debugging service listens on port 5555 until the next
+The computer setup also runs `adb tcpip 5555`, so the headset's debugging service listens on port 5555 until the next
 restart. Q2I can use it on `localhost` right after setup. Close it with `-CloseTcp` / `--close-tcp` (or
 choice 3 in Q2I-Setup) once Q2I shows "Connected".
 

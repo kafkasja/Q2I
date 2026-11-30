@@ -262,9 +262,9 @@ private fun HistorySection(vm: HealthViewModel, state: HealthUiState) {
     }
 }
 
-private data class ThermalStatusView(val text: String, val color: Color, val icon: ImageVector)
+internal data class ThermalStatusView(val text: String, val color: Color, val icon: ImageVector)
 
-private fun thermalStatus(status: Int): ThermalStatusView = when {
+internal fun thermalStatus(status: Int): ThermalStatusView = when {
     status < 0 -> ThermalStatusView("Unknown", Q2IColors.textDim, Icons.Filled.Info)
     status <= 1 -> ThermalStatusView(if (status == 0) "Normal" else "Warm", Q2IColors.stateOn, Icons.Filled.CheckCircle)
     status <= 3 -> ThermalStatusView("Slowing down to cool", Q2IColors.caution, Icons.Filled.Warning)

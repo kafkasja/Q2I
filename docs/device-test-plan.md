@@ -22,6 +22,7 @@ them first and stop if anything in them fails. Later sessions can be done in any
 | 10. Shell mode | Headset on, the PIN, one VR game, an evening for the battery check | 40 min + 1 night |
 | 11. Uninstall and leftovers | Headset on, a game you can reinstall | 15 min |
 | 13. Web setup | Headset on, a USB data cable, Chrome or Edge on a PC; a charge-only cable for one check | 30 min |
+| 15. Setup in the headset and Home | Headset on Wi-Fi, Q2I freshly installed (no PC setup run) | 20 min |
 
 ## Conventions
 
@@ -681,6 +682,36 @@ Internet filter (Settings > Internet):
 10. **Off / Undo everything / PC script:** each one puts both settings back to `null` (`settings get` prints
    `null`), and dns.json no longer has `original`. For the PC script: switch a filter on, run
    `tools/q2i-restore.ps1 -DryRun`, then for real. Pass: it lists "Private DNS: back to automatic (not set)".
+
+## 15. Setup in the headset and Home (20 min, needs Wi-Fi and a fresh Q2I install)
+
+Setup without a computer (Settings > Connection > Set up in the headset, or the intro's Check access). Start from a
+clean state: uninstall Q2I, then in Developer options tap **Wireless debugging > Paired devices** and forget "Q2I"
+if it is listed, and switch Wireless debugging off. Install the debug APK (`adb install`, then unplug; don't run
+the setup script).
+
+1. **Home first:** open Q2I and skip the intro. Pass: the app opens on **Home**, with a "Q2I isn't set up yet"
+   banner and a **Set up in the headset** button.
+2. **Live checks:** open the setup. Pass: step 1 (Wi-Fi) is ticked. "Open About" opens Android's About page in a
+   window next to Q2I (write down whether it opens beside Q2I or on top of it). Tap Build number 7 times: within
+   ~1 s step 2 ticks in Q2I without pressing anything.
+3. **Wireless debugging:** "Open Developer options". Pass: the list opens at or near Wireless debugging. Switch it
+   on; accept "Always allow on this network". Step 3 ticks.
+4. **Wrong code:** open "Pair device with pairing code", type a wrong code in Q2I, Connect. Pass within ~20 s:
+   "That code didn't work…"; Q2I doesn't crash.
+5. **Closed window:** close the code window, type any 6 digits, Connect. Pass within ~10 s: "Q2I can't see the
+   pairing window…".
+6. **Pair:** open the code window again, type the right code. Pass: "Connecting…", then step 5 lists the
+   permissions with ticks (at least the first two: reconnect after a restart, usage access). The code window
+   closes by itself or shows "Q2I" under Paired devices. Done returns to where the setup was opened; Home no longer shows the setup banner. Back (controller) also returns there instead of closing Q2I.
+   `adb shell dumpsys package dev.q2i | grep WRITE_SECURE_SETTINGS` shows `granted=true`.
+7. **Restart:** restart the headset, unlock, wait a minute, open Q2I. Pass: Connected, without any prompt.
+8. **Home tiles:** Pass: battery (level, time left or "Full in", drain, temperature, health, cycles), controllers
+   (L/R %), storage (free of total with a bar, games/apps and media sizes), memory (free of total, Meta apps
+   running), heat (front of the headset, processor/graphics), Wi-Fi (signal word, band, dBm, link speed, drops),
+   play time (today, week, 2 weeks, most played) and system (Horizon OS version, updates, patch, uptime,
+   connection) all show values, and each tile opens its details page (Health, Optimize, Play time, Settings).
+   With the connection off, tiles that need it say "Needs Q2I's connection" instead of a wrong number.
 
 ## Results, 2026-11-18 evening (v210, headset off-face, driven over adb)
 

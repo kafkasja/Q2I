@@ -62,6 +62,7 @@ fun OnboardingScreen(
     vm: MainViewModel,
     pauseUpdates: Boolean,
     setPauseUpdates: (Boolean) -> Unit,
+    openSetup: () -> Unit,
     finish: (applied: Boolean, sawUpdates: Boolean) -> Unit,
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
@@ -85,7 +86,7 @@ fun OnboardingScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (step) {
                 0 -> Intro()
-                1 -> Access(state, vm)
+                1 -> Access(state, vm, openSetup)
                 2 -> ChooseProfile(state, vm, pick, ::choose)
                 else -> Confirm(state, pick, pauseUpdates, setPauseUpdates)
             }
@@ -175,7 +176,7 @@ private fun Point(icon: ImageVector, title: String, body: String) {
 private enum class Check { OK, WAIT, MISSING }
 
 @Composable
-private fun Access(state: UiState, vm: MainViewModel) {
+private fun Access(state: UiState, vm: MainViewModel, openSetup: () -> Unit) {
     Column(Modifier.widthIn(max = 1000.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -190,12 +191,18 @@ private fun Access(state: UiState, vm: MainViewModel) {
             BridgeState.Connecting -> Check.WAIT to "Connecting…"
             BridgeState.WaitingForAllow -> Check.WAIT to "Waiting for \"Allow\". Tick \"Always allow from this computer\" in the prompt in the headset and choose Allow."
             is BridgeState.WirelessDebuggingOff -> Check.MISSING to "Q2I's connection is switched off. Switch it on to let Q2I make changes."
-            is BridgeState.Unavailable -> Check.MISSING to "Not available. Make sure Wi-Fi is on and press Reconnect. If that fails, run the Q2I setup on a PC once."
+            is BridgeState.Unavailable -> Check.MISSING to "Not set up yet. Press Set up in the headset: a few steps, no computer needed. Already set up? Make sure Wi-Fi is on and press Reconnect."
         }
         CheckRow(bridgeCheck, "System connection", bridgeText) {
             when (b) {
-                is BridgeState.WirelessDebuggingOff -> SecondaryButton("Turn on") { vm.reconnect(enableWireless = true) }
-                is BridgeState.Unavailable -> SecondaryButton("Reconnect") { vm.reconnect(enableWireless = true) }
+                is BridgeState.WirelessDebuggingOff -> {
+                    SecondaryButton("Turn on") { vm.reconnect(enableWireless = true) }
+                    PrimaryButton("Set up in the headset", onClick = openSetup)
+                }
+                is BridgeState.Unavailable -> {
+                    SecondaryButton("Reconnect") { vm.reconnect(enableWireless = true) }
+                    PrimaryButton("Set up in the headset", onClick = openSetup)
+                }
                 else -> Unit
             }
         }
@@ -209,7 +216,7 @@ private fun Access(state: UiState, vm: MainViewModel) {
             when {
                 state.loading -> "Checking…"
                 state.usageAccess -> "Allowed. Q2I can tell which apps you use."
-                else -> "Not allowed. Run the Q2I setup on a PC to allow it. Q2I works without it, but can't tell which apps you use."
+                else -> "Not allowed yet. Set up in the headset gives it. Q2I works without it, but can't tell which apps you use."
             },
         )
         CheckRow(

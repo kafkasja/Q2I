@@ -13,6 +13,8 @@ import dev.q2i.core.WirelessPolicy
 import dev.q2i.footprint.WirelessKeeper
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbStream
+import io.github.muntashirakon.adb.android.AdbMdns
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -33,6 +35,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.PrivateKey
@@ -59,6 +62,15 @@ sealed interface BridgeState {
      * switched it off since.
      */
     data class WirelessDebuggingOff(val sinceQ2iTurnedItOn: Boolean) : BridgeState
+}
+
+/** Result of pairing Q2I with the headset's own wireless debugging (setup without a computer). */
+sealed interface PairResult {
+    data object Paired : PairResult
+    /** No "Pair device with pairing code" window is open (nothing announces a pairing port). */
+    data object NoPairingWindow : PairResult
+    /** The pairing ran but adbd refused it: usually a mistyped or expired code. */
+    data class Refused(val detail: String) : PairResult
 }
 
 /**
@@ -145,7 +157,7 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
                     ?: if (wireless) BridgeState.Unavailable(UNREACHABLE) else offState(enableWireless)
             }
         } catch (e: AdbKeyDamagedException) {
-            Log.w(TAG, "Q2I's connection key can't be read. Run the Q2I setup on a computer again.", e)
+            Log.w(TAG, "Q2I's connection key can't be read. Uninstall Q2I, install it again and redo the setup.", e)
             BridgeState.Unavailable(e.message ?: "Q2I's connection key is damaged")
         } catch (e: CancellationException) {
             _state.value = if (pendingTcp?.attempt?.isActive == true) BridgeState.WaitingForAllow
@@ -156,6 +168,60 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
         _state.value = result
         Log.i(TAG, "Connection state: $result")
         result
+    }
+
+    /**
+     * Setup without a computer: pairs Q2I's key with the headset's own wireless debugging, using the 6-digit code from
+     * "Pair device with pairing code" (Developer options > Wireless debugging), then connects. Wireless debugging must be
+     * on and the pairing window open; Q2I finds the pairing port itself (mDNS `_adb-tls-pairing._tcp`), so the user only
+     * types the code. Once paired, the key is trusted like a PC's, and [connect] works after restarts as before.
+     */
+    suspend fun pair(code: String): PairResult = connectLock.withLock {
+        val found = withContext(Dispatchers.IO) { findPairingPort(PAIRING_SEARCH_MS) } ?: return@withLock PairResult.NoPairingWindow
+        val (host, port) = found
+        // adbd's pairing server listens on every interface: the address mDNS gave first, loopback as a fallback.
+        val hosts = listOfNotNull(host?.hostAddress, LOCALHOST).distinct()
+        var last: Exception? = null
+        for (h in hosts) {
+            val m = newManager(timeoutSeconds = 20)
+            try {
+                // libadb's pairing socket has no read timeout of its own: never hold connectLock longer than this.
+                val ok = withTimeoutOrNull(PAIRING_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) { runInterruptible { m.pair(h, port, code) } }
+                } ?: throw java.net.SocketTimeoutException("Pairing took too long")
+                if (ok) {
+                    Log.i(TAG, "Paired with wireless debugging")
+                    return@withLock PairResult.Paired
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.i(TAG, "Pairing via $h:$port failed: $e")
+                last = e
+                // Only "couldn't reach that address" is worth the next one; a refused code is final for this window.
+                if (e !is java.net.ConnectException && e !is java.net.SocketTimeoutException) break
+            } finally {
+                withContext(Dispatchers.IO) { close(m) }
+            }
+        }
+        PairResult.Refused(last?.message ?: "Pairing failed")
+    }
+
+    /** The pairing port that "Pair device with pairing code" announces, or null within [timeoutMs]. */
+    private suspend fun findPairingPort(timeoutMs: Long): Pair<InetAddress?, Int>? {
+        val found = CompletableDeferred<Pair<InetAddress?, Int>>()
+        val mdns = AdbMdns(context, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { host, port -> if (port > 0) found.complete(host to port) }
+        return try {
+            mdns.start()
+            withTimeoutOrNull(timeoutMs) { found.await() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.i(TAG, "Pairing port search failed: $e")
+            null
+        } finally {
+            runCatching { mdns.stop() }
+        }
     }
 
     suspend fun disconnect() = connectLock.withLock {
@@ -256,7 +322,7 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
     /** Why nothing connected while wireless debugging is off. */
     private fun offState(enableRequested: Boolean): BridgeState = when {
         enableRequested -> BridgeState.Unavailable(
-            "Q2I's connection is off and Q2I isn't allowed to switch it on. Run the Q2I setup on a computer once.",
+            "Q2I's connection is off and Q2I isn't allowed to switch it on. Open Settings > Connection > Set up in the headset.",
         )
         else -> BridgeState.WirelessDebuggingOff(prefs.getInt(KEY_ENABLED_AT_BOOT, Int.MIN_VALUE) == bootCount())
     }
@@ -462,6 +528,8 @@ class Bridge(private val context: Context, private val keys: AdbKeys) : Shell {
         private const val RECONNECT_TIMEOUT_MS = 20_000L
         private const val RECONNECT_INTERVAL_MS = 10_000L
         private const val MAX_OUTPUT_BYTES = 32_000_000
+        private const val PAIRING_SEARCH_MS = 10_000L
+        private const val PAIRING_TIMEOUT_MS = 20_000L
         const val NOT_CONNECTED = dev.q2i.core.BRIDGE_NOT_CONNECTED
     }
 }

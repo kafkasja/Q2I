@@ -34,7 +34,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4.2.2
 
-      # Without all five secrets the APK would be unsigned and could not be installed.
+      # Without all four secrets the APK would be unsigned and could not be installed.
       - name: Check signing secrets
         env:
           Q2I_KEYSTORE_BASE64: ${{ secrets.Q2I_KEYSTORE_BASE64 }}

@@ -42,6 +42,7 @@ fun SettingsScreen(
     openSettings: (String) -> Unit,
     openHealth: () -> Unit,
     openActivity: () -> Unit,
+    openSetup: () -> Unit,
     showIntro: () -> Unit,
 ) {
     var confirmRestore by remember { mutableStateOf(false) }
@@ -93,7 +94,7 @@ fun SettingsScreen(
                 }
                 Text(
                     "Q2I needs this connection to turn apps off, put them to sleep or uninstall them. After a restart it " +
-                        "connects again by itself. Only the very first setup needs a computer. (Technically: Android's wireless debugging, ADB.)",
+                        "connects again by itself. The first setup takes a few steps in the headset, no computer needed. (Technically: Android's wireless debugging, ADB.)",
                     style = MaterialTheme.typography.bodyLarge, color = Q2IColors.textDim,
                 )
                 when (val b = state.bridge) {
@@ -107,8 +108,8 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyLarge, color = Q2IColors.caution,
                     )
                     is BridgeState.Unavailable -> Text(
-                        "Not connected: ${b.reason}\nMake sure Wi-Fi is on, then press Reconnect. If that still fails, connect the " +
-                            "headset to a PC and run the Q2I setup once more. Anything you already changed stays in place.",
+                        "Not connected: ${b.reason}\nMake sure Wi-Fi is on, then press Reconnect. If that still fails, press Set up " +
+                            "in the headset and do the steps again. Anything you already changed stays in place.",
                         style = MaterialTheme.typography.bodyLarge, color = Q2IColors.caution,
                     )
                     is BridgeState.Connected -> Text(
@@ -132,6 +133,7 @@ fun SettingsScreen(
                         is BridgeState.WirelessDebuggingOff -> PrimaryButton("Let Q2I make changes") { vm.reconnect(enableWireless = true) }
                         else -> PrimaryButton("Reconnect") { vm.reconnect(enableWireless = true) }
                     }
+                    SecondaryButton("Set up in the headset", onClick = openSetup)
                 }
             }
         }

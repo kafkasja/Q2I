@@ -280,6 +280,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 
+    /** Q2I has never connected on this install: the setup (in the headset or on a PC) hasn't been done yet. */
+    val neverConnected: Boolean get() = c.bridge.isFirstRun
+
     /** [enableWireless]: an explicit Reconnect / Turn on press, which may switch wireless debugging on. */
     fun reconnect(enableWireless: Boolean = true): Job = viewModelScope.launch {
         c.bridge.connect(enableWireless = enableWireless)
