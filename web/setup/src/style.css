@@ -1,4 +1,4 @@
-/* Q2I web setup — Swiss Modular Grid (shared kafkasja.com design language). */
+/* Q2I web setup: Swiss Modular Grid (shared kafkasja.com design language). */
 @font-face {
     font-family: "Plex";
     font-weight: 400;
@@ -342,7 +342,7 @@ details.card > .card-body { padding: 6px 22px 22px; }
     margin: 14px 0;
 }
 
-/* Progress — Modular 4-cell matrix */
+/* Progress: Modular 4-cell matrix */
 .progress {
     list-style: none;
     display: grid;
@@ -430,7 +430,7 @@ details.card > .card-body { padding: 6px 22px 22px; }
 
 .mini li { margin: 8px 0; }
 
-/* Buttons — Pure Mono primary */
+/* Buttons: Pure Mono primary */
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
 button:not(.theme-toggle) {
     font: inherit;
